@@ -1,5 +1,7 @@
 # Report 6 — Overall Implementation Plan
 
+> **Timeline, staffing and Phase 1 scope are superseded by [Report 9 §9.15](09-microservices-architecture.md#915-revised-roadmap-and-team)** (microservices: ~14 people, MVP in ~11 months, Phase 1 adds the service kit, Kubernetes/GitOps, Kafka and the platform services). The feature content, technical approach, testing and completion criteria of each phase below still apply, and Report 9 adds microservice-specific exit criteria.
+
 ## 6.1 Refinements to the proposed phases
 
 | Proposed | Refinement | Reason |
@@ -57,7 +59,7 @@ The MVP is in pilot about **9 months** after start. Phase 5 can run partly in pa
 
 | Area | Implementation approach |
 |------|------------------------|
-| Repo & tooling | Monorepo (backend `src/mom`, frontend pnpm workspace); import-linter module contracts; pre-commit; CI (lint, type check with mypy strict, tests, OpenAPI diff, event schema compatibility check); container builds; dev environment via Docker Compose |
+| Repo & tooling | pnpm + Turborepo monorepo (packages, services, apps); ESLint boundary rules; pre-commit; CI (lint, type check with TypeScript strict, tests, OpenAPI diff, event schema compatibility check); container builds; dev environment via Docker Compose |
 | Shared kernel | `Quantity` (value + UoM with conversion), `Money`, UUIDv7 IDs, `Clock` abstraction (testable time), domain event base, aggregate base with versioning, `Result`/error code catalog |
 | Identity & Access | Keycloak realm per environment; tenant ↔ org mapping; principals (user/integration/device; agent kind reserved); roles, permissions, scoped assignments; permission check middleware; shop-floor device registration + badge/PIN session flow |
 | Org & Site model | Tenant → enterprise → site → area → line → work center skeleton (work center details come in Phase 2); site time zone; site calendars |
@@ -137,7 +139,7 @@ The MVP is in pilot about **9 months** after start. Phase 5 can run partly in pa
 
 | Capability | Approach |
 |-----------|----------|
-| Edge Connector | Python (asyncio) service in a container: OPC UA client (asyncua), Modbus TCP (pymodbus), MQTT (aiomqtt) incl. Sparkplug B decoding; tag mapping UI in the cloud; edge rules for state derivation; store-and-forward; device certs; remote config/upgrade; health telemetry |
+| Edge Connector | TypeScript (Node.js) service in a container: OPC UA client (node-opcua), Modbus TCP (modbus-serial), MQTT (mqtt.js) incl. Sparkplug B decoding; tag mapping UI in the cloud; edge rules for state derivation; store-and-forward; device certs; remote config/upgrade; health telemetry |
 | Ingestion | Telemetry ingest service → TimescaleDB (hypertables, compression, retention); derived commands into MOM (`RecordMachineStateChange`, `RecordProductionCount`) with dedup |
 | Auto-confirmation | Counts proposed as confirmations; operator confirms or auto-confirm per work center |
 | Event broker | NATS JetStream fed by the outbox relay; per-tenant subjects; durable consumers for external subscribers |
@@ -187,10 +189,10 @@ The MVP is in pilot about **9 months** after start. Phase 5 can run partly in pa
 
 | Layer | Tooling | Coverage target |
 |-------|---------|----------------|
-| Domain unit tests | pytest, Hypothesis (property-based) | ≥ 90% of `domain/` |
+| Domain unit tests | Vitest, fast-check (property-based) | ≥ 90% of `domain/` |
 | Command/scenario tests | Given(events/state) → When(command) → Then(events, state, errors) DSL | Every command, every guard |
 | Integration tests | Testcontainers Postgres, NATS, Keycloak | Repositories, outbox, RLS |
-| Architecture fitness | import-linter, custom checks (every command audited, every state change via transition) | 100% |
+| Architecture fitness | ESLint boundary rules, custom checks (every command audited, every state change via transition) | 100% |
 | Contract tests | OpenAPI diff (oasdiff), JSON Schema compatibility for events | Every PR |
 | E2E | Playwright (web + terminal incl. offline) | MVP scenarios |
 | Performance | k6 (API), custom load for terminals and telemetry | Before each phase exit |
@@ -213,7 +215,7 @@ The MVP is in pilot about **9 months** after start. Phase 5 can run partly in pa
 | Operators don't use the terminal | Garbage data, AI-readiness fails | Co-design with operators in Phase 0; ≤ 3 taps per common action; badge login; offline support |
 | Factory workflow variety | Over-customisation per customer | Configuration (reason codes, approval policies, custom fields, optional steps) instead of code forks; industry packs later |
 | Poor plant connectivity | Terminals unusable | Offline queue; later hybrid site node (decision deferred, high complexity) |
-| Module boundary erosion in monolith | Can't evolve or extract | import-linter contracts in CI, architecture reviews, ADRs |
+| Module boundary erosion in monolith | Can't evolve or extract | ESLint boundary rules in CI, architecture reviews, ADRs |
 | Data migration from spreadsheets | Slow go-lives | Import templates and validation reports from Phase 0; migration as a product feature |
 | FSM/MOM duplication of platform work | Wasted effort | Phase 0 decision on shared platform core (identity, workflow, notifications, agent gateway) |
 | Premature agent autonomy | Safety/trust incidents | L0/L1 defaults, non-delegable list, sandbox, kill switch |

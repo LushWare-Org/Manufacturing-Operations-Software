@@ -1,86 +1,117 @@
 # MOM Platform
 
-Modular Manufacturing Operations Management platform with essential MES capabilities. It is the Layer 1 operational infrastructure that the future Agentic Manufacturing Operations Coordinator will run on.
+Modular Manufacturing Operations Management platform with essential MES capabilities. It is the Layer 1 operational infrastructure for the future Agentic Manufacturing Operations Coordinator. It is built as **TypeScript microservices** ([docs/09](docs/09-microservices-architecture.md)) with a React web app.
 
-Architecture and roadmap: [docs/](docs/README.md).
+Architecture and roadmap: [docs/](docs/README.md) · Supabase setup: [docs/runbooks/supabase.md](docs/runbooks/supabase.md)
 
-## Status
+## Stack
 
-**Phase 1 (Platform foundation), in progress.** Implemented so far:
-
-| Area | What exists |
-|------|-------------|
-| Shared kernel | UUIDv7 ids, `Clock` abstraction, error catalog with stable codes, exact `Quantity`, declarative state machines, aggregate base with domain events |
-| Command pipeline | Every write is a named command: permission × site scope check → idempotency (replay / key-reuse detection, race-safe) → approval-gate hook → handler → optimistic concurrency → **outbox event + state-transition log + audit record in one transaction**. `dry_run` support; rejected commands are audited too |
-| Events | Transactional outbox = durable event log (CloudEvents envelope), relay worker with per-aggregate ordering, retries and dead-lettering, pull feed `GET /api/v1/events` |
-| Tenancy & security | Shared schema + PostgreSQL **row-level security**; API runs as a non-owner role; append-only ledgers (the app role cannot UPDATE/DELETE audit, events or transitions); dev auth + OIDC (Keycloak) provider; role templates |
-| API | REST + explicit action endpoints, `Idempotency-Key`, `If-Match`/`ETag`, RFC 9457 problem+json, cursor pagination, OpenAPI at `/docs` |
-| Modules | Platform: sites. **Product & Process Definition: Item master** (create, update, block/unblock/obsolete), the reference implementation every other module follows |
-| Quality gates | Unit tests, integration tests against real Postgres (RLS, idempotency, concurrency, relay), import-linter boundary contracts, mypy strict, ruff, `alembic check`, GitHub Actions CI |
-
-Next (docs/07 §7.8): approval policy engine, notifications, documents, reason codes/UoM/calendars, admin UI and the frontend shell.
+| Layer     | Choice                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------ |
+| Services  | **NestJS** on **Fastify**, Node.js 22, TypeScript strict                                               |
+| Data      | **PostgreSQL** (local Docker or **Supabase**) with **Drizzle ORM**, row-level security per tenant      |
+| Messaging | **Kafka** (Redpanda locally) via Confluent's official Node client; transactional outbox + inbox        |
+| Contracts | **Zod** schemas in `@mom/contracts`, shared by services and the web app; OpenAPI generated from them   |
+| Web app   | **React 19 + Vite**, **Mantine**, **TanStack Router + Query**, **React Hook Form**                     |
+| Tooling   | **pnpm** workspaces + **Turborepo**, **Vitest**, ESLint (incl. service-boundary rules), Prettier, tsup |
 
 ## Repository layout
 
 ```
-docs/                     Architecture & plan (reports 1–8)
-backend/
-  src/mom/kernel/         Framework-free building blocks
-  src/mom/platform/       Reusable platform capabilities (identity, commands, events, audit, org)
-  src/mom/modules/        Manufacturing bounded contexts (domain / application / infrastructure / api)
-  migrations/             Alembic migrations (schemas, RLS policies, grants)
-  tests/unit, tests/integration
-infra/postgres/init/      Local DB roles (mom_app = RLS enforced, mom_system = workers)
-docker-compose.yml        PostgreSQL (+ Keycloak with --profile auth)
+packages/
+  kernel/               @mom/kernel: framework-free domain building blocks (ids, clock, errors,
+                        Quantity, state machines, AggregateRoot with events + state snapshots)
+  contracts/            @mom/contracts: Zod schemas, enums, event types (services + browser)
+  service-kit/          @mom/service-kit: what every service gets: NestJS/Fastify app factory,
+                        command bus (authz, idempotency, approval gate, optimistic locking,
+                        outbox + audit in one tx), outbox → Kafka relay, inbox consumers
+                        (idempotent, DLQ), reference projections, RLS tenancy, auth,
+                        problem+json, migrations runner, schema drift check, test helpers
+services/
+  organization/         tenants, sites (ISA-95 root)                          → :8101
+  product-definition/   item master (BOM/routing next); consumes site state    → :8102
+apps/
+  web/                  back-office web app (Items, Sites, Settings)           → :5173
+tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
+deploy/gateway/         API gateway routes (Kong, DB-less)
+infra/postgres/init/    local DB-per-service setup (databases + roles)
+infra/supabase/         Supabase project bootstrap (roles)
+Dockerfile              one image per service (--build-arg SERVICE=...)
+docker-compose.yml      Postgres + Redpanda; profiles: console, auth, apps
 ```
 
-## Getting started
+## How the services fit together
 
-Prerequisites: Docker, [uv](https://docs.astral.sh/uv/), Python 3.12+.
+```
+browser ──► web (nginx) ──► gateway (/api/v1/sites → organization, /api/v1/items → product-definition)
+organization ──(outbox → relay)──► Kafka  mom.organization.site.{events,state}.v1
+                                            │
+product-definition ◄──(inbox consumer)──────┘  → product_definition.site_ref projection
+product-definition ──(outbox → relay)──► Kafka  mom.product_definition.item.{events,state}.v1
+```
+
+Each service owns its database (or schema set on Supabase), its roles, its migrations and its image. Services never import each other; ESLint enforces this in CI.
+
+## Getting started (local)
+
+Prerequisites: Docker, Node.js 22+, pnpm 10 (`corepack enable`).
 
 ```bash
-docker compose up -d --wait postgres      # first start creates roles + mom_test DB
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run python -m mom.cli create-tenant --code DEMO --name "Demo Fabrication"   # prints tenant id
-uv run uvicorn mom.main:create_app --factory --reload --port 8010
-# in another terminal (optional): event relay
-uv run python -m mom.worker
+pnpm install
+docker compose up -d --wait            # Postgres :5433 (DB per service) + Redpanda :19092
+
+pnpm migrate                           # both services
+pnpm --filter @mom/organization-service admin create-tenant --code DEMO --name "Demo Fabrication"
+#   → prints the tenant id; paste it into the web app's Settings page
+
+# run (separate terminals)
+pnpm --filter @mom/organization-service dev           # API :8101 (watch mode)
+pnpm --filter @mom/organization-service relay         # outbox → Kafka
+pnpm --filter @mom/product-definition-service dev     # API :8102
+pnpm --filter @mom/product-definition-service relay
+pnpm --filter @mom/product-definition-service consumers
+pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 
-Try it (dev auth: `Bearer dev` + `X-Tenant-Id`):
+Or everything in containers (migrations, APIs, relays, consumers, gateway, web app):
 
 ```bash
-TENANT=<id printed above>
-curl -s -X POST localhost:8010/api/v1/items \
-  -H "Authorization: Bearer dev" -H "X-Tenant-Id: $TENANT" \
-  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"code":"BRK-100","name":"Steel bracket","item_type":"finished","base_uom":"EA"}'
-
-curl -s localhost:8010/api/v1/events -H "Authorization: Bearer dev" -H "X-Tenant-Id: $TENANT"
+docker compose --profile apps up -d --build           # web app http://localhost:8080
 ```
 
-OpenAPI UI: http://localhost:8010/docs
+Dev auth: `Authorization: Bearer dev` + `X-Tenant-Id: <tenant id>` (the web app sends these from its Settings page). Commands need `Idempotency-Key`; updates and lifecycle actions need `If-Match`. API reference: `/docs` on each service (OpenAPI at `/openapi.json`).
+
+## Using Supabase PostgreSQL
+
+See **[docs/runbooks/supabase.md](docs/runbooks/supabase.md)**. In short:
+
+1. Run `infra/supabase/bootstrap.sql` once per project.
+2. Point `MOM_DATABASE_URL` and `MOM_DATABASE_SYSTEM_URL` at the **transaction pooler (6543)**, and `MOM_DATABASE_OWNER_URL` at the **session pooler (5432)** for migrations.
+3. Set `MOM_DATABASE_SSL=true`, preferably with `MOM_DATABASE_SSL_CA`.
+4. When services share a project, give each its own `MOM_DATABASE_PLATFORM_SCHEMA`.
+
+Local development and tests keep using Docker Postgres.
 
 ## Checks
 
 ```bash
-cd backend
-uv run pytest                 # integration tests skip if Postgres is down
-uv run ruff check . && uv run ruff format --check .
-uv run mypy
-uv run lint-imports           # module boundary contracts
-uv run alembic check          # model and migrations in sync
+pnpm lint                # ESLint, incl. service-boundary rules
+pnpm format:check        # Prettier
+pnpm typecheck           # TypeScript strict, every package
+pnpm test:unit           # unit tests, no Docker needed
+pnpm test                # + integration, messaging, e2e (needs docker compose up)
+pnpm build               # service bundles (tsup) + web app (Vite)
 ```
 
-## Conventions for adding a module
+Integration tests include a **schema drift check** (migrations vs. Drizzle model) per service.
 
-Copy `modules/product_definition`:
+## Adding a service
 
-1. `domain/`: aggregates as plain dataclasses subclassing `AggregateRoot`; validate with `ErrorCollector`; lifecycle via `StateMachine`; call `record_event` / `record_transition`. No framework imports (enforced).
-2. `application/`: `Command` subclasses declaring `command_type`, `permission`, optional `approval_point`; handlers load via repository, `ctx.require_version`, mutate, `ctx.track`, `ctx.flush`, return a view.
-3. `infrastructure/`: tables in the module's own Postgres schema, imperative mapping with `version_id_col`, repository.
-4. `api/`: reads use `TenantSession`; writes call `run_command`; state changes are `POST /{id}/<action>` endpoints.
-5. `events.py` and `contracts.py` are the **only** files other modules may import.
-6. Migration: tables + `tenant_isolation` RLS policy + least-privilege grants (ledgers: SELECT/INSERT only).
+Copy `services/product-definition` (the reference service):
+
+1. `package.json` (`@mom/<name>-service`) depending on `@mom/kernel`, `@mom/contracts` and `@mom/service-kit`
+2. `src/domain/`: aggregates (`eventPrefix: "mom.<context>.<entity>"`; `publishesState: true` for reference data), framework-free. `src/application/`: commands via `defineCommand`. `src/infrastructure/`: Drizzle tables in the service's schema, plus repositories. `src/api/`: NestJS controllers
+3. Contracts (request bodies, resources, event payloads) go in `packages/contracts`
+4. `src/main.ts` via `createServiceApp`, `relay.ts`, `consumers.main.ts` if it consumes events, `migrate.ts`
+5. Migration `0001`: `ensureRoles`, `createPlatformTables`, your tables, `enableTenantRls`, `grantServiceRoles`
+6. Add the database and roles to `infra/postgres/init` and `infra/supabase/bootstrap.sql`, routes to `deploy/gateway/kong.yml` and `apps/web/vite.config.ts`, boundary rules to `eslint.config.js`, and the image to CI and `docker-compose.yml`

@@ -1,9 +1,13 @@
 # Report 8 — Technology Stack and Competitive Analysis
 
+> **Microservices revisions ([Report 9](09-microservices-architecture.md) §9.8, §9.11, §9.17):** the message broker is **Kafka** (Redpanda for dev/CI) with a schema registry, replacing outbox-only + NATS. Deployment adds an **API gateway (Kong/Envoy)**, **Linkerd** mTLS, **Argo CD** GitOps and **Pact** contract testing. The Postgres job queue is used *per service*. ADR-001 and ADR-006 are replaced by ADR-001r/006r. The database, auth and frontend choices are unchanged.
+
+> **Stack decision (2026-12-01, ADR-008 resolved):** the whole platform is **TypeScript**: NestJS (Fastify) services, Drizzle ORM on PostgreSQL, Zod contracts shared with the React frontend, Kafka via Confluent's official Node client. This replaces the earlier Python/FastAPI recommendation. Layer 2 (AI/optimisation) integrates through the public APIs and events, so it is free to use the best tool for each job, including Python optimisers behind a service boundary (see §8.3).
+
 ## 8.1 Selection criteria (weighted)
 
 1. **Data integrity** (ACID, constraints, concurrency control): non-negotiable for inventory and genealogy.
-2. **Python AI/ML/OR ecosystem alignment:** Layer 2 will be Python (OR-Tools, PyTorch, scikit-learn, Pyomo, LLM SDKs).
+2. **One language across the product:** services, shared contracts and the web/PWA clients in TypeScript. Layer 2 (AI/ML/OR) integrates through APIs and events, not shared code.
 3. **Long-term maintainability:** typed code, mature ecosystem, hiring pool.
 4. **API-first fit:** first-class OpenAPI generation.
 5. **Operational simplicity** for a small team; **open source** where it is mature.
@@ -15,25 +19,25 @@
 
 | Layer | Recommendation | Alternatives considered | Why |
 |-------|---------------|------------------------|-----|
-| **Backend language/framework** | **Python 3.12+ with FastAPI, SQLAlchemy 2.0 (typed), Pydantic v2, Alembic** | Django + DRF; .NET 8 (ASP.NET Core + EF Core); Java/Kotlin (Spring Boot); TypeScript (NestJS) | See §8.3 |
+| **Backend language/framework** | **TypeScript on Node.js 22 LTS: NestJS (Fastify adapter), Drizzle ORM + node-postgres, Zod, kit-managed SQL migrations** | Python (FastAPI + SQLAlchemy); .NET 8; Java/Kotlin (Spring Boot); Express/Hono without a framework | See §8.3 |
 | **Database** | **PostgreSQL 16+** | MySQL, SQL Server, MongoDB | RLS for multi-tenancy, exclusion constraints (non-overlapping state intervals), recursive CTEs (genealogy), JSONB (custom fields), partitioning, strong MVCC. MongoDB rejected: multi-document transactions and relational integrity are central here |
 | **Time-series (Phase 5)** | **TimescaleDB** (Postgres extension, separate instance) | InfluxDB, QuestDB, ClickHouse | SQL + joins with operational dimensions; same operational skill set; compression and retention built in. ClickHouse is a candidate later for heavy analytics |
 | **Message broker** | **MVP: transactional outbox + in-process dispatch + webhooks. Phase 5: NATS JetStream** | Kafka, RabbitMQ, Redis Streams | Outbox gives atomicity without a broker. NATS is light, has persistent streams, multi-tenant subjects and a native **MQTT gateway**, and ops is simple. Kafka is excellent but heavy for our scale (add it only for enterprise mandates). RabbitMQ is good, but its replay/stream story is weaker |
-| **Workflow / state** | **In-house**: declarative state machines + approval policy engine (CEL expressions via `cel-python`) | Camunda/Zeebe (BPMN), Temporal, Flowable | Domain lifecycles belong in code (tested, versioned). Approvals need *configurable policies*, not general BPMN. BPMN engines add a second runtime (Java) and a modelling burden on SME customers. **Temporal** is a candidate for Layer 2 long-running agent orchestration, not Layer 1 |
-| **Background jobs** | **Postgres-backed queue (Procrastinate)** | Celery + Redis/RabbitMQ, Dramatiq, RQ, arq | Transactional enqueue (jobs exist only if the business tx commits); no extra infrastructure. Revisit Celery/Dramatiq if throughput exceeds ~1k jobs/s |
+| **Workflow / state** | **In-house**: declarative state machines + approval policy engine (CEL expressions via `@marcbachmann/cel-js` or equivalent) | Camunda/Zeebe (BPMN), Temporal, Flowable | Domain lifecycles belong in code (tested, versioned). Approvals need *configurable policies*, not general BPMN. BPMN engines add a second runtime (Java) and a modelling burden on SME customers. **Temporal** is a candidate for Layer 2 long-running agent orchestration, not Layer 1 |
+| **Background jobs** | **Postgres-backed queue (pg-boss / Graphile Worker)** | BullMQ + Redis, Temporal | Transactional enqueue (jobs exist only if the business tx commits); no extra infrastructure. Revisit BullMQ if throughput exceeds ~1k jobs/s |
 | **Authentication** | **Keycloak** (OIDC/SAML, MFA, federation) | Auth0/Okta, Zitadel, Ory, AWS Cognito | Open source, self-hostable (required for on-prem/enterprise), mature SAML federation, fine-grained clients for integrations and agents. Zitadel is a lighter modern alternative worth piloting. Auth0 is easiest but has cost and lock-in issues |
 | **Authorization** | **In-app policy module** (RBAC × scope × SoD × approval policies) | OpenFGA, Cedar, OPA, Casbin | Our rules are domain-specific and evaluated in the command middleware. Externalise to OpenFGA/Cedar only if relationship-based sharing grows |
-| **API documentation** | **OpenAPI 3.1** (FastAPI-generated, hand-curated descriptions) rendered with **Scalar/Redoc**; **AsyncAPI** for events; JSON Schema registry | GraphQL schema | REST + explicit commands map cleanly to our model and to agent tools. GraphQL could be added later as a read-only facade |
-| **Frontend** | **React 18/19 + TypeScript + Vite**, TanStack Query/Router, React Hook Form + Zod, **Mantine** component library, **AG Grid Community**, **Apache ECharts**, orval (OpenAPI → TS client), Workbox (PWA/offline) | Angular, Vue/Nuxt, Svelte | React has the largest ecosystem for data-heavy enterprise UIs and hiring. Angular is a solid alternative for large enterprise teams. Mantine is fast to build with and themeable; MUI is a valid alternative |
+| **API documentation** | **OpenAPI 3.1** (generated by `@nestjs/swagger` from the same Zod schemas that validate requests) rendered with **Scalar/Redoc**; **AsyncAPI** for events; JSON Schema registry | GraphQL schema | REST + explicit commands map cleanly to our model and to agent tools. GraphQL could be added later as a read-only facade |
+| **Frontend** | **React 18/19 + TypeScript + Vite**, TanStack Query/Router, React Hook Form + Zod, **Mantine** component library, **AG Grid Community**, **Apache ECharts**, shared `@mom/contracts` Zod schemas (no generated client needed inside the monorepo; orval for external clients), Workbox (PWA/offline) | Angular, Vue/Nuxt, Svelte | React has the largest ecosystem for data-heavy enterprise UIs and hiring. Angular is a solid alternative for large enterprise teams. Mantine is fast to build with and themeable; MUI is a valid alternative |
 | **Gantt / planning board (Phase 4)** | Evaluate **Bryntum Scheduler Pro** (commercial) vs. **vis-timeline** / custom on a canvas | DHTMLX Gantt, Frappe Gantt | Scheduling boards are deceptively hard (drag constraints, thousands of bars). A commercial component may pay off; decide in Phase 4 |
 | **File storage** | **S3-compatible** (AWS S3 / Azure Blob via S3 API; **MinIO** on-prem) | DB blobs | Cheap, scalable, presigned URLs, object lock for audit archives |
 | **Search** | **Postgres full-text + trigram** | OpenSearch | Sufficient for item/order lookups; avoids another cluster |
 | **Monitoring** | **OpenTelemetry** → Grafana stack (Prometheus/Mimir, Loki, Tempo) or Grafana Cloud; **Sentry** | Datadog, New Relic | Vendor-neutral instrumentation; Datadog is easier but costly at scale |
 | **Deployment** | **Docker, Kubernetes (managed) + Helm, Terraform, GitHub Actions**; Docker Compose/k3s for on-prem | Serverless, PaaS (Render/Fly) | K8s supports worker pools, edge fleets and on-prem parity. A PaaS is acceptable for the pilot if the team lacks K8s experience, provided the images are portable |
-| **Industrial integration** | **Edge Connector in Python**: `asyncua` (OPC UA), `pymodbus`, `aiomqtt` + Sparkplug B protobuf; **EMQX** or **Mosquitto** where a plant MQTT broker is needed | Node-RED, Go-based connector, commercial (Kepware, HighByte, Litmus) | Same language as the backend and AI team. Python is adequate for edge throughput at SME scale. Go is an option if resource limits bite. **Integrate with Kepware/HighByte/Litmus** where customers already run them, rather than competing |
+| **Industrial integration** | **Edge Connector in TypeScript**: `node-opcua` (OPC UA), `modbus-serial`, `mqtt.js` + Sparkplug B (`sparkplug-payload`); **EMQX** or **Mosquitto** where a plant MQTT broker is needed | Python (asyncua/pymodbus), Node-RED, Go-based connector, commercial (Kepware, HighByte, Litmus) | Same language and contracts as the services. Node is adequate for edge throughput at SME scale. Go is an option if resource limits bite. **Integrate with Kepware/HighByte/Litmus** where customers already run them, rather than competing |
 | **Analytics** | **Phase 1–4:** Postgres projections + read replica. **Phase 5–6:** CDC (**Debezium**) or batch export → **Parquet/Apache Iceberg** on object storage → **DuckDB** (embedded analytics) / **ClickHouse** (served analytics); optional Metabase/Superset for customer self-service BI | Snowflake/BigQuery, Power BI embedded | Open formats keep data portable for Layer 2 ML pipelines. Customers can bring their own BI through exports |
-| **Testing** | pytest, Hypothesis, Testcontainers, Playwright, k6, Schemathesis (OpenAPI fuzzing), oasdiff | | Schemathesis fuzzes every endpoint against its contract |
-| **Code quality** | Ruff, mypy (strict), import-linter, ESLint, Prettier, Semgrep, Renovate | | Boundary enforcement and typing are essential in a large monolith |
+| **Testing** | Vitest, fast-check (property-based), real Postgres/Redpanda in Docker, Playwright, k6, Schemathesis (OpenAPI fuzzing), oasdiff | | Schemathesis fuzzes every endpoint against its contract |
+| **Code quality** | TypeScript strict, ESLint (incl. `no-restricted-imports` boundary rules), Prettier, Semgrep, Renovate; pnpm workspaces + Turborepo | | Boundary enforcement and typing are essential across many services |
 
 ## 8.3 Backend language decision in depth
 
@@ -47,13 +51,14 @@
 | Industrial libraries | ★★★★ (asyncua, pymodbus) | ★★★★ | ★★★★★ (OPC Foundation .NET stack) | ★★★★ (Eclipse Milo) | ★★★ (node-opcua) |
 | Manufacturing industry precedent | Odoo, ERPNext (Python) | | Many MES vendors | SAP, Opcenter components | Tulip (JS stack) |
 
-**Recommendation:** Python/FastAPI/SQLAlchemy. It offers:
+**Decision:** TypeScript with NestJS, Drizzle and Zod (ADR-008, resolved 2026-12-01). It offers:
 
-1. One language across Layer 1 and Layer 2. Optimisers can import domain contracts (e.g. `SchedulingProblem` Pydantic models) directly, and data scientists can read the domain code.
-2. SQLAlchemy's data-mapper pattern supports a clean domain layer, which Django's Active Record does not.
-3. A precedent of Python-based manufacturing systems at scale (Odoo, ERPNext).
+1. **One language end to end.** Services, the web app, the shop-floor PWA and the edge connector share the same Zod contracts (`@mom/contracts`): one definition validates requests on the server, types the client and generates OpenAPI.
+2. **Strong static typing** (TypeScript strict) with a clean domain layer: aggregates are plain classes, repositories map rows with Drizzle (data-mapper style, no Active Record).
+3. **A mature service framework.** NestJS gives modules, dependency injection, guards and filters for the cross-cutting pipeline (auth, command bus, problem+json), on the fast Fastify HTTP server.
+4. **First-class managed-Postgres support:** Drizzle and node-postgres work with Supabase's transaction pooler, and RLS tenancy needs only a transaction-local setting.
 
-**Trade-offs accepted:** weaker static typing than .NET/Java. This is mitigated with mypy strict, Pydantic and import-linter, plus a discipline of keeping CPU-intensive work (MRP, scheduling, KPI projections) in worker processes.
+**Trade-offs accepted:** the Python AI/OR ecosystem is not in-process. Layer 2 optimisers (OR-Tools, ML models) run as separate services behind the pluggable `SchedulingProblem`/`ScheduleProposal` interface (docs/02), consuming events and calling commands like any other principal. That boundary was already part of the architecture. CPU-intensive work (MRP, scheduling, KPI projections) stays in worker processes.
 
 **When to choose differently:** pick .NET or Java if the team's existing expertise is there (especially if FSM is built on it) *and* the AI team accepts a service boundary. That boundary exists anyway in our architecture (the gateway). Choose Django if speed-to-MVP dominates and the team is comfortable accepting looser DDD separation.
 
@@ -132,7 +137,7 @@ Our differentiators:
 | ADR-005 | Append-only ledgers + current-state aggregates (not full event sourcing) | Proposed | Simpler than ES; still full history for facts that matter |
 | ADR-006 | Transactional outbox; NATS JetStream from Phase 5 | Proposed | Delayed broker adoption vs. early infra cost |
 | ADR-007 | In-house state machines + approval policy engine; no BPMN engine | Proposed | Less "visual workflow" flexibility vs. much lower complexity |
-| ADR-008 | Python/FastAPI/SQLAlchemy backend; React/TS frontend | **Pending Phase 0** (FSM stack alignment) | AI alignment vs. raw performance/typing |
+| ADR-008 | TypeScript platform: NestJS + Drizzle + Zod services, React/TS frontend | **Accepted 2026-12-01** | One language and shared contracts end to end vs. in-process Python AI libraries (Layer 2 integrates via APIs/events) |
 | ADR-009 | Read-only, outbound-only edge connector; no machine control | Proposed | Safety and simplicity vs. closed-loop features |
 | ADR-010 | Agents as governed principals via gateway; L0–L4 autonomy | Proposed | Governance overhead vs. trust and safety |
 | ADR-011 | UUIDv7 IDs; `occurred_at` + `recorded_at` on all facts | Proposed | Storage overhead vs. offline safety and AI time correctness |

@@ -1,0 +1,26 @@
+# Kong DB-less configuration: local equivalent of the production gateway (docs/09 §9.5).
+# The public API paths stay exactly as in docs/07 §7.5; the gateway routes by prefix.
+# In production the gateway also validates JWTs (jwt / openid-connect plugin) and
+# applies per-principal rate limits; services still re-validate tokens (zero trust).
+_format_version: '3.0'
+
+services:
+  - name: organization
+    url: http://organization-api:8000
+    routes:
+      - name: organization-api
+        paths: ['/api/v1/sites', '/api/v1/organization']
+        strip_path: false
+
+  - name: product-definition
+    url: http://product-definition-api:8000
+    routes:
+      - name: product-definition-api
+        paths: ['/api/v1/items', '/api/v1/product-definition']
+        strip_path: false
+
+plugins:
+  - name: correlation-id
+    config: { header_name: X-Request-Id, generator: uuid, echo_downstream: true }
+  - name: rate-limiting
+    config: { minute: 600, policy: local }

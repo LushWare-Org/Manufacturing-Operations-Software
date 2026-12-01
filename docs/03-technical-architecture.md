@@ -1,5 +1,7 @@
 # Report 3 — Technical Architecture
 
+> **Superseded in part by [Report 9 — Microservices](09-microservices-architecture.md).** §3.1 (pattern), §3.2 (containers), the in-process/cross-module transaction parts of §3.3, the shared-database layout in §3.5, the broker choice in §3.8 and §3.10 deployment are replaced. The command pipeline, API conventions (§3.6), industrial integration (§3.7), event envelope and security model (§3.9) still apply, now **inside each service**.
+
 ## 3.1 Architectural pattern: modular monolith
 
 ### Options evaluated
@@ -89,8 +91,8 @@ src/mom/
     product_definition/
       domain/                # aggregates, value objects, domain services, invariants — NO framework imports
       application/           # command handlers, query handlers, DTOs, ports (interfaces)
-      infrastructure/        # SQLAlchemy repositories, mappers, external adapters
-      api/                   # FastAPI routers, request/response schemas
+      infrastructure/        # Drizzle tables + repositories, external adapters
+      api/                   # NestJS controllers; request/response schemas live in @mom/contracts (Zod)
       events.py              # public event contracts (the ONLY things others may import)
       contracts.py           # public query interface for other modules (read-only facade)
     resources/  workforce/  inventory/  production/  maintenance/  quality/
@@ -98,11 +100,11 @@ src/mom/
   app.py                     # composition root
 ```
 
-**Boundary rules (enforced by `import-linter` contracts in CI):**
+**Boundary rules (enforced by ESLint `no-restricted-imports` rules in CI):**
 
 1. A module may import another module **only** via its `contracts.py` (synchronous read-only queries) or `events.py` (event types).
 2. No module writes to another module's tables. Cross-module writes happen via **commands** routed through the command bus.
-3. `domain/` packages must not import FastAPI, SQLAlchemy or any infrastructure.
+3. `domain/` folders must not import NestJS, Drizzle, pg or any infrastructure.
 4. Foreign keys across module schemas are allowed for **referential integrity** (e.g. `production.order_material_line.item_id → product_definition.item.id`), but ORM relationships across modules are not. Each module reads foreign data through contracts.
 
 ### Command & query flow

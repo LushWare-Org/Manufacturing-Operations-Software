@@ -1,5 +1,7 @@
 # Report 4 — Data Architecture
 
+> **Microservices note ([Report 9](09-microservices-architecture.md) §9.6–9.7):** each module's schema below becomes a **separate database owned by one service**. Relationships that cross module boundaries in the ER diagrams are **UUID references validated against local reference projections**, not foreign keys. Rows in §4.5 that rely on one DB transaction across modules (confirmation + backflush) are implemented as sagas. Production orders gain a transient `RELEASING` state. Everything inside a single module (ledgers, constraints, state machines, events) is unchanged.
+
 ## 4.1 Data classification
 
 | Class | Characteristics | Examples | Storage pattern |

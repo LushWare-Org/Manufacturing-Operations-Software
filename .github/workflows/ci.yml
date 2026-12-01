@@ -5,42 +5,85 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  MOM_TEST_DB_HOST: localhost:5432
+  MOM_TEST_KAFKA: localhost:19092
+
 jobs:
-  backend:
+  # Workspace-wide quality gates: lint (incl. service boundary rules), format, types, unit tests.
+  checks:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    env:
-      MOM_TEST_DB_HOST: localhost:5432
-      MOM_DATABASE_OWNER_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mom
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint & service boundaries
+        run: pnpm lint
+      - name: Format
+        run: pnpm format:check
+      - name: Type check
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test:unit
+      - name: Build
+        run: pnpm build
+
+  # Integration, messaging and cross-service tests against real Postgres + Kafka API.
+  integration:
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: mom
-        ports: ["5432:5432"]
+        ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.13"
-      - name: Create roles and test database
-        run: psql -h localhost -U postgres -d mom -f ../infra/postgres/init/01-roles.sql
+      - name: Start Redpanda
+        run: |
+          docker run -d --name redpanda -p 19092:19092 \
+            docker.redpanda.com/redpandadata/redpanda:v24.2.7 redpanda start \
+            --mode dev-container --smp 1 --memory 512M \
+            --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092 \
+            --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - name: Create service databases and roles
+        run: psql -h localhost -U postgres -f infra/postgres/init/01-service-databases.sql
         env:
           PGPASSWORD: postgres
-      - run: uv sync --frozen
-      - name: Lint
-        run: uv run ruff check . && uv run ruff format --check .
-      - name: Type check
-        run: uv run mypy
-      - name: Module boundary contracts
-        run: uv run lint-imports
-      - name: Migrations apply and match the model
-        run: uv run alembic upgrade head && uv run alembic check
-      - name: Tests
-        run: uv run pytest --cov=mom --cov-report=term-missing
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Wait for Redpanda
+        run: |
+          for i in $(seq 1 30); do docker exec redpanda rpk cluster health | grep -q 'Healthy:.*true' && exit 0; sleep 2; done
+          docker logs redpanda; exit 1
+      - name: Tests (unit + integration + e2e)
+        run: pnpm test
+
+  # Each service builds its own image (independent deployability), plus the web app.
+  images:
+    runs-on: ubuntu-latest
+    needs: [checks]
+    strategy:
+      matrix:
+        include:
+          - name: organization
+            args: --build-arg SERVICE=organization .
+          - name: product-definition
+            args: --build-arg SERVICE=product-definition .
+          - name: web
+            args: -f apps/web/Dockerfile .
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.name }}
+        run: DOCKER_BUILDKIT=1 docker build -t mom/${{ matrix.name }}:${{ github.sha }} ${{ matrix.args }}

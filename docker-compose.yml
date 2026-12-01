@@ -1,33 +1,161 @@
-# Local development infrastructure.
-#   docker compose up -d            -> PostgreSQL only
-#   docker compose --profile auth up -d  -> + Keycloak (OIDC), needed only when MOM_AUTH_MODE=oidc
+# Local development environment (docs/09 §9.11).
+#
+#   docker compose up -d --wait                  infrastructure: Postgres + Redpanda (Kafka API)
+#   docker compose --profile console up -d       + Redpanda Console UI      http://localhost:8180
+#   docker compose --profile auth up -d          + Keycloak (OIDC)          http://localhost:8280
+#   docker compose --profile apps up -d --build  + services, gateway, web app  http://localhost:8080
+#
+# Day to day, run infrastructure here and the services you work on from your
+# shell (pnpm dev). Host ports avoid the common 5432/8000 defaults where
+# another stack may be running.
+name: mom
+
+x-service-env: &service-env
+  MOM_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+  MOM_ENVIRONMENT: local
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: mom
     ports:
-      - "${MOM_PG_PORT:-5433}:5432"
+      - '${MOM_PG_PORT:-5433}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d mom"]
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 2s
       timeout: 3s
       retries: 30
 
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --memory 512M
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+    ports:
+      - '19092:19092'
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    healthcheck:
+      test: ['CMD-SHELL', "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.7.2
+    profiles: ['console']
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - '8180:8080'
+    depends_on: [redpanda]
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
-    profiles: ["auth"]
+    profiles: ['auth']
     command: start-dev
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
     ports:
-      - "8180:8080"
+      - '8280:8080'
+
+  # -- services (profile "apps") ------------------------------------------------------------
+  # Each service: one-shot migration job, then API (+ relay, + consumers).
+  organization-migrate:
+    build: { context: ., args: { SERVICE: organization } }
+    image: mom/organization:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &org-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://organization_app:organization_app@postgres:5432/mom_organization
+      MOM_DATABASE_SYSTEM_URL: postgres://organization_system:organization_system@postgres:5432/mom_organization
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_organization
+    depends_on: { postgres: { condition: service_healthy } }
+
+  organization-api:
+    image: mom/organization:local
+    profiles: ['apps']
+    environment: *org-env
+    depends_on: { organization-migrate: { condition: service_completed_successfully } }
+
+  organization-relay:
+    image: mom/organization:local
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *org-env
+    depends_on:
+      organization-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  product-definition-migrate:
+    build: { context: ., args: { SERVICE: product-definition } }
+    image: mom/product-definition:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &pd-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://product_definition_app:product_definition_app@postgres:5432/mom_product_definition
+      MOM_DATABASE_SYSTEM_URL: postgres://product_definition_system:product_definition_system@postgres:5432/mom_product_definition
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_product_definition
+    depends_on: { postgres: { condition: service_healthy } }
+
+  product-definition-api:
+    image: mom/product-definition:local
+    profiles: ['apps']
+    environment: *pd-env
+    depends_on: { product-definition-migrate: { condition: service_completed_successfully } }
+
+  product-definition-relay:
+    image: mom/product-definition:local
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *pd-env
+    depends_on:
+      product-definition-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  product-definition-consumers:
+    image: mom/product-definition:local
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *pd-env
+    depends_on:
+      product-definition-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  gateway:
+    image: kong:3.8
+    profiles: ['apps']
+    environment:
+      KONG_DATABASE: 'off'
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 'off'
+    volumes:
+      - ./deploy/gateway/kong.yml:/kong/kong.yml:ro
+    ports:
+      - '${MOM_GATEWAY_PORT:-8010}:8000'
+    depends_on: [organization-api, product-definition-api]
+
+  web:
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    image: mom/web:local
+    profiles: ['apps']
+    ports:
+      - '${MOM_WEB_PORT:-8080}:8080'
+    depends_on: [gateway]
 
 volumes:
   pgdata:
+  redpanda:

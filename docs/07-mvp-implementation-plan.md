@@ -1,5 +1,7 @@
 # Report 7 — MVP Implementation Plan
 
+> **Microservices note:** MVP scope, roles, entities, endpoints (served unchanged through the API gateway), screens, scenarios and acceptance criteria below are unchanged. **The sprint sequence in §7.8 is replaced by [Report 9 §9.15](09-microservices-architecture.md#mvp-sprint-plan-replaces-report-7-78)** (19 sprints, three parallel streams). MVP services: gateway, experience-bff, organization, workflow, notification, document, audit, integration (webhooks), product-definition, resources, workforce, inventory, production, maintenance.
+
 ## 7.1 Scope evaluation: are all six priority modules needed?
 
 | Priority module | In MVP? | Depth | Reasoning |

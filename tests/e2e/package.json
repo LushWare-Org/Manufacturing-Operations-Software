@@ -1,0 +1,22 @@
+{
+  "name": "@mom/e2e-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mom/contracts": "workspace:*",
+    "@mom/kernel": "workspace:*",
+    "@mom/organization-service": "workspace:*",
+    "@mom/product-definition-service": "workspace:*",
+    "@mom/service-kit": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
