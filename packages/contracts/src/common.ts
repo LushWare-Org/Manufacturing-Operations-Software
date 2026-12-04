@@ -67,6 +67,14 @@ export const AuditRecord = z.object({
   error: z.record(z.string(), z.unknown()).nullable(),
   reason: z.string().nullable(),
   correlation_id: Uuid,
+  resource_type: z.string().nullable().optional(),
+  resource_id: Uuid.nullable().optional(),
+  /** Field-level changes: { field: { from, to } }. */
+  changes: z
+    .record(z.string(), z.object({ from: z.unknown(), to: z.unknown() }))
+    .nullable()
+    .optional(),
+  client: z.record(z.string(), z.unknown()).nullable().optional(),
   recorded_at: z.string(),
 });
 export type AuditRecord = z.infer<typeof AuditRecord>;

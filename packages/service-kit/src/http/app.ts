@@ -11,7 +11,17 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { SystemClock, type Clock } from '@mom/kernel';
 import { CommandBus, type ApprovalGate, type CommandDefinition } from '../commands/bus';
 import { Database } from '../db/database';
-import { DevAuthProvider, OidcAuthProvider, type AuthProvider } from '../identity/auth';
+import {
+  CompositeAuth,
+  DevIdentityProvider,
+  OidcIdentityProvider,
+  RemoteAccessResolver,
+  SupabaseIdentityProvider,
+  TemplateAccessResolver,
+  type AccessResolver,
+  type AuthProvider,
+  type IdentityProvider,
+} from '../identity/auth';
 import type { ServiceSettings } from '../settings';
 import { HealthController, platformController } from './platform.controller';
 import { ProblemFilter } from './problem';
@@ -35,19 +45,40 @@ export interface ServiceAppOptions {
   db?: Database;
   clock?: Clock;
   auth?: AuthProvider;
+  /** Overrides how identities become principals (organization-service: memberships). */
+  accessResolver?: (db: Database) => AccessResolver;
   approvalGate?: ApprovalGate;
   logger?: boolean;
 }
 
-export function authFromSettings(settings: ServiceSettings): AuthProvider {
+export function identityFromSettings(settings: ServiceSettings): IdentityProvider {
   if (settings.authMode === 'oidc') {
-    return new OidcAuthProvider(
+    return new OidcIdentityProvider(
       settings.oidcIssuer ?? '',
       settings.oidcAudience,
       settings.oidcTenantClaim,
     );
   }
-  return new DevAuthProvider();
+  if (settings.authMode === 'supabase') {
+    return new SupabaseIdentityProvider({
+      url: settings.supabaseUrl ?? '',
+      jwtSecret: settings.supabaseJwtSecret,
+    });
+  }
+  return new DevIdentityProvider();
+}
+
+export function accessFromSettings(settings: ServiceSettings): AccessResolver {
+  return settings.accessMode === 'remote'
+    ? new RemoteAccessResolver(settings.accessUrl ?? '')
+    : new TemplateAccessResolver();
+}
+
+export function authFromSettings(
+  settings: ServiceSettings,
+  access: AccessResolver = accessFromSettings(settings),
+): AuthProvider {
+  return new CompositeAuth(identityFromSettings(settings), access);
 }
 
 const DOCS_HTML = (title: string) => `<!doctype html>
@@ -62,7 +93,12 @@ export async function createServiceApp(
   const ownsDb = !options.db;
   const db = options.db ?? Database.fromSettings(options.settings);
   const clock = options.clock ?? new SystemClock();
-  const auth = options.auth ?? authFromSettings(options.settings);
+  const auth =
+    options.auth ??
+    authFromSettings(
+      options.settings,
+      options.accessResolver ? options.accessResolver(db) : accessFromSettings(options.settings),
+    );
   const bus = new CommandBus(db, { clock, approvalGate: options.approvalGate }).register(
     ...options.commands,
   );
@@ -121,10 +157,10 @@ export async function createServiceApp(
       .setVersion('1')
       .addBearerAuth()
       .addGlobalParameters({
-        name: 'X-Tenant-Id',
+        name: 'X-Organization-Id',
         in: 'header',
         required: false,
-        description: 'Dev auth only',
+        description: 'Active organization (verified against your memberships)',
       })
       .build(),
   );

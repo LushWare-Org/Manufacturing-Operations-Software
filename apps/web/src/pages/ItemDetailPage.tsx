@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { ProcurementType, type Item } from '@mom/contracts';
 import { ApiError, describeError } from '../api/client';
 import { useItem, useItemAction, useUpdateItem } from '../api/hooks';
-import { hasPermission, useSession } from '../api/session';
+import { useAccess } from '../api/access';
 import { LifecycleActions } from '../components/LifecycleActions';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
@@ -160,12 +160,12 @@ function EditCard({ item, canEdit }: { item: Item; canEdit: boolean }) {
 }
 
 export function ItemDetailPage() {
-  const { itemId } = useParams({ from: '/items/$itemId' });
+  const { itemId } = useParams({ from: '/app/items/$itemId' });
   const navigate = useNavigate();
-  const session = useSession();
+  const access = useAccess();
   const item = useItem(itemId);
   const action = useItemAction();
-  const canEdit = hasPermission(session, 'product_definition.item.update');
+  const canEdit = access.can('product_definition.item.update');
 
   return (
     <Stack maw={960}>

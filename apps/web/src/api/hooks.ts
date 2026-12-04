@@ -19,7 +19,7 @@ import { useSession } from './session';
 const ItemPage = page(Item);
 
 export function useSites() {
-  const { tenantId } = useSession();
+  const { organizationId: tenantId } = useSession();
   return useQuery({
     queryKey: ['sites', tenantId],
     queryFn: () => api('/api/v1/sites', { schema: z.array(Site) }),
@@ -58,7 +58,7 @@ export interface ItemFilters {
 }
 
 export function useItems(filters: ItemFilters) {
-  const { tenantId } = useSession();
+  const { organizationId: tenantId } = useSession();
   return useInfiniteQuery({
     queryKey: ['items', tenantId, filters],
     enabled: Boolean(tenantId),
@@ -76,7 +76,7 @@ export function useItems(filters: ItemFilters) {
 }
 
 export function useItem(id: string) {
-  const { tenantId } = useSession();
+  const { organizationId: tenantId } = useSession();
   return useQuery({
     queryKey: ['item', tenantId, id],
     queryFn: () => api(`/api/v1/items/${id}`, { schema: Item }),
@@ -86,7 +86,7 @@ export function useItem(id: string) {
 
 function useItemMutation<V>(fn: (variables: V) => Promise<Item>) {
   const client = useQueryClient();
-  const { tenantId } = useSession();
+  const { organizationId: tenantId } = useSession();
   return useMutation({
     mutationFn: fn,
     onSuccess: (item) => {

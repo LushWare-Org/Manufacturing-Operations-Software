@@ -74,6 +74,7 @@ services:
   organization-migrate:
     build: { context: ., args: { SERVICE: organization } }
     image: mom/organization:local
+    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &org-env
@@ -81,16 +82,25 @@ services:
       MOM_DATABASE_URL: postgres://organization_app:organization_app@postgres:5432/mom_organization
       MOM_DATABASE_SYSTEM_URL: postgres://organization_system:organization_system@postgres:5432/mom_organization
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_organization
+      # Supabase Auth/Storage (optional locally): MOM_AUTH_MODE=supabase, MOM_SUPABASE_URL,
+      # MOM_SUPABASE_SERVICE_ROLE_KEY (server only, never the web app). Without them,
+      # dev auth is used and document uploads answer 503 STORAGE_NOT_CONFIGURED.
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_SUPABASE_SERVICE_ROLE_KEY: ${MOM_SUPABASE_SERVICE_ROLE_KEY:-}
+      MOM_PUBLIC_WEB_URL: ${MOM_PUBLIC_WEB_URL:-http://localhost:8080}
     depends_on: { postgres: { condition: service_healthy } }
 
   organization-api:
     image: mom/organization:local
+    pull_policy: never # built by the *-migrate service
     profiles: ['apps']
     environment: *org-env
     depends_on: { organization-migrate: { condition: service_completed_successfully } }
 
   organization-relay:
     image: mom/organization:local
+    pull_policy: never # built by the *-migrate service
     profiles: ['apps']
     command: ['node', 'dist/relay.js']
     environment: *org-env
@@ -101,6 +111,7 @@ services:
   product-definition-migrate:
     build: { context: ., args: { SERVICE: product-definition } }
     image: mom/product-definition:local
+    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &pd-env
@@ -108,16 +119,23 @@ services:
       MOM_DATABASE_URL: postgres://product_definition_app:product_definition_app@postgres:5432/mom_product_definition
       MOM_DATABASE_SYSTEM_URL: postgres://product_definition_system:product_definition_system@postgres:5432/mom_product_definition
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_product_definition
+      # Permissions come from organization memberships (GET /api/v1/me/access).
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
     depends_on: { postgres: { condition: service_healthy } }
 
   product-definition-api:
     image: mom/product-definition:local
+    pull_policy: never # built by the *-migrate service
     profiles: ['apps']
     environment: *pd-env
     depends_on: { product-definition-migrate: { condition: service_completed_successfully } }
 
   product-definition-relay:
     image: mom/product-definition:local
+    pull_policy: never # built by the *-migrate service
     profiles: ['apps']
     command: ['node', 'dist/relay.js']
     environment: *pd-env
@@ -127,6 +145,7 @@ services:
 
   product-definition-consumers:
     image: mom/product-definition:local
+    pull_policy: never # built by the *-migrate service
     profiles: ['apps']
     command: ['node', 'dist/consumers.js']
     environment: *pd-env
@@ -151,6 +170,7 @@ services:
   web:
     build: { context: ., dockerfile: apps/web/Dockerfile }
     image: mom/web:local
+    pull_policy: build
     profiles: ['apps']
     ports:
       - '${MOM_WEB_PORT:-8080}:8080'

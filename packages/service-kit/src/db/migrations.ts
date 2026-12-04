@@ -40,6 +40,11 @@ export interface MigrationContext {
   /** Tenant isolation for the app role + full access for this service's system role. */
   enableTenantRls(table: string, column?: string): Promise<void>;
   grantServiceRoles(spec: GrantSpec): Promise<void>;
+  /**
+   * Audit records v2: resource type/id and field-level changes (Platform Core).
+   * Every service applies it once, in its own migration.
+   */
+  extendAuditRecord(): Promise<void>;
 }
 
 export interface Migration {
@@ -236,6 +241,17 @@ function context(client: pg.ClientBase, platform: string, rolePrefix: string): M
         `GRANT UPDATE (dispatched_at, attempts, last_error) ON ${schema}.outbox_event TO ${system}`,
       );
       await exec(`GRANT DELETE ON ${schema}.idempotency_record TO ${system}`);
+    },
+
+    async extendAuditRecord() {
+      await exec(`
+        ALTER TABLE ${schema}.audit_record
+          ADD COLUMN IF NOT EXISTS resource_type varchar(100),
+          ADD COLUMN IF NOT EXISTS resource_id uuid,
+          ADD COLUMN IF NOT EXISTS changes jsonb`);
+      await exec(
+        `CREATE INDEX IF NOT EXISTS ix_audit_record_resource ON ${schema}.audit_record (tenant_id, resource_type, resource_id)`,
+      );
     },
   };
   return ctx;

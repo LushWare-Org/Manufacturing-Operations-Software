@@ -42,10 +42,29 @@ export const ServiceSettingsSchema = z
 
     kafkaBootstrapServers: z.string().default('localhost:19092'),
 
-    authMode: z.enum(['dev', 'oidc']).default('dev'),
+    // dev: Bearer dev + X-Dev-* headers (never in production); supabase: Supabase Auth
+    // access tokens; oidc: Keycloak or another OIDC issuer.
+    authMode: z.enum(['dev', 'oidc', 'supabase']).default('dev'),
     oidcIssuer: z.string().optional(),
     oidcAudience: z.string().default('mom-api'),
     oidcTenantClaim: z.string().default('tenant_id'),
+
+    // Supabase project URL (https://<ref>.supabase.co): Auth JWKS/issuer and Storage.
+    supabaseUrl: z.string().url().optional(),
+    // Legacy HS256 projects only; asymmetric-key projects are verified via JWKS.
+    supabaseJwtSecret: z.string().optional(),
+    // Server-only secret for Storage signed URLs and Auth admin (invitations).
+    // Never sent to browsers.
+    supabaseServiceRoleKey: z.string().optional(),
+    storageDocumentsBucket: z.string().default('mom-documents'),
+    storageImagesBucket: z.string().default('mom-images'),
+
+    // How services other than organization resolve permissions: "template" (role
+    // names in the token/dev headers) or "remote" (ask organization-service).
+    accessMode: z.enum(['template', 'remote']).default('template'),
+    accessUrl: z.string().optional(),
+    // Public URL of the web app (links in invitation emails).
+    publicWebUrl: z.string().default('http://localhost:5173'),
   })
   .superRefine((s, ctx) => {
     if (s.environment === 'production' && s.authMode === 'dev') {
@@ -53,6 +72,12 @@ export const ServiceSettingsSchema = z
     }
     if (s.authMode === 'oidc' && !s.oidcIssuer) {
       ctx.addIssue({ code: 'custom', message: 'MOM_OIDC_ISSUER is required for OIDC auth' });
+    }
+    if (s.authMode === 'supabase' && !s.supabaseUrl) {
+      ctx.addIssue({ code: 'custom', message: 'MOM_SUPABASE_URL is required for Supabase auth' });
+    }
+    if (s.accessMode === 'remote' && !s.accessUrl) {
+      ctx.addIssue({ code: 'custom', message: 'MOM_ACCESS_URL is required for remote access' });
     }
   });
 
@@ -75,6 +100,14 @@ const ENV_KEYS: Record<keyof ServiceSettingsInput, string> = {
   oidcIssuer: 'MOM_OIDC_ISSUER',
   oidcAudience: 'MOM_OIDC_AUDIENCE',
   oidcTenantClaim: 'MOM_OIDC_TENANT_CLAIM',
+  supabaseUrl: 'MOM_SUPABASE_URL',
+  supabaseJwtSecret: 'MOM_SUPABASE_JWT_SECRET',
+  supabaseServiceRoleKey: 'MOM_SUPABASE_SERVICE_ROLE_KEY',
+  storageDocumentsBucket: 'MOM_STORAGE_DOCUMENTS_BUCKET',
+  storageImagesBucket: 'MOM_STORAGE_IMAGES_BUCKET',
+  accessMode: 'MOM_ACCESS_MODE',
+  accessUrl: 'MOM_ACCESS_URL',
+  publicWebUrl: 'MOM_PUBLIC_WEB_URL',
 };
 
 /**

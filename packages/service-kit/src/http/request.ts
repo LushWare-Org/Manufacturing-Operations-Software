@@ -24,6 +24,13 @@ const PUBLIC = 'mom:public';
 /** Skip authentication (health probes, OpenAPI). */
 export const Public = () => SetMetadata(PUBLIC, true);
 
+const USER_SCOPED = 'mom:user-scoped';
+/**
+ * Authenticated, but no organization required (/me, POST /organizations). If the
+ * request names an organization it is still resolved (and verified).
+ */
+export const UserScoped = () => SetMetadata(USER_SCOPED, true);
+
 /** Authenticates every request except `@Public()` routes and attaches the principal. */
 export class AuthGuard implements CanActivate {
   constructor(
@@ -37,8 +44,14 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (isPublic) return true;
+    const userScoped = this.reflector.getAllAndOverride<boolean>(USER_SCOPED, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
     const request = context.switchToHttp().getRequest<FastifyRequest>();
-    request.principal = await this.auth.authenticate(request.headers);
+    request.principal = await this.auth.authenticate(request.headers, {
+      tenantRequired: !userScoped,
+    });
     return true;
   }
 }
@@ -51,8 +64,19 @@ export const CurrentPrincipal = createParamDecorator(
   },
 );
 
-export function requirePermission(principal: Principal, permission: string): void {
-  if (!principal.hasPermission(permission)) {
+/**
+ * Require `permission` organization-wide, or for `siteId` when given. Use
+ * `{ anySite: true }` for list endpoints that then filter by `principal.sitesWith`.
+ */
+export function requirePermission(
+  principal: Principal,
+  permission: string,
+  options: { siteId?: string | null; anySite?: boolean } = {},
+): void {
+  const ok = options.anySite
+    ? principal.hasAnyPermission(permission)
+    : principal.can(permission, options.siteId ?? null);
+  if (!ok) {
     throw new PermissionDenied(`Missing permission ${permission}`, { details: { permission } });
   }
 }

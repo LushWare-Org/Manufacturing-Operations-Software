@@ -12,6 +12,7 @@ import { uuid7 } from '@mom/kernel';
 import {
   Database,
   KafkaPublisher,
+  nameUuid,
   KafkaSource,
   OutboxRelay,
   ensureTopics,
@@ -95,7 +96,12 @@ describe.skipIf(!available)('site reference data flows between services over Kaf
   });
 
   it('a site created in organization appears in product-definition, and status changes follow', async () => {
-    const { tenant } = await provisionTenant(ORG.owner, { code: `E2E-${Date.now()}`, name: 'E2E' });
+    // The dev user `alice` (the test helpers' default) becomes the owner.
+    const { tenant } = await provisionTenant(ORG.owner, {
+      code: `E2E-${Date.now()}`,
+      name: 'E2E',
+      owner: { userId: nameUuid('alice'), email: 'alice@dev.local' },
+    });
     const client = httpClient(app);
     const created = await client.post(
       '/api/v1/sites',

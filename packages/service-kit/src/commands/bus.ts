@@ -65,23 +65,53 @@ export function commandMetadata(partial: Partial<CommandMetadata> = {}): Command
   };
 }
 
+/** Field-level change set recorded in the audit log: `{ field: { from, to } }`. */
+export type ChangeSet = Record<string, { from: unknown; to: unknown }>;
+
+/** Compare two flat snapshots and return the fields that differ. */
+export function diffSnapshots(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): ChangeSet {
+  const changes: ChangeSet = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const from = before[key] ?? null;
+    const to = after[key] ?? null;
+    if (canonicalJson(from) !== canonicalJson(to)) changes[key] = { from, to };
+  }
+  return changes;
+}
+
+export interface AuditResource {
+  resourceType: string;
+  resourceId: string | null;
+  changes?: ChangeSet | null;
+}
+
 export class CommandContext {
   readonly tracked: AggregateRoot[] = [];
+  auditResource: AuditResource | null = null;
 
   constructor(
     readonly principal: Principal,
     readonly meta: CommandMetadata,
     readonly tx: Tx,
     readonly now: Date,
+    /** The organization the command runs in (usually the principal's). */
+    readonly tenantId: string = principal.tenantId,
   ) {}
-
-  get tenantId(): string {
-    return this.principal.tenantId;
-  }
 
   /** Register an aggregate whose events and transitions must be persisted. */
   track(aggregate: AggregateRoot): void {
     if (!this.tracked.includes(aggregate)) this.tracked.push(aggregate);
+  }
+
+  /**
+   * Describe what the command changed, for the audit log. Defaults to the first
+   * tracked aggregate without field changes.
+   */
+  audit(resource: AuditResource): void {
+    this.auditResource = resource;
   }
 
   /** Enforce If-Match / expectedVersion against the loaded aggregate. */
@@ -99,8 +129,18 @@ export class CommandContext {
 export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   /** e.g. "product_definition.CreateItem.v1" */
   type: string;
-  permission: string;
+  /**
+   * Permission checked before the handler runs. `null` = any authenticated user;
+   * the handler then enforces its own rule (e.g. "only the invitee").
+   */
+  permission: string | null;
   schema: S;
+  /**
+   * Organization the command runs in, when it is not the principal's active one
+   * (creating an organization, answering an invitation). The resulting
+   * transaction, audit and events belong to that organization.
+   */
+  tenantId?: (payload: z.output<S>, principal: Principal, meta: CommandMetadata) => string;
   successStatus?: number;
   approvalPoint?: string;
   /** Site the command acts on (for site-scoped principals). Defaults to payload.site_id. */
@@ -220,24 +260,34 @@ export class CommandBus {
     }
     const payload = parsed.data as z.output<S>;
 
+    const tenantId = command.tenantId
+      ? command.tenantId(payload, principal, meta)
+      : principal.tenantId;
+    if (!tenantId) {
+      throw new PermissionDenied('Choose an organization first', { code: 'ORGANIZATION_REQUIRED' });
+    }
+    const scope = { tenantId, userId: principal.id, email: principal.email };
+
     try {
-      const siteId = command.siteId
-        ? command.siteId(payload)
-        : ((payload as { site_id?: unknown }).site_id as string | undefined);
-      if (!principal.can(command.permission, typeof siteId === 'string' ? siteId : null)) {
-        throw new PermissionDenied(`Missing permission ${command.permission}`, {
-          details: { permission: command.permission },
-        });
+      if (command.permission !== null) {
+        const siteId = command.siteId
+          ? command.siteId(payload)
+          : ((payload as { site_id?: unknown }).site_id as string | undefined);
+        if (!principal.can(command.permission, typeof siteId === 'string' ? siteId : null)) {
+          throw new PermissionDenied(`Missing permission ${command.permission}`, {
+            details: { permission: command.permission },
+          });
+        }
       }
-      return await this.run(command, payload, principal, meta);
+      return await this.run(command, payload, principal, meta, tenantId);
     } catch (error) {
       if (error instanceof DryRunRollback) return error.result;
       const pg = pgError(error);
       if (pg?.code === '23505') {
         if (pg.constraint === IDEMPOTENCY_PK && meta.idempotencyKey) {
           // A concurrent request with the same key won the race; replay its result.
-          const replay = await this.db.tenantTx(principal.tenantId, (tx) =>
-            this.findReplay(tx, command, payload, principal, meta),
+          const replay = await this.db.tenantTx(scope, (tx) =>
+            this.findReplay(tx, command, payload, principal, meta, tenantId),
           );
           if (replay) return replay;
         }
@@ -245,11 +295,20 @@ export class CommandBus {
           code: 'UNIQUE_VIOLATION',
           details: { constraint: pg.constraint ?? null },
         });
-        await this.auditRejection(command, payload, principal, meta, conflict);
+        await this.auditRejection(command, payload, principal, meta, conflict, tenantId);
         throw conflict;
       }
+      if (pg?.code === '42501') {
+        // Row-level security refused the write: the database's authorization agrees
+        // with ours only if this never happens. Report it as a permission error.
+        const denied = new PermissionDenied('The database refused this change', {
+          code: 'PERMISSION_DENIED',
+        });
+        await this.auditRejection(command, payload, principal, meta, denied, tenantId);
+        throw denied;
+      }
       if (error instanceof DomainError) {
-        await this.auditRejection(command, payload, principal, meta, error);
+        await this.auditRejection(command, payload, principal, meta, error, tenantId);
       }
       throw error;
     }
@@ -260,18 +319,28 @@ export class CommandBus {
     payload: z.output<S>,
     principal: Principal,
     meta: CommandMetadata,
+    tenantId: string,
   ): Promise<CommandResult> {
     const now = this.clock.now();
     const requestHash = hashRequest(command.type, payload);
     const successStatus = command.successStatus ?? 200;
+    const scope = { tenantId, userId: principal.id, email: principal.email };
 
-    return this.db.tenantTx(principal.tenantId, async (tx) => {
+    return this.db.tenantTx(scope, async (tx) => {
       if (meta.idempotencyKey && !meta.dryRun) {
-        const replay = await this.findReplay(tx, command, payload, principal, meta, requestHash);
+        const replay = await this.findReplay(
+          tx,
+          command,
+          payload,
+          principal,
+          meta,
+          tenantId,
+          requestHash,
+        );
         if (replay) return replay;
       }
 
-      const ctx = new CommandContext(principal, meta, tx, now);
+      const ctx = new CommandContext(principal, meta, tx, now, tenantId);
       const decision = await this.gate.evaluate(command as CommandDefinition, payload, ctx);
       if (decision.required) {
         // Approval requests (202 Accepted + approval_request_id) arrive with the
@@ -290,7 +359,7 @@ export class CommandBus {
       const correlationId = meta.correlationId ?? meta.commandId;
       const actor = principal.asActor();
       const wrapOptions = {
-        tenantId: principal.tenantId,
+        tenantId,
         commandId: meta.commandId,
         correlationId,
         actor,
@@ -341,7 +410,7 @@ export class CommandBus {
         await tx.insert(platform.stateTransitionLog).values(
           transitions.map((t) => ({
             id: uuid7(),
-            tenantId: principal.tenantId,
+            tenantId,
             entityType: t.entityType,
             entityId: t.entityId,
             action: t.action,
@@ -354,12 +423,19 @@ export class CommandBus {
           })),
         );
       }
-      await tx
-        .insert(platform.auditRecord)
-        .values(auditValues(command, payload, principal, meta, now, 'executed', { result: data }));
+      const first = ctx.tracked[0];
+      const resource =
+        ctx.auditResource ??
+        (first ? { resourceType: first.meta.aggregateType, resourceId: first.id } : null);
+      await tx.insert(platform.auditRecord).values(
+        auditValues(command, payload, principal, meta, now, 'executed', tenantId, {
+          result: data,
+          resource,
+        }),
+      );
       if (meta.idempotencyKey) {
         await tx.insert(platform.idempotencyRecord).values({
-          tenantId: principal.tenantId,
+          tenantId,
           principalId: principal.id,
           key: meta.idempotencyKey,
           commandType: command.type,
@@ -388,6 +464,7 @@ export class CommandBus {
     payload: unknown,
     principal: Principal,
     meta: CommandMetadata,
+    tenantId: string,
     requestHash = hashRequest(command.type, payload),
   ): Promise<CommandResult | null> {
     const record = this.db.platform.idempotencyRecord;
@@ -396,7 +473,7 @@ export class CommandBus {
       .from(record)
       .where(
         and(
-          eq(record.tenantId, principal.tenantId),
+          eq(record.tenantId, tenantId),
           eq(record.principalId, principal.id),
           eq(record.key, meta.idempotencyKey ?? ''),
         ),
@@ -425,6 +502,7 @@ export class CommandBus {
     principal: Principal,
     meta: CommandMetadata,
     error: DomainError,
+    tenantId: string,
   ): Promise<void> {
     if (meta.dryRun) return;
     const errorDoc = toJson({
@@ -433,13 +511,20 @@ export class CommandBus {
       violations: error.violations,
       details: error.details,
     });
-    await this.db.tenantTx(principal.tenantId, async (tx) => {
-      await tx.insert(this.db.platform.auditRecord).values(
-        auditValues(command, payload, principal, meta, this.clock.now(), 'rejected', {
-          error: errorDoc,
-        }),
-      );
-    });
+    const scope = { tenantId, userId: principal.id, email: principal.email };
+    try {
+      await this.db.tenantTx(scope, async (tx) => {
+        await tx.insert(this.db.platform.auditRecord).values(
+          auditValues(command, payload, principal, meta, this.clock.now(), 'rejected', tenantId, {
+            error: errorDoc,
+          }),
+        );
+      });
+    } catch (auditError) {
+      // Never hide the original rejection (e.g. the organization does not exist,
+      // so its audit row cannot reference it). Log and move on.
+      console.warn(`could not audit rejected ${command.type}`, (auditError as Error).message);
+    }
   }
 }
 
@@ -456,11 +541,12 @@ function auditValues(
   meta: CommandMetadata,
   now: Date,
   status: 'executed' | 'rejected',
-  extra: { result?: JsonObject; error?: JsonObject },
+  tenantId: string,
+  extra: { result?: JsonObject; error?: JsonObject; resource?: AuditResource | null },
 ) {
   return {
     id: uuid7(),
-    tenantId: principal.tenantId,
+    tenantId,
     commandId: meta.commandId,
     commandType: command.type,
     status,
@@ -472,6 +558,9 @@ function auditValues(
     correlationId: meta.correlationId ?? meta.commandId,
     idempotencyKey: meta.idempotencyKey,
     client: meta.client,
+    resourceType: extra.resource?.resourceType ?? null,
+    resourceId: extra.resource?.resourceId ?? null,
+    changes: extra.resource?.changes ? toJson(extra.resource.changes) : null,
     recordedAt: now,
   };
 }

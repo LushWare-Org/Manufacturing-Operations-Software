@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { uuid7, type DomainEvent } from '@mom/kernel';
 import {
   DevAuthProvider,
+  DevIdentityProvider,
+  RemoteAccessResolver,
+  diffSnapshots,
   InMemoryBroker,
   Principal,
   PublishError,
@@ -75,7 +78,8 @@ describe('dev auth', () => {
     await expect(
       new DevAuthProvider().authenticate({ authorization: 'Bearer dev' }),
     ).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED',
+      code: 'ORGANIZATION_REQUIRED',
+      status: 401,
     });
     await expect(new DevAuthProvider().authenticate({})).rejects.toMatchObject({ status: 401 });
   });
@@ -95,6 +99,114 @@ describe('dev auth', () => {
     expect(a.tenantId).toBe(tenant);
     expect([...a.roles]).toEqual(['viewer']);
     expect(a.asActor()).toEqual({ type: 'user', id: a.id, name: 'bob', onbehalfof: null });
+  });
+});
+
+describe('site-scoped permissions', () => {
+  it('grants per site without leaking to other sites or the organization', () => {
+    const plant = uuid7();
+    const p = new Principal({
+      id: uuid7(),
+      kind: 'user',
+      tenantId: uuid7(),
+      displayName: 'sam',
+      roles: ['factory_manager'],
+      permissions: ['organization.site.read'],
+      sitePermissions: { [plant]: ['organization.site.update'] },
+    });
+    expect(p.can('organization.site.update', plant)).toBe(true);
+    expect(p.can('organization.site.update', uuid7())).toBe(false);
+    expect(p.can('organization.site.update')).toBe(false);
+    expect(p.hasAnyPermission('organization.site.update')).toBe(true);
+    expect([...(p.sitesWith('organization.site.update') ?? [])]).toEqual([plant]);
+    expect(p.sitesWith('organization.site.read')).toBeNull();
+  });
+});
+
+describe('dev identity', () => {
+  it('derives a stable email and reads the organization header', async () => {
+    const org = uuid7();
+    const id = await new DevIdentityProvider().identify({
+      authorization: 'Bearer dev',
+      'x-dev-user': 'Bob Smith',
+      'x-organization-id': org.toUpperCase(),
+    });
+    expect(id.email).toBe('bob-smith@dev.local');
+    expect(id.requestedTenantId).toBe(org);
+    await expect(
+      new DevIdentityProvider().identify({ authorization: 'Bearer dev', 'x-organization-id': 'x' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+
+  it('template access works without an organization on user-level routes', async () => {
+    const auth = new DevAuthProvider();
+    const p = await auth.authenticate({ authorization: 'Bearer dev' }, { tenantRequired: false });
+    expect(p.hasTenant).toBe(false);
+    expect(p.permissions.size).toBe(0);
+  });
+});
+
+describe('remote access', () => {
+  it('asks organization-service once per token and organization (cached)', async () => {
+    const org = uuid7();
+    const site = uuid7();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          organization_id: org,
+          user_id: uuid7(),
+          roles: ['employee'],
+          permissions: ['organization.site.read'],
+          site_permissions: { [site]: ['organization.document.upload'] },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    const resolver = new RemoteAccessResolver('http://org', { fetchImpl });
+    const identity = await new DevIdentityProvider().identify({
+      authorization: 'Bearer dev',
+      'x-organization-id': org,
+    });
+    const p = await resolver.resolve(identity, { tenantRequired: true });
+    await resolver.resolve(identity, { tenantRequired: true });
+    expect(calls).toBe(1);
+    expect(p.can('organization.document.upload', site)).toBe(true);
+    expect(p.can('organization.site.read')).toBe(true);
+    // Another user with the same (dev) token never gets this user's cached grant.
+    const other = await new DevIdentityProvider().identify({
+      authorization: 'Bearer dev',
+      'x-dev-user': 'someone-else',
+      'x-organization-id': org,
+    });
+    await resolver.resolve(other, { tenantRequired: true });
+    expect(calls).toBe(2);
+  });
+
+  it('maps 403 to NOT_A_MEMBER', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ code: 'NOT_A_MEMBER', title: 'Not a member' }), {
+        status: 403,
+      })) as unknown as typeof fetch;
+    const identity = await new DevIdentityProvider().identify({
+      authorization: 'Bearer dev',
+      'x-organization-id': uuid7(),
+    });
+    await expect(
+      new RemoteAccessResolver('http://org', { fetchImpl }).resolve(identity, {
+        tenantRequired: true,
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_A_MEMBER', status: 403 });
+  });
+});
+
+describe('audit diffs', () => {
+  it('reports only changed fields', () => {
+    expect(diffSnapshots({ a: 1, b: 'x', c: null }, { a: 1, b: 'y', d: 2 })).toEqual({
+      b: { from: 'x', to: 'y' },
+      d: { from: null, to: 2 },
+    });
   });
 });
 

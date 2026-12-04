@@ -93,10 +93,15 @@ function build(schemaName: string) {
       idempotencyKey: varchar('idempotency_key', { length: 200 }),
       client: jsonb('client'),
       recordedAt: ts('recorded_at').notNull(),
+      // Added by MigrationContext.extendAuditRecord() (migration 0002 of each service).
+      resourceType: varchar('resource_type', { length: 100 }),
+      resourceId: uuid('resource_id'),
+      changes: jsonb('changes'),
     },
     (t) => [
       index('ix_audit_record_tenant_recorded').on(t.tenantId, t.recordedAt),
       index('ix_audit_record_command').on(t.commandId),
+      index('ix_audit_record_resource').on(t.tenantId, t.resourceType, t.resourceId),
     ],
   );
 

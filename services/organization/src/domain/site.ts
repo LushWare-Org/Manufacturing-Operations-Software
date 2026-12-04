@@ -1,23 +1,35 @@
 /**
- * Sites: plants / factories, the root of the ISA-95 hierarchy. Every operational
- * record in every service is site-scoped. Areas, lines, calendars, shift
- * patterns, UoM and reason codes join this service in Phase 1 (docs/09 §9.3).
+ * Sites: plants, warehouses and offices, the root of the ISA-95 hierarchy.
+ * Every operational record in every service is site-scoped (`site_id`).
  *
  * Framework-free: no NestJS, Drizzle or database imports here.
  */
-import type { SiteAction, SiteStatus } from '@mom/contracts';
+import type {
+  AddressView,
+  CreateSiteBody,
+  SiteAction,
+  SiteStatus,
+  SiteType,
+  UpdateSiteBody,
+} from '@mom/contracts';
 import {
   AggregateRoot,
   ErrorCollector,
   StateMachine,
-  isValidTimeZone,
   uuid7,
   type AggregateMeta,
   type JsonObject,
 } from '@mom/kernel';
+import {
+  checkCode,
+  checkTimeZone,
+  clean,
+  normalizeAddress,
+  normalizeCode,
+  type Snapshot,
+} from './common';
 
-export const CODE_PATTERN = /^[A-Z0-9][A-Z0-9._-]{0,39}$/;
-export const CODE_RULE = "1-40 chars: A-Z, 0-9, '.', '_', '-'";
+export { CODE_PATTERN, CODE_RULE } from './common';
 
 export const SITE_LIFECYCLE = new StateMachine<SiteStatus, SiteAction>('Site', [
   { action: 'deactivate', from: ['active'], to: 'inactive' },
@@ -30,42 +42,67 @@ const META: AggregateMeta = {
   publishesState: true,
 };
 
-export interface SiteState {
+export interface SiteDetails {
+  name: string;
+  siteType: SiteType;
+  timeZone: string;
+  description: string | null;
+  email: string | null;
+  phone: string | null;
+  address: AddressView;
+}
+
+export interface SiteState extends SiteDetails {
   id: string;
   tenantId: string;
   code: string;
-  name: string;
-  timeZone: string;
   status: SiteStatus;
-  address: Record<string, string>;
   version: number;
   createdAt: Date;
   updatedAt: Date;
+  createdBy: string | null;
+  updatedBy: string | null;
 }
 
 export class Site extends AggregateRoot {
   readonly meta = META;
   code: string;
-  name: string;
-  timeZone: string;
   status: SiteStatus;
-  address: Record<string, string>;
+  details: SiteDetails;
   readonly createdAt: Date;
   updatedAt: Date;
+  readonly createdBy: string | null;
+  updatedBy: string | null;
 
   private constructor(state: SiteState) {
     super(state.id, state.tenantId, state.version);
     this.code = state.code;
-    this.name = state.name;
-    this.timeZone = state.timeZone;
     this.status = state.status;
-    this.address = state.address;
+    this.details = {
+      name: state.name,
+      siteType: state.siteType,
+      timeZone: state.timeZone,
+      description: state.description,
+      email: state.email,
+      phone: state.phone,
+      address: state.address,
+    };
     this.createdAt = state.createdAt;
     this.updatedAt = state.updatedAt;
+    this.createdBy = state.createdBy;
+    this.updatedBy = state.updatedBy;
   }
 
   static rehydrate(state: SiteState): Site {
     return new Site(state);
+  }
+
+  get name(): string {
+    return this.details.name;
+  }
+
+  get timeZone(): string {
+    return this.details.timeZone;
   }
 
   static create(input: {
@@ -74,45 +111,115 @@ export class Site extends AggregateRoot {
     name: string;
     timeZone: string;
     now: Date;
-    address?: Record<string, string>;
+    siteType?: SiteType;
+    description?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    address?: CreateSiteBody['address'];
+    actorId?: string | null;
   }): Site {
-    const code = input.code.trim().toUpperCase();
-    const name = input.name.trim();
+    const code = normalizeCode(input.code);
     const errors = new ErrorCollector();
-    if (!CODE_PATTERN.test(code)) errors.add('code', CODE_RULE, 'INVALID_CODE');
-    if (!name) errors.add('name', 'Name is required', 'REQUIRED');
-    if (!isValidTimeZone(input.timeZone)) {
-      errors.add('time_zone', `Unknown IANA time zone '${input.timeZone}'`, 'INVALID_TIME_ZONE');
-    }
+    checkCode(code, errors);
+    const details = Site.validate(
+      {
+        name: input.name,
+        siteType: input.siteType ?? 'plant',
+        timeZone: input.timeZone,
+        description: clean(input.description),
+        email: clean(input.email),
+        phone: clean(input.phone),
+        address: normalizeAddress(input.address),
+      },
+      errors,
+    );
     errors.throwIfAny('Invalid site');
 
     const site = new Site({
       id: uuid7(),
       tenantId: input.tenantId,
       code,
-      name,
-      timeZone: input.timeZone,
       status: 'active',
-      address: input.address ?? {},
+      ...details,
       version: 1,
       createdAt: input.now,
       updatedAt: input.now,
+      createdBy: input.actorId ?? null,
+      updatedBy: input.actorId ?? null,
     });
     site.markNew();
     site.recordTransition('create', null, site.status, input.now);
     site.recordEvent(
       'created',
       input.now,
-      { site_id: site.id, code, name, time_zone: site.timeZone },
+      {
+        site_id: site.id,
+        code,
+        name: details.name,
+        time_zone: details.timeZone,
+        site_type: details.siteType,
+      },
       { siteId: site.id },
     );
     return site;
   }
 
-  apply(action: string, now: Date, reason: string | null = null): void {
+  private static validate(details: SiteDetails, errors: ErrorCollector): SiteDetails {
+    const name = details.name.trim();
+    if (!name) errors.add('name', 'Name is required', 'REQUIRED');
+    checkTimeZone('time_zone', details.timeZone, errors);
+    return { ...details, name };
+  }
+
+  snapshot(): Snapshot {
+    const d = this.details;
+    return {
+      name: d.name,
+      site_type: d.siteType,
+      time_zone: d.timeZone,
+      description: d.description,
+      email: d.email,
+      phone: d.phone,
+      address: d.address,
+    };
+  }
+
+  update(changes: UpdateSiteBody, now: Date, actorId: string): boolean {
+    const before = JSON.stringify(this.snapshot());
+    const d = { ...this.details };
+    if (changes.name !== undefined) d.name = changes.name;
+    if (changes.site_type !== undefined) d.siteType = changes.site_type;
+    if (changes.time_zone !== undefined) d.timeZone = changes.time_zone;
+    if (changes.description !== undefined) d.description = clean(changes.description);
+    if (changes.email !== undefined) d.email = clean(changes.email);
+    if (changes.phone !== undefined) d.phone = clean(changes.phone);
+    if (changes.address !== undefined) d.address = normalizeAddress(changes.address);
+    const errors = new ErrorCollector();
+    const validated = Site.validate(d, errors);
+    errors.throwIfAny('Invalid site');
+    this.details = validated;
+    if (JSON.stringify(this.snapshot()) === before) return false;
+    this.updatedAt = now;
+    this.updatedBy = actorId;
+    this.recordEvent(
+      'updated',
+      now,
+      { site_id: this.id, code: this.code, name: validated.name, time_zone: validated.timeZone },
+      { siteId: this.id },
+    );
+    return true;
+  }
+
+  apply(
+    action: string,
+    now: Date,
+    reason: string | null = null,
+    actorId: string | null = null,
+  ): void {
     const previous = this.status;
     this.status = SITE_LIFECYCLE.target(previous, action);
     this.updatedAt = now;
+    if (actorId) this.updatedBy = actorId;
     this.recordTransition(action, previous, this.status, now, reason);
     this.recordEvent(
       'status_changed',
@@ -130,9 +237,10 @@ export class Site extends AggregateRoot {
     return {
       site_id: this.id,
       code: this.code,
-      name: this.name,
-      time_zone: this.timeZone,
+      name: this.details.name,
+      time_zone: this.details.timeZone,
       status: this.status,
+      site_type: this.details.siteType,
     };
   }
 }

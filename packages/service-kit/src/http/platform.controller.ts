@@ -10,7 +10,7 @@
  */
 import { Controller, Get, Inject, Param, Query, type Type } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { and, asc, desc, eq, gt, like, lt, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, like, lt, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { NotFound } from '@mom/kernel';
 import type { Database } from '../db/database';
@@ -31,6 +31,9 @@ const EventsQuery = z.object({
 const AuditQuery = z.object({
   command_type: z.string().max(150).optional(),
   status: z.enum(['executed', 'rejected']).optional(),
+  resource_type: z.string().max(100).optional(),
+  resource_id: z.uuid().optional(),
+  actor_id: z.uuid().optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -48,6 +51,10 @@ export function auditView(r: AuditRow) {
     error: r.error,
     reason: r.reason,
     correlation_id: r.correlationId,
+    resource_type: r.resourceType ?? null,
+    resource_id: r.resourceId ?? null,
+    changes: r.changes ?? null,
+    client: r.client ?? null,
     recorded_at: r.recordedAt.toISOString(),
   };
 }
@@ -90,7 +97,7 @@ export function platformController(slug: string, permissionPrefix: string): Type
       if (query.type_prefix)
         filters.push(like(t.type, `${query.type_prefix.replace(/[%_\\]/g, '\\$&')}%`));
       if (query.aggregate_id) filters.push(eq(t.aggregateId, query.aggregate_id));
-      const rows = await this.db.tenantTx(principal.tenantId, (tx) =>
+      const rows = await this.db.principalTx(principal, (tx) =>
         tx
           .select()
           .from(t)
@@ -114,9 +121,12 @@ export function platformController(slug: string, permissionPrefix: string): Type
       const filters: SQL[] = [];
       if (query.command_type) filters.push(eq(t.commandType, query.command_type));
       if (query.status) filters.push(eq(t.status, query.status));
+      if (query.resource_type) filters.push(eq(t.resourceType, query.resource_type));
+      if (query.resource_id) filters.push(eq(t.resourceId, query.resource_id));
+      if (query.actor_id) filters.push(sql`${t.actor}->>'id' = ${query.actor_id}`);
       const after = decodeCursor(query.cursor);
       if (after) filters.push(lt(t.id, after));
-      const rows = await this.db.tenantTx(principal.tenantId, (tx) =>
+      const rows = await this.db.principalTx(principal, (tx) =>
         tx
           .select()
           .from(t)
@@ -134,7 +144,7 @@ export function platformController(slug: string, permissionPrefix: string): Type
     ) {
       requirePermission(principal, `${permissionPrefix}.audit.read`);
       const t = this.db.platform.auditRecord;
-      const [row] = await this.db.tenantTx(principal.tenantId, (tx) =>
+      const [row] = await this.db.principalTx(principal, (tx) =>
         tx.select().from(t).where(eq(t.id, id)).limit(1),
       );
       if (!row) throw new NotFound('Audit record not found');

@@ -24,6 +24,16 @@ export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 /** Anything that can run queries: the pool-backed db or an open transaction. */
 export type Queryable = Db | Tx;
 
+/**
+ * Who a transaction acts for. Set transaction-locally as `app.tenant_id`,
+ * `app.user_id` and `app.user_email`, which RLS policies read.
+ */
+export interface SessionScope {
+  tenantId: string;
+  userId?: string | null;
+  email?: string | null;
+}
+
 export interface DatabaseOptions {
   appUrl: string;
   systemUrl: string;
@@ -67,12 +77,31 @@ export class Database {
     });
   }
 
-  /** Transaction bound to one tenant (RLS). Throwing rolls back. */
-  async tenantTx<T>(tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  /**
+   * Transaction bound to one tenant and (optionally) one user (RLS). Throwing
+   * rolls back. A tenant of '' means "no organization" (user-level requests).
+   */
+  async tenantTx<T>(scope: string | SessionScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const s: SessionScope = typeof scope === 'string' ? { tenantId: scope } : scope;
     return this.appDb.transaction(async (tx) => {
-      await tx.execute(sql`SELECT set_config('app.tenant_id', ${tenantId}, true)`);
+      await tx.execute(
+        sql`SELECT set_config('app.tenant_id', ${s.tenantId}, true),
+                   set_config('app.user_id', ${s.userId ?? ''}, true),
+                   set_config('app.user_email', ${(s.email ?? '').toLowerCase()}, true)`,
+      );
       return fn(tx);
     });
+  }
+
+  /** Transaction for a principal: its organization, user id and email. */
+  async principalTx<T>(
+    principal: { tenantId: string; id: string; email: string | null },
+    fn: (tx: Tx) => Promise<T>,
+  ): Promise<T> {
+    return this.tenantTx(
+      { tenantId: principal.tenantId, userId: principal.id, email: principal.email },
+      fn,
+    );
   }
 
   /** Cross-tenant transaction for workers (relay, jobs). Never use it to serve API requests. */

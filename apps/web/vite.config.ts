@@ -14,8 +14,16 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api/v1/sites': organization,
+      '/api/v1/me': organization,
+      '/api/v1/organizations': organization,
       '/api/v1/organization': organization,
+      '/api/v1/sites': organization,
+      '/api/v1/departments': organization,
+      '/api/v1/members': organization,
+      '/api/v1/invitations': organization,
+      '/api/v1/roles': organization,
+      '/api/v1/permissions': organization,
+      '/api/v1/documents': organization,
       '/api/v1/items': productDefinition,
       '/api/v1/product-definition': productDefinition,
     },

@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import {
+  nameUuid,
   Database,
   InMemoryBroker,
   OutboxRelay,
@@ -151,7 +152,12 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
   it('provisions, serves commands and relays from the per-service platform schema', async () => {
     const { tenant } = await provisionTenant(
       OWNER,
-      { code: 'SHARED', name: 'Shared Mode' },
+      // The dev user `alice` (the test helpers' default) becomes the owner.
+      {
+        code: 'SHARED',
+        name: 'Shared Mode',
+        owner: { userId: nameUuid('alice'), email: 'alice@dev.local' },
+      },
       { platformSchema: 'organization_platform' },
     );
     const res = await httpClient(app).post(

@@ -7,10 +7,18 @@ import {
   redirect,
   useNavigate,
 } from '@tanstack/react-router';
+import { getSession } from './api/session';
 import { Shell } from './components/Shell';
+import { AuditPage, NotificationsPage, ProfilePage } from './pages/AccountPages';
+import { ResetPasswordPage, SignInPage } from './pages/AuthPages';
+import { DepartmentsPage } from './pages/DepartmentsPage';
+import { DocumentsPage } from './pages/DocumentsPage';
 import { ItemDetailPage } from './pages/ItemDetailPage';
 import { ItemsPage } from './pages/ItemsPage';
-import { SettingsPage } from './pages/SettingsPage';
+import { MembersPage } from './pages/MembersPage';
+import { OrganizationPage } from './pages/OrganizationPage';
+import { OrganizationsPage } from './pages/OrganizationsPage';
+import { RolesPage } from './pages/RolesPage';
 import { SitesPage } from './pages/SitesPage';
 
 function NotFound() {
@@ -19,42 +27,131 @@ function NotFound() {
     <Stack align="flex-start">
       <Title order={2}>Page not found</Title>
       <Text c="dimmed">The page you opened does not exist.</Text>
-      <Button onClick={() => void navigate({ to: '/items' })}>Go to items</Button>
+      <Button onClick={() => void navigate({ to: '/organizations' })}>Go to organizations</Button>
     </Stack>
   );
 }
 
-const root = createRootRoute({
+const root = createRootRoute({ component: Outlet, notFoundComponent: NotFound });
+
+// -- public: sign in, password reset ------------------------------------------------------------
+const signIn = createRoute({
+  getParentRoute: () => root,
+  path: '/sign-in',
+  beforeLoad: () => {
+    if (getSession().user) throw redirect({ to: '/organizations' });
+  },
+  component: SignInPage,
+});
+const resetPassword = createRoute({
+  getParentRoute: () => root,
+  path: '/reset-password',
+  component: ResetPasswordPage,
+});
+
+// -- signed in ----------------------------------------------------------------------------------
+const app = createRoute({
+  getParentRoute: () => root,
+  id: 'app',
+  beforeLoad: ({ location }) => {
+    const session = getSession();
+    if (!session.user) throw redirect({ to: '/sign-in' });
+    if (session.mustSetPassword) throw redirect({ to: '/reset-password' });
+    // Organization screens need an active organization.
+    const userLevel = ['/organizations', '/profile', '/notifications', '/invitations'];
+    if (!session.organizationId && !userLevel.includes(location.pathname)) {
+      throw redirect({ to: '/organizations' });
+    }
+  },
   component: () => (
     <Shell>
       <Outlet />
     </Shell>
   ),
-  notFoundComponent: NotFound,
+});
+
+const organizationsRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/organizations',
+  component: OrganizationsPage,
+});
+const organizationRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/organization',
+  component: OrganizationPage,
+});
+const itemsRoute = createRoute({ getParentRoute: () => app, path: '/items', component: ItemsPage });
+const sitesRoute = createRoute({ getParentRoute: () => app, path: '/sites', component: SitesPage });
+const departmentsRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/departments',
+  component: DepartmentsPage,
+});
+const membersRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/members',
+  component: MembersPage,
+});
+const rolesRoute = createRoute({ getParentRoute: () => app, path: '/roles', component: RolesPage });
+const documentsRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/documents',
+  component: DocumentsPage,
+});
+const auditRoute = createRoute({ getParentRoute: () => app, path: '/audit', component: AuditPage });
+const notificationsRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/notifications',
+  component: NotificationsPage,
+});
+const profileRoute = createRoute({
+  getParentRoute: () => app,
+  path: '/profile',
+  component: ProfilePage,
 });
 
 const index = createRoute({
-  getParentRoute: () => root,
+  getParentRoute: () => app,
   path: '/',
   beforeLoad: () => {
-    throw redirect({ to: '/items' });
+    throw redirect({ to: getSession().organizationId ? '/sites' : '/organizations' });
   },
 });
-const items = createRoute({ getParentRoute: () => root, path: '/items', component: ItemsPage });
 const item = createRoute({
-  getParentRoute: () => root,
+  getParentRoute: () => app,
   path: '/items/$itemId',
   component: ItemDetailPage,
 });
-const sites = createRoute({ getParentRoute: () => root, path: '/sites', component: SitesPage });
-const settings = createRoute({
-  getParentRoute: () => root,
-  path: '/settings',
-  component: SettingsPage,
+// Supabase invitation emails link here: same screen as /organizations.
+const invitations = createRoute({
+  getParentRoute: () => app,
+  path: '/invitations',
+  beforeLoad: () => {
+    throw redirect({ to: '/organizations' });
+  },
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren([index, items, item, sites, settings]),
+  routeTree: root.addChildren([
+    signIn,
+    resetPassword,
+    app.addChildren([
+      index,
+      invitations,
+      organizationsRoute,
+      organizationRoute,
+      itemsRoute,
+      item,
+      sitesRoute,
+      departmentsRoute,
+      membersRoute,
+      rolesRoute,
+      documentsRoute,
+      auditRoute,
+      notificationsRoute,
+      profileRoute,
+    ]),
+  ]),
   defaultPreload: 'intent',
 });
 

@@ -2,32 +2,182 @@ import type { ReactNode } from 'react';
 import {
   ActionIcon,
   AppShell,
-  Badge,
+  Avatar,
   Burger,
   Group,
+  Indicator,
+  Menu,
   NavLink,
+  Select,
   Text,
   Tooltip,
+  UnstyledButton,
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useSession } from '../api/session';
+import { useAccess } from '../api/access';
+import { useSites } from '../api/hooks';
+import { useMyOrganizations, useNotifications, useProfile } from '../api/platform';
+import { setSession, signOut, useSession } from '../api/session';
+import { useChooseOrganization } from '../pages/OrganizationsPage';
 
+/** Navigation; an entry shows when the user holds its permission somewhere. */
 const NAV = [
-  { to: '/items', label: 'Items', hint: 'Item master' },
-  { to: '/sites', label: 'Sites', hint: 'Plants and factories' },
-  { to: '/settings', label: 'Settings', hint: 'Tenant connection' },
+  { to: '/items', label: 'Items', hint: 'Item master', permission: 'product_definition.item.read' },
+  {
+    to: '/sites',
+    label: 'Plants',
+    hint: 'Plants and warehouses',
+    permission: 'organization.site.read',
+  },
+  {
+    to: '/departments',
+    label: 'Departments',
+    hint: 'Structure',
+    permission: 'organization.department.read',
+  },
+  {
+    to: '/documents',
+    label: 'Documents',
+    hint: 'Files and versions',
+    permission: 'organization.document.read',
+  },
+  {
+    to: '/members',
+    label: 'People',
+    hint: 'Members and invitations',
+    permission: 'organization.member.read',
+  },
+  { to: '/roles', label: 'Roles', hint: 'Permissions', permission: 'organization.role.read' },
+  {
+    to: '/audit',
+    label: 'Audit log',
+    hint: 'Who changed what',
+    permission: 'organization.audit.read',
+  },
+  {
+    to: '/organization',
+    label: 'Organization',
+    hint: 'Company profile',
+    permission: 'organization.org.read',
+  },
 ] as const;
+
+function OrganizationSwitcher() {
+  const session = useSession();
+  const organizations = useMyOrganizations();
+  const choose = useChooseOrganization();
+  const active = (organizations.data ?? []).filter(
+    (o) => o.status === 'active' && o.membership_status === 'active',
+  );
+  if (active.length === 0) return null;
+  return (
+    <Select
+      aria-label="Organization"
+      size="xs"
+      w={200}
+      visibleFrom="sm"
+      data={active.map((o) => ({ value: o.id, label: o.name }))}
+      value={session.organizationId || null}
+      placeholder="Choose organization"
+      onChange={(v) => v && v !== session.organizationId && choose(v)}
+      allowDeselect={false}
+    />
+  );
+}
+
+/** Plant filter for plant-specific screens (documents, and future modules). */
+function PlantSelector() {
+  const session = useSession();
+  const sites = useSites();
+  if (!session.organizationId || (sites.data?.length ?? 0) < 2) return null;
+  return (
+    <Select
+      aria-label="Plant"
+      size="xs"
+      w={170}
+      visibleFrom="md"
+      data={[
+        { value: '', label: 'All plants' },
+        ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.code })),
+      ]}
+      value={session.siteId}
+      onChange={(v) => setSession({ siteId: v ?? '' })}
+      allowDeselect={false}
+    />
+  );
+}
+
+function NotificationBell() {
+  const navigate = useNavigate();
+  const unread = useNotifications(true).data?.unread_count ?? 0;
+  return (
+    <Tooltip label="Notifications">
+      <Indicator disabled={unread === 0} label={unread > 9 ? '9+' : unread} size={16} offset={4}>
+        <ActionIcon
+          variant="default"
+          aria-label="Notifications"
+          onClick={() => void navigate({ to: '/notifications' })}
+        >
+          🔔
+        </ActionIcon>
+      </Indicator>
+    </Tooltip>
+  );
+}
+
+function UserMenu() {
+  const session = useSession();
+  const profile = useProfile();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const name = profile.data?.full_name || session.user?.name || session.user?.email || '';
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <UnstyledButton aria-label="Account">
+          <Avatar
+            src={profile.data?.avatar_url}
+            radius="xl"
+            size="sm"
+            name={name}
+            color="initials"
+          />
+        </UnstyledButton>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{session.user?.email}</Menu.Label>
+        <Menu.Item onClick={() => void navigate({ to: '/profile' })}>My profile</Menu.Item>
+        <Menu.Item onClick={() => void navigate({ to: '/organizations' })}>Organizations</Menu.Item>
+        <Menu.Divider />
+        <Menu.Item
+          color="red"
+          onClick={() =>
+            void signOut().then(() => {
+              client.clear();
+              void navigate({ to: '/sign-in' });
+            })
+          }
+        >
+          Sign out
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
 
 export function Shell({ children }: { children: ReactNode }) {
   const [opened, { toggle, close }] = useDisclosure();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const session = useSession();
+  const access = useAccess();
   const { setColorScheme } = useMantineColorScheme();
   const scheme = useComputedColorScheme('light');
+  const nav = session.organizationId ? NAV.filter((item) => access.canAny(item.permission)) : [];
 
   return (
     <AppShell
@@ -40,19 +190,11 @@ export function Shell({ children }: { children: ReactNode }) {
           <Group gap="sm" wrap="nowrap">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
             <Text fw={700}>MOM Platform</Text>
+            <OrganizationSwitcher />
+            <PlantSelector />
           </Group>
           <Group gap="xs" wrap="nowrap">
-            {session.tenantId ? (
-              <Tooltip label={`Tenant ${session.tenantId}`}>
-                <Badge variant="light" visibleFrom="xs">
-                  {session.user} · {session.roles}
-                </Badge>
-              </Tooltip>
-            ) : (
-              <Badge color="orange" variant="light">
-                Not connected
-              </Badge>
-            )}
+            <NotificationBell />
             <ActionIcon
               variant="default"
               aria-label="Toggle colour scheme"
@@ -60,11 +202,12 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               {scheme === 'light' ? '☾' : '☀'}
             </ActionIcon>
+            <UserMenu />
           </Group>
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs">
-        {NAV.map((item) => (
+        {nav.map((item) => (
           <NavLink
             key={item.to}
             label={item.label}
@@ -76,6 +219,15 @@ export function Shell({ children }: { children: ReactNode }) {
             }}
           />
         ))}
+        <NavLink
+          label="Organizations"
+          description="Switch, create, invitations"
+          active={pathname === '/organizations'}
+          onClick={() => {
+            void navigate({ to: '/organizations' });
+            close();
+          }}
+        />
       </AppShell.Navbar>
       <AppShell.Main>{children}</AppShell.Main>
     </AppShell>

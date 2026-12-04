@@ -87,24 +87,25 @@ export async function ownerQuery<T extends pg.QueryResultRow = Record<string, un
 }
 
 export function auth(
-  tenantId: string,
-  options: { user?: string; roles?: string; kind?: string } = {},
+  tenantId: string | null,
+  options: { user?: string; roles?: string; kind?: string; email?: string } = {},
 ): Record<string, string> {
   const headers: Record<string, string> = {
     authorization: 'Bearer dev',
-    'x-tenant-id': tenantId,
     'x-dev-user': options.user ?? 'alice',
     'x-dev-roles': options.roles ?? 'tenant_admin',
   };
+  if (tenantId) headers['x-organization-id'] = tenantId;
+  if (options.email) headers['x-dev-email'] = options.email;
   if (options.kind) headers['x-dev-kind'] = options.kind;
   return headers;
 }
 
 /** Auth headers plus a fresh Idempotency-Key. */
 export function cmdHeaders(
-  tenantId: string,
+  tenantId: string | null,
   extra: Record<string, string> = {},
-  options: { user?: string; roles?: string } = {},
+  options: { user?: string; roles?: string; email?: string } = {},
 ): Record<string, string> {
   return { ...auth(tenantId, options), 'idempotency-key': randomUUID(), ...extra };
 }
@@ -145,6 +146,9 @@ export function httpClient(app: ServiceApp) {
       call('POST', url, { body, headers }),
     patch: (url: string, body: unknown, headers?: Record<string, string>) =>
       call('PATCH', url, { body, headers }),
+    put: (url: string, body: unknown, headers?: Record<string, string>) =>
+      call('PUT', url, { body, headers }),
+    delete: (url: string, headers?: Record<string, string>) => call('DELETE', url, { headers }),
   };
 }
 export type HttpClient = ReturnType<typeof httpClient>;

@@ -16,11 +16,28 @@ export function QueryState({
   const navigate = useNavigate();
   if (error instanceof ApiError && (error.code === 'NO_SESSION' || error.status === 401)) {
     return (
-      <Alert color="orange" title="Not connected">
+      <Alert color="orange" title="Signed out">
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">Choose a tenant to work with.</Text>
-          <Button size="xs" onClick={() => void navigate({ to: '/settings' })}>
-            Open settings
+          <Text size="sm">Your session has ended. Sign in again to continue.</Text>
+          <Button size="xs" onClick={() => void navigate({ to: '/sign-in' })}>
+            Sign in
+          </Button>
+        </Stack>
+      </Alert>
+    );
+  }
+  if (
+    error instanceof ApiError &&
+    ['NO_ORGANIZATION', 'NOT_A_MEMBER', 'MEMBERSHIP_SUSPENDED', 'ORGANIZATION_SUSPENDED'].includes(
+      error.code,
+    )
+  ) {
+    return (
+      <Alert color="orange" title="No access to this organization">
+        <Stack gap="xs" align="flex-start">
+          <Text size="sm">{describeError(error)}</Text>
+          <Button size="xs" onClick={() => void navigate({ to: '/organizations' })}>
+            Choose an organization
           </Button>
         </Stack>
       </Alert>

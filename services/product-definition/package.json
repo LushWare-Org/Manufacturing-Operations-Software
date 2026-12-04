@@ -11,14 +11,14 @@
     "./tables": "./src/infrastructure/tables.ts"
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
-    "relay": "tsx src/relay.ts",
-    "migrate": "tsx src/migrate.ts",
+    "dev": "tsx watch --tsconfig ../../tsconfig.base.json src/main.ts",
+    "relay": "tsx --tsconfig ../../tsconfig.base.json src/relay.ts",
+    "migrate": "tsx --tsconfig ../../tsconfig.base.json src/migrate.ts",
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.json",
     "test:unit": "vitest run --project unit",
     "test": "vitest run",
-    "consumers": "tsx src/consumers.main.ts"
+    "consumers": "tsx --tsconfig ../../tsconfig.base.json src/consumers.main.ts"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "^1.11.0",

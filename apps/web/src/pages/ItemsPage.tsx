@@ -20,7 +20,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ItemStatus, ItemType, ProcurementType, TrackingMode } from '@mom/contracts';
 import { useCreateItem, useItems } from '../api/hooks';
-import { hasPermission, useSession } from '../api/session';
+import { useAccess } from '../api/access';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { applyServerErrors, blankToUndefined, notifySuccess } from '../lib/forms';
@@ -188,7 +188,7 @@ function CreateItemModal({ opened, onClose }: { opened: boolean; onClose: () => 
 }
 
 export function ItemsPage() {
-  const session = useSession();
+  const access = useAccess();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [q] = useDebouncedValue(search, 300);
@@ -207,7 +207,7 @@ export function ItemsPage() {
             Everything you stock or make: materials, components, products, spares, tools.
           </Text>
         </div>
-        {hasPermission(session, 'product_definition.item.create') && (
+        {access.can('product_definition.item.create') && (
           <Button onClick={() => setCreating(true)}>New item</Button>
         )}
       </Group>
