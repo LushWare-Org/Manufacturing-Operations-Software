@@ -39,6 +39,12 @@ export interface MigrationContext {
   createPlatformTables(): Promise<void>;
   /** Tenant isolation for the app role + full access for this service's system role. */
   enableTenantRls(table: string, column?: string): Promise<void>;
+  /**
+   * Plant scope for the app role: a RESTRICTIVE policy (ANDed with tenant isolation)
+   * that admits only rows whose `column` is in the session's `app.site_ids`, or every
+   * row when it is '*'. Unset or empty means no plant rows (fails closed).
+   */
+  enableSiteRls(table: string, column?: string): Promise<void>;
   grantServiceRoles(spec: GrantSpec): Promise<void>;
   /**
    * Audit records v2: resource type/id and field-level changes (Platform Core).
@@ -66,6 +72,10 @@ export interface MigrateOptions {
 
 export const TENANT_PREDICATE =
   "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid";
+
+/** Plant scope: '*' = all plants, otherwise a uuid[] literal; unset/'' = none. */
+export const SITE_PREDICATE =
+  "(current_setting('app.site_ids', true) = '*' OR %COLUMN% = ANY (COALESCE(NULLIF(NULLIF(current_setting('app.site_ids', true), ''), '*'), '{}')::uuid[]))";
 
 const IDENT = /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$/;
 
@@ -221,6 +231,14 @@ function context(client: pg.ClientBase, platform: string, rolePrefix: string): M
         `CREATE POLICY tenant_isolation ON ${t} USING (${predicate}) WITH CHECK (${predicate})`,
       );
       await exec(`CREATE POLICY system_access ON ${t} TO ${system} USING (true) WITH CHECK (true)`);
+    },
+
+    async enableSiteRls(table, column = 'site_id') {
+      const t = ident(table);
+      const predicate = SITE_PREDICATE.replace('%COLUMN%', ident(column));
+      await exec(
+        `CREATE POLICY site_scope ON ${t} AS RESTRICTIVE TO ${app} USING (${predicate}) WITH CHECK (${predicate})`,
+      );
     },
 
     async grantServiceRoles(spec) {

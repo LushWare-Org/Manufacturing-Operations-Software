@@ -32,6 +32,40 @@ export interface SessionScope {
   tenantId: string;
   userId?: string | null;
   email?: string | null;
+  /**
+   * Plants (sites) the transaction may see in plant-owned tables (restrictive
+   * `site_scope` RLS policy, see `MigrationContext.enableSiteRls`). null or
+   * undefined = every plant of the tenant (organization-wide grants, consumers, jobs).
+   */
+  siteIds?: readonly string[] | null;
+}
+
+/** Value of the `app.site_ids` session setting: '*' (all plants) or a uuid[] literal. */
+export function siteIdsSetting(siteIds: readonly string[] | null | undefined): string {
+  if (siteIds === null || siteIds === undefined) return '*';
+  return `{${siteIds.join(',')}}`;
+}
+
+/**
+ * Session scope for a principal acting with `permission`: the plants where it holds
+ * that permission (every plant when it is granted organization-wide).
+ */
+export function principalScope(
+  principal: {
+    tenantId: string;
+    id: string;
+    email: string | null;
+    sitesWith(permission: string): Set<string> | null;
+  },
+  permission?: string | null,
+): SessionScope {
+  const sites = permission ? principal.sitesWith(permission) : null;
+  return {
+    tenantId: principal.tenantId,
+    userId: principal.id,
+    email: principal.email,
+    siteIds: sites === null ? null : [...sites].sort(),
+  };
 }
 
 export interface DatabaseOptions {
@@ -87,7 +121,8 @@ export class Database {
       await tx.execute(
         sql`SELECT set_config('app.tenant_id', ${s.tenantId}, true),
                    set_config('app.user_id', ${s.userId ?? ''}, true),
-                   set_config('app.user_email', ${(s.email ?? '').toLowerCase()}, true)`,
+                   set_config('app.user_email', ${(s.email ?? '').toLowerCase()}, true),
+                   set_config('app.site_ids', ${siteIdsSetting(s.siteIds)}, true)`,
       );
       return fn(tx);
     });

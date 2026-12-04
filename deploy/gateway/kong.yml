@@ -27,7 +27,28 @@ services:
     url: http://product-definition-api:8000
     routes:
       - name: product-definition-api
-        paths: ['/api/v1/items', '/api/v1/product-definition']
+        paths: ['/api/v1/items', '/api/v1/boms', '/api/v1/routings', '/api/v1/product-definition']
+        strip_path: false
+
+  - name: resources
+    url: http://resources-api:8000
+    routes:
+      - name: resources-api
+        paths:
+          [
+            '/api/v1/work-centers',
+            '/api/v1/production-lines',
+            '/api/v1/workstations',
+            '/api/v1/resources',
+          ]
+        strip_path: false
+
+  - name: production
+    url: http://production-api:8000
+    routes:
+      - name: production-api
+        # Also matches /api/v1/production-orders and /api/v1/production-records (prefix routing).
+        paths: ['/api/v1/production', '/api/v1/work-orders', '/api/v1/wip']
         strip_path: false
 
 plugins:

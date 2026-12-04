@@ -26,7 +26,44 @@ import { useChooseOrganization } from '../pages/OrganizationsPage';
 
 /** Navigation; an entry shows when the user holds its permission somewhere. */
 const NAV = [
+  {
+    to: '/production',
+    label: 'Production',
+    hint: 'Dashboard',
+    permission: 'production.order.read',
+  },
+  {
+    to: '/production-orders',
+    label: 'Production orders',
+    hint: 'Plan, release, track',
+    permission: 'production.order.read',
+  },
+  {
+    to: '/work-queue',
+    label: 'Work queue',
+    hint: 'Shop floor',
+    permission: 'production.work_order.read',
+  },
+  { to: '/wip', label: 'Work in progress', hint: 'WIP', permission: 'production.order.read' },
   { to: '/items', label: 'Items', hint: 'Item master', permission: 'product_definition.item.read' },
+  {
+    to: '/boms',
+    label: 'BOMs',
+    hint: 'Bills of materials',
+    permission: 'product_definition.bom.read',
+  },
+  {
+    to: '/routings',
+    label: 'Routings',
+    hint: 'Operations',
+    permission: 'product_definition.routing.read',
+  },
+  {
+    to: '/resources',
+    label: 'Work centers',
+    hint: 'Workstations',
+    permission: 'resources.work_center.read',
+  },
   {
     to: '/sites',
     label: 'Plants',
@@ -212,7 +249,7 @@ export function Shell({ children }: { children: ReactNode }) {
             key={item.to}
             label={item.label}
             description={item.hint}
-            active={pathname.startsWith(item.to)}
+            active={pathname === item.to || pathname.startsWith(`${item.to}/`)}
             onClick={() => {
               void navigate({ to: item.to });
               close();

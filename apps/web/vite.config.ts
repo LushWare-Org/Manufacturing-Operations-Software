@@ -8,6 +8,8 @@ import { defineConfig } from 'vite';
 
 const organization = process.env.MOM_ORGANIZATION_URL ?? 'http://localhost:8101';
 const productDefinition = process.env.MOM_PRODUCT_DEFINITION_URL ?? 'http://localhost:8102';
+const resources = process.env.MOM_RESOURCES_URL ?? 'http://localhost:8103';
+const production = process.env.MOM_PRODUCTION_URL ?? 'http://localhost:8104';
 
 export default defineConfig({
   plugins: [react()],
@@ -25,7 +27,17 @@ export default defineConfig({
       '/api/v1/permissions': organization,
       '/api/v1/documents': organization,
       '/api/v1/items': productDefinition,
+      '/api/v1/boms': productDefinition,
+      '/api/v1/routings': productDefinition,
       '/api/v1/product-definition': productDefinition,
+      '/api/v1/work-centers': resources,
+      '/api/v1/production-lines': resources,
+      '/api/v1/workstations': resources,
+      '/api/v1/resources': resources,
+      // Prefix: also /api/v1/production-orders and /api/v1/production-records.
+      '/api/v1/production': production,
+      '/api/v1/work-orders': production,
+      '/api/v1/wip': production,
     },
   },
   // Back-office app: ~250 KB gzipped, mostly Mantine. Split routes when modules grow.

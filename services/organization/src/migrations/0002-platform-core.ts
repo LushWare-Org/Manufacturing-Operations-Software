@@ -773,15 +773,14 @@ export const platformCore: Migration = {
     ];
     for (const [table, name, command, using, check] of policies) {
       await m.exec(
-        `CREATE POLICY ${name} ON organization.${table} FOR ${command} TO ${app}` +
+        // Quoted: some policy names ("create") are reserved words.
+        `CREATE POLICY "${name}" ON organization.${table} FOR ${command} TO ${app}` +
           (using ? ` USING (${using})` : '') +
           (check ? ` WITH CHECK (${check})` : ''),
       );
     }
-    // The system role keeps full access to tenant and site (relay, provisioning jobs).
-    await m.exec(
-      `CREATE POLICY system_access ON organization.tenant TO ${system} USING (true) WITH CHECK (true)`,
-    );
+    // The system role keeps full access to tenant and site (relay, provisioning jobs)
+    // through the system_access policies created in 0001_initial.
 
     // -- grants (least privilege) -----------------------------------------------------------
     // Document versions are written by the document commands only, under the same

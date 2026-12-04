@@ -20,6 +20,7 @@ function normalizeType(type: string): string {
     .replace(/^character varying/, 'varchar')
     .replace(/^timestamp\((\d)\) with time zone/, 'timestamp with time zone')
     .replace(/^timestamptz$/, 'timestamp with time zone')
+    .replace(/,\s+/g, ',')
     .replace(/\s+/g, ' ')
     .trim();
 }

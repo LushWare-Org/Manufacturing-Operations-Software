@@ -1,5 +1,6 @@
 export * from './commands/bus';
 export * from './db/database';
+export * from './db/history';
 export * from './db/migrations';
 export * from './db/platform-tables';
 export * from './db/verify-schema';

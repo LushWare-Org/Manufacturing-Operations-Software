@@ -1,0 +1,846 @@
+import { useState } from 'react';
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Modal,
+  NumberInput,
+  Progress,
+  SimpleGrid,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core';
+import { useNavigate, useParams } from '@tanstack/react-router';
+import type {
+  OrderAction,
+  OrderOperation,
+  ProductionOrder,
+  ProductionRecord,
+  WorkOrder,
+} from '@mom/contracts';
+import { describeError } from '../api/client';
+import { useAccess } from '../api/access';
+import {
+  useCreateWorkOrder,
+  useOperationAction,
+  useOrderAction,
+  useOrderHistory,
+  useOrderMaterials,
+  useOrderOperations,
+  useOrderProgress,
+  useOrderRecords,
+  useOrderWorkOrders,
+  useProductionOrder,
+  useUpdateProductionOrder,
+  useUpdateWorkOrder,
+} from '../api/production';
+import { LifecycleActions } from '../components/LifecycleActions';
+import { WorkstationPicker } from '../components/Pickers';
+import { RecordDialog, ReverseDialog, WorkOrderActions } from '../components/ProductionParts';
+import { QueryState } from '../components/QueryState';
+import { StatusBadge } from '../components/StatusBadge';
+import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
+import { RECORD_TYPE_LABELS, formatDateTime, formatOptionalDateTime, qty } from '../lib/labels';
+import { fromLocalInput, toLocalInput } from './ProductionOrdersPage';
+
+const ORDER_ACTION_PERMISSION: Record<OrderAction, string> = {
+  confirm: 'production.order.confirm',
+  reopen: 'production.order.confirm',
+  reject: 'production.order.confirm',
+  plan: 'production.order.plan',
+  release: 'production.order.release',
+  unrelease: 'production.order.release',
+  start: 'production.work_order.execute',
+  hold: 'production.order.hold',
+  resume: 'production.order.hold',
+  complete: 'production.order.complete',
+  close: 'production.order.close',
+  cancel: 'production.order.cancel',
+};
+
+function Figure({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <div>
+      <Text size="xs" c="dimmed">
+        {label}
+      </Text>
+      <Text fw={600} c={color}>
+        {value}
+      </Text>
+    </div>
+  );
+}
+
+function EditOrderModal({ order, onClose }: { order: ProductionOrder; onClose: () => void }) {
+  const update = useUpdateProductionOrder();
+  const draft = order.status === 'draft';
+  const [quantity, setQuantity] = useState<number | string>(Number(order.planned_quantity));
+  const [start, setStart] = useState(toLocalInput(order.planned_start_at));
+  const [end, setEnd] = useState(toLocalInput(order.planned_end_at));
+  const [priority, setPriority] = useState<number | string>(order.priority);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const submit = async () => {
+    try {
+      await update.mutateAsync({
+        order,
+        changes: {
+          ...(draft ? { planned_quantity: String(quantity) } : {}),
+          planned_start_at: fromLocalInput(start),
+          planned_end_at: fromLocalInput(end),
+          priority: Number(priority) || order.priority,
+        },
+      });
+      notifySuccess('Order updated');
+      onClose();
+    } catch (error) {
+      setErrors(
+        fieldErrors(error, ['planned_quantity', 'planned_start_at', 'planned_end_at', 'priority']),
+      );
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={`Edit ${order.order_number}`} centered>
+      <Stack>
+        <NumberInput
+          label="Quantity"
+          description={draft ? undefined : 'Fixed once the order is confirmed (reopen to change)'}
+          disabled={!draft}
+          min={0}
+          value={quantity}
+          onChange={setQuantity}
+          error={errors.planned_quantity}
+        />
+        <TextInput
+          type="datetime-local"
+          label="Planned start"
+          value={start}
+          onChange={(e) => setStart(e.currentTarget.value)}
+          error={errors.planned_start_at}
+        />
+        <TextInput
+          type="datetime-local"
+          label="Planned end"
+          value={end}
+          onChange={(e) => setEnd(e.currentTarget.value)}
+          error={errors.planned_end_at}
+        />
+        <NumberInput
+          label="Priority (1 = highest)"
+          min={1}
+          max={5}
+          value={priority}
+          onChange={setPriority}
+          error={errors.priority}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={update.isPending} onClick={() => void submit()}>
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** Split: a new work order for part of an operation, optionally on another workstation. */
+function SplitModal({
+  operation,
+  siteId,
+  onClose,
+}: {
+  operation: OrderOperation;
+  siteId: string;
+  onClose: () => void;
+}) {
+  const create = useCreateWorkOrder();
+  const [quantity, setQuantity] = useState<number | string>('');
+  const [workstationId, setWorkstationId] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const submit = async () => {
+    try {
+      const wo = await create.mutateAsync({
+        operation_id: operation.id,
+        planned_quantity: String(quantity),
+        workstation_id: workstationId,
+      });
+      notifySuccess(`Work order ${wo.work_order_number} created`);
+      onClose();
+    } catch (error) {
+      setErrors(fieldErrors(error, ['planned_quantity', 'workstation_id']));
+    }
+  };
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={`Add work order · ${operation.operation_code} ${operation.name}`}
+      centered
+    >
+      <Stack>
+        <Text size="sm" c="dimmed">
+          The operation's work orders together may not plan more than the order's quantity. Reduce
+          an existing work order first to split it.
+        </Text>
+        <NumberInput
+          label="Quantity"
+          min={0}
+          value={quantity}
+          onChange={setQuantity}
+          error={errors.planned_quantity}
+          data-autofocus
+        />
+        <WorkstationPicker
+          label="Workstation"
+          siteId={siteId}
+          workCenterId={operation.work_center.id}
+          value={workstationId}
+          onChange={setWorkstationId}
+          error={errors.workstation_id}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={create.isPending} onClick={() => void submit()}>
+            Create work order
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+function AssignModal({
+  workOrder,
+  operation,
+  onClose,
+}: {
+  workOrder: WorkOrder;
+  operation?: OrderOperation;
+  onClose: () => void;
+}) {
+  const update = useUpdateWorkOrder();
+  const [quantity, setQuantity] = useState<number | string>(Number(workOrder.planned_quantity));
+  const [workstationId, setWorkstationId] = useState<string | null>(
+    workOrder.workstation?.id ?? null,
+  );
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const submit = async () => {
+    try {
+      await update.mutateAsync({
+        workOrder,
+        changes: { planned_quantity: String(quantity), workstation_id: workstationId },
+      });
+      notifySuccess(`${workOrder.work_order_number} updated`);
+      onClose();
+    } catch (error) {
+      setErrors(fieldErrors(error, ['planned_quantity', 'workstation_id']));
+    }
+  };
+  return (
+    <Modal opened onClose={onClose} title={`Plan ${workOrder.work_order_number}`} centered>
+      <Stack>
+        <NumberInput
+          label="Planned quantity"
+          min={0}
+          value={quantity}
+          onChange={setQuantity}
+          error={errors.planned_quantity}
+        />
+        <WorkstationPicker
+          label="Workstation"
+          siteId={workOrder.site_id}
+          workCenterId={operation?.work_center.id ?? workOrder.work_center.id}
+          value={workstationId}
+          onChange={setWorkstationId}
+          error={errors.workstation_id}
+        />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={update.isPending} onClick={() => void submit()}>
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+function OperationsTab({ order }: { order: ProductionOrder }) {
+  const access = useAccess();
+  const operations = useOrderOperations(order.id);
+  const run = useOperationAction();
+  const [splitting, setSplitting] = useState<OrderOperation | null>(null);
+  const canComplete = access.can('production.work_order.complete', order.site_id);
+  const canManage = access.can('production.work_order.manage', order.site_id);
+  const byId = new Map((operations.data ?? []).map((o) => [o.id, o]));
+  const executing = ['released', 'in_progress'].includes(order.status);
+  return (
+    <QueryState isLoading={operations.isLoading} error={operations.error}>
+      {(operations.data ?? []).length === 0 ? (
+        <Text c="dimmed">
+          Operations appear once the order is confirmed (from the routing snapshot).
+        </Text>
+      ) : (
+        <Table.ScrollContainer minWidth={1100}>
+          <Table verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Op</Table.Th>
+                <Table.Th>Work center</Table.Th>
+                <Table.Th>After</Table.Th>
+                <Table.Th ta="right">Input</Table.Th>
+                <Table.Th ta="right">Queue</Table.Th>
+                <Table.Th ta="right">Good</Table.Th>
+                <Table.Th ta="right">Scrap</Table.Th>
+                <Table.Th ta="right">Rework</Table.Th>
+                <Table.Th ta="right">Planned min</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {(operations.data ?? []).map((op) => (
+                <Table.Tr key={op.id}>
+                  <Table.Td>
+                    <Text size="sm" ff="monospace">
+                      {op.operation_code}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {op.name}
+                      {!op.is_mandatory && ' · optional'}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    {op.work_center.code}
+                    {op.workstation && (
+                      <Text size="xs" c="dimmed">
+                        {op.workstation.code}
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs">
+                      {op.predecessor_ids.map((id) => byId.get(id)?.operation_code).join(', ') ||
+                        '–'}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td ta="right">{qty(op.input_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(op.queue_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(op.good_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(op.scrap_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(op.rework_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(op.planned_duration_minutes)}</Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={op.status} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap="xs" wrap="nowrap" justify="flex-end">
+                      {canManage &&
+                        executing &&
+                        !['completed', 'skipped', 'cancelled'].includes(op.status) && (
+                          <Button size="xs" variant="subtle" onClick={() => setSplitting(op)}>
+                            Add work order
+                          </Button>
+                        )}
+                      {canComplete && (
+                        <LifecycleActions
+                          size="xs"
+                          actions={op.allowed_actions}
+                          entityLabel={`operation ${op.operation_code}`}
+                          loading={run.isPending}
+                          needsReason={(a) => a === 'complete' && Number(op.queue_quantity) > 0}
+                          onRun={async (action, reason) => {
+                            try {
+                              await run.mutateAsync({ operation: op, action, reason });
+                              notifySuccess(`Operation ${op.operation_code}: ${action}`);
+                            } catch (error) {
+                              notifyError(describeError(error));
+                              throw error;
+                            }
+                          }}
+                        />
+                      )}
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+      {splitting && (
+        <SplitModal
+          operation={splitting}
+          siteId={order.site_id}
+          onClose={() => setSplitting(null)}
+        />
+      )}
+    </QueryState>
+  );
+}
+
+export function WorkOrdersTable({
+  workOrders,
+  showOrder = false,
+}: {
+  workOrders: WorkOrder[];
+  showOrder?: boolean;
+}) {
+  const access = useAccess();
+  const navigate = useNavigate();
+  const [recording, setRecording] = useState<WorkOrder | null>(null);
+  const [assigning, setAssigning] = useState<WorkOrder | null>(null);
+  return (
+    <>
+      <Table.ScrollContainer minWidth={1000}>
+        <Table verticalSpacing="xs" highlightOnHover>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Work order</Table.Th>
+              {showOrder && <Table.Th>Order · product</Table.Th>}
+              <Table.Th>Operation</Table.Th>
+              <Table.Th>Workstation</Table.Th>
+              <Table.Th ta="right">Planned</Table.Th>
+              <Table.Th ta="right">Processed</Table.Th>
+              <Table.Th ta="right">Available</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {workOrders.map((wo) => {
+              const canRecord =
+                ['in_progress', 'partially_completed'].includes(wo.status) &&
+                access.can('production.work_order.execute', wo.site_id);
+              const canPlan =
+                !['completed', 'cancelled', 'rejected'].includes(wo.status) &&
+                access.can('production.work_order.manage', wo.site_id);
+              return (
+                <Table.Tr key={wo.id}>
+                  <Table.Td>
+                    <Text size="sm" ff="monospace">
+                      {wo.work_order_number}
+                    </Text>
+                    {wo.is_delayed && (
+                      <Badge color="red" size="xs">
+                        late
+                      </Badge>
+                    )}
+                  </Table.Td>
+                  {showOrder && (
+                    <Table.Td>
+                      <Anchor
+                        size="sm"
+                        onClick={() =>
+                          void navigate({
+                            to: '/production-orders/$orderId',
+                            params: { orderId: wo.order_id },
+                          })
+                        }
+                      >
+                        {wo.order_number}
+                      </Anchor>
+                      <Text size="xs" c="dimmed">
+                        {wo.item.code} · {wo.item.name}
+                      </Text>
+                    </Table.Td>
+                  )}
+                  <Table.Td>
+                    <Text size="sm">
+                      {wo.operation_code} {wo.operation_name}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {wo.work_center.code}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>{wo.workstation?.code ?? '–'}</Table.Td>
+                  <Table.Td ta="right">
+                    {qty(wo.planned_quantity)} {wo.uom}
+                  </Table.Td>
+                  <Table.Td ta="right">{qty(wo.processed_quantity)}</Table.Td>
+                  <Table.Td ta="right">
+                    {qty(wo.available_quantity)}
+                    {Number(wo.operation_rework_quantity) > 0 && (
+                      <Text size="xs" c="grape">
+                        {qty(wo.operation_rework_quantity)} in rework
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={wo.status} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap="xs" wrap="nowrap" justify="flex-end">
+                      {canRecord && (
+                        <Button size="xs" onClick={() => setRecording(wo)}>
+                          Record
+                        </Button>
+                      )}
+                      {canPlan && (
+                        <Button size="xs" variant="subtle" onClick={() => setAssigning(wo)}>
+                          Plan
+                        </Button>
+                      )}
+                      <WorkOrderActions workOrder={wo} />
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+      {recording && <RecordDialog workOrder={recording} onClose={() => setRecording(null)} />}
+      {assigning && <AssignModal workOrder={assigning} onClose={() => setAssigning(null)} />}
+    </>
+  );
+}
+
+function WorkOrdersTab({ order }: { order: ProductionOrder }) {
+  const workOrders = useOrderWorkOrders(order.id);
+  return (
+    <QueryState isLoading={workOrders.isLoading} error={workOrders.error}>
+      {(workOrders.data ?? []).length === 0 ? (
+        <Text c="dimmed">
+          Work orders are created when the order is released: one per operation.
+        </Text>
+      ) : (
+        <WorkOrdersTable workOrders={workOrders.data ?? []} />
+      )}
+    </QueryState>
+  );
+}
+
+function MaterialsTab({ order }: { order: ProductionOrder }) {
+  const materials = useOrderMaterials(order.id);
+  return (
+    <QueryState isLoading={materials.isLoading} error={materials.error}>
+      {(materials.data ?? []).length === 0 ? (
+        <Text c="dimmed">
+          Material requirements appear once the order is confirmed (from the BOM snapshot).
+        </Text>
+      ) : (
+        <Stack gap="xs">
+          <Text size="sm" c="dimmed">
+            Requirements for the order quantity including component scrap. Issuing and consuming
+            material belongs to the Inventory module.
+          </Text>
+          <Table.ScrollContainer minWidth={800}>
+            <Table verticalSpacing="xs">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Line</Table.Th>
+                  <Table.Th>Component</Table.Th>
+                  <Table.Th ta="right">Per unit</Table.Th>
+                  <Table.Th ta="right">Scrap %</Table.Th>
+                  <Table.Th ta="right">Required</Table.Th>
+                  <Table.Th>At operation</Table.Th>
+                  <Table.Th>Issue</Table.Th>
+                  <Table.Th>Source</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {(materials.data ?? []).map((m) => (
+                  <Table.Tr key={m.id}>
+                    <Table.Td>{m.line_no}</Table.Td>
+                    <Table.Td>
+                      {m.item.code} · {m.item.name}
+                      {m.phantom_path.length > 0 && (
+                        <Text size="xs" c="dimmed">
+                          via phantom {m.phantom_path.join(' › ')}
+                        </Text>
+                      )}
+                      {m.is_optional && (
+                        <Badge size="xs" variant="outline">
+                          optional
+                        </Badge>
+                      )}
+                    </Table.Td>
+                    <Table.Td ta="right">{qty(m.quantity_per)}</Table.Td>
+                    <Table.Td ta="right">{qty(m.scrap_percentage)}</Table.Td>
+                    <Table.Td ta="right">
+                      {qty(m.required_quantity)} {m.uom}
+                    </Table.Td>
+                    <Table.Td>{m.consume_at_operation_code ?? '–'}</Table.Td>
+                    <Table.Td>{m.issue_method}</Table.Td>
+                    <Table.Td>{m.procurement}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Stack>
+      )}
+    </QueryState>
+  );
+}
+
+function RecordsTab({ order }: { order: ProductionOrder }) {
+  const access = useAccess();
+  const records = useOrderRecords(order.id);
+  const [reversing, setReversing] = useState<ProductionRecord | null>(null);
+  const canCorrect = access.can('production.record.correct', order.site_id);
+  return (
+    <QueryState isLoading={records.isLoading} error={records.error}>
+      {(records.data ?? []).length === 0 ? (
+        <Text c="dimmed">No production recorded yet.</Text>
+      ) : (
+        <Table.ScrollContainer minWidth={900}>
+          <Table verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>When</Table.Th>
+                <Table.Th>Type</Table.Th>
+                <Table.Th>Work order</Table.Th>
+                <Table.Th>Workstation</Table.Th>
+                <Table.Th ta="right">Good</Table.Th>
+                <Table.Th ta="right">Scrap</Table.Th>
+                <Table.Th ta="right">Rework</Table.Th>
+                <Table.Th>Reason</Table.Th>
+                <Table.Th />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {(records.data ?? []).map((r) => (
+                <Table.Tr key={r.id} opacity={r.reversed_by_record_id ? 0.55 : 1}>
+                  <Table.Td>{formatDateTime(r.occurred_at)}</Table.Td>
+                  <Table.Td>
+                    {RECORD_TYPE_LABELS[r.record_type]}
+                    {r.reversed_by_record_id && (
+                      <Badge size="xs" color="gray" ml={4}>
+                        reversed
+                      </Badge>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {r.work_order_number} · {r.operation_code}
+                  </Table.Td>
+                  <Table.Td>{r.workstation?.code ?? '–'}</Table.Td>
+                  <Table.Td ta="right">{qty(r.good_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(r.scrap_quantity)}</Table.Td>
+                  <Table.Td ta="right">{qty(r.rework_quantity)}</Table.Td>
+                  <Table.Td>{r.scrap_reason ?? r.notes ?? ''}</Table.Td>
+                  <Table.Td>
+                    {canCorrect && r.record_type !== 'reversal' && !r.reversed_by_record_id && (
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        color="red"
+                        onClick={() => setReversing(r)}
+                      >
+                        Reverse
+                      </Button>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+      {reversing && <ReverseDialog record={reversing} onClose={() => setReversing(null)} />}
+    </QueryState>
+  );
+}
+
+function HistoryTab({ order }: { order: ProductionOrder }) {
+  const history = useOrderHistory(order.id);
+  const operations = useOrderOperations(order.id);
+  const workOrders = useOrderWorkOrders(order.id);
+  const names = new Map<string, string>([[order.id, order.order_number]]);
+  for (const o of operations.data ?? []) names.set(o.id, `Operation ${o.operation_code}`);
+  for (const w of workOrders.data ?? []) names.set(w.id, w.work_order_number);
+  return (
+    <QueryState isLoading={history.isLoading} error={history.error}>
+      <Table verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>When</Table.Th>
+            <Table.Th>What</Table.Th>
+            <Table.Th>Action</Table.Th>
+            <Table.Th>From → to</Table.Th>
+            <Table.Th>Reason</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {(history.data ?? []).map((t) => (
+            <Table.Tr key={t.id}>
+              <Table.Td>{formatDateTime(t.occurred_at)}</Table.Td>
+              <Table.Td>{names.get(t.entity_id) ?? t.entity_type}</Table.Td>
+              <Table.Td>{t.action}</Table.Td>
+              <Table.Td>
+                {t.from_state ?? '–'} → {t.to_state}
+              </Table.Td>
+              <Table.Td>{t.reason ?? ''}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </QueryState>
+  );
+}
+
+export function ProductionOrderDetailPage() {
+  const { orderId } = useParams({ from: '/app/production-orders/$orderId' });
+  const access = useAccess();
+  const order = useProductionOrder(orderId);
+  const progress = useOrderProgress(orderId);
+  const run = useOrderAction();
+  const [editing, setEditing] = useState(false);
+  const o = order.data;
+
+  return (
+    <QueryState isLoading={order.isLoading} error={order.error}>
+      {o && (
+        <Stack>
+          <Group justify="space-between" align="flex-start">
+            <div>
+              <Group gap="xs">
+                <Title order={2} ff="monospace">
+                  {o.order_number}
+                </Title>
+                <StatusBadge status={o.status} />
+                {o.held_from_status && (
+                  <Text size="sm" c="dimmed">
+                    (was {o.held_from_status.replace('_', ' ')})
+                  </Text>
+                )}
+                {o.is_delayed && <Badge color="red">late</Badge>}
+              </Group>
+              <Text c="dimmed">
+                {o.item.code} · {o.item.name} · {qty(o.planned_quantity)} {o.uom} · priority{' '}
+                {o.priority}
+              </Text>
+              <Text size="sm" c="dimmed">
+                BOM {o.bom ? `${o.bom.number} rev ${o.bom.revision}` : 'none'} · Routing{' '}
+                {o.routing ? `${o.routing.number} rev ${o.routing.revision}` : 'none'}
+                {o.snapshot_at && ` · frozen ${formatDateTime(o.snapshot_at)}`}
+              </Text>
+            </div>
+            <Group gap="xs">
+              {access.can('production.order.update', o.site_id) &&
+                ['draft', 'confirmed', 'planned', 'released', 'in_progress', 'on_hold'].includes(
+                  o.status,
+                ) && (
+                  <Button variant="default" onClick={() => setEditing(true)}>
+                    Edit
+                  </Button>
+                )}
+              <LifecycleActions
+                actions={o.allowed_actions.filter((a) =>
+                  access.can(ORDER_ACTION_PERMISSION[a], o.site_id),
+                )}
+                entityLabel={`order ${o.order_number}`}
+                loading={run.isPending}
+                needsReason={(a) =>
+                  a === 'complete' && Number(o.finished_good_quantity) < Number(o.planned_quantity)
+                }
+                onRun={async (action, reason) => {
+                  try {
+                    await run.mutateAsync({ order: o, action, reason });
+                    notifySuccess(`${o.order_number}: ${action}`);
+                  } catch (error) {
+                    notifyError(describeError(error));
+                    throw error;
+                  }
+                }}
+              />
+            </Group>
+          </Group>
+
+          {progress.data && (
+            <Card withBorder>
+              <Stack gap="sm">
+                <Group justify="space-between">
+                  <Text fw={600}>Progress</Text>
+                  <Text size="sm" c="dimmed">
+                    {progress.data.completed_mandatory_operations}/
+                    {progress.data.mandatory_operations} mandatory operations done
+                  </Text>
+                </Group>
+                <Progress.Root size="lg">
+                  <Progress.Section
+                    value={Number(progress.data.quantity_progress_pct)}
+                    color="teal"
+                  />
+                </Progress.Root>
+                <SimpleGrid cols={{ base: 2, sm: 4, md: 7 }}>
+                  <Figure label="Planned" value={qty(progress.data.planned_quantity)} />
+                  <Figure label="Released" value={qty(progress.data.released_quantity)} />
+                  <Figure
+                    label="Finished good"
+                    value={qty(progress.data.finished_good_quantity)}
+                    color="teal"
+                  />
+                  <Figure label="Scrap" value={qty(progress.data.scrap_quantity)} color="red" />
+                  <Figure
+                    label="In rework"
+                    value={qty(progress.data.rework_pending_quantity)}
+                    color="grape"
+                  />
+                  <Figure label="In process" value={qty(progress.data.in_process_quantity)} />
+                  <Figure label="Not started" value={qty(progress.data.not_started_quantity)} />
+                </SimpleGrid>
+                <Group gap="lg">
+                  <Text size="sm">
+                    Planned: {formatOptionalDateTime(o.planned_start_at)} →{' '}
+                    {formatOptionalDateTime(o.planned_end_at)}
+                  </Text>
+                  <Text size="sm">
+                    Actual: {formatOptionalDateTime(o.actual_start_at)} →{' '}
+                    {formatOptionalDateTime(o.actual_end_at)}
+                  </Text>
+                </Group>
+              </Stack>
+            </Card>
+          )}
+          {o.status === 'draft' && (
+            <Alert color="blue">
+              Confirm the order to freeze its BOM and routing and create its operations and material
+              requirements. Plan needs planned start and end dates.
+            </Alert>
+          )}
+
+          <Tabs defaultValue="operations" keepMounted={false}>
+            <Tabs.List>
+              <Tabs.Tab value="operations">Operations</Tabs.Tab>
+              <Tabs.Tab value="work-orders">Work orders</Tabs.Tab>
+              <Tabs.Tab value="materials">Materials</Tabs.Tab>
+              <Tabs.Tab value="records">Records</Tabs.Tab>
+              <Tabs.Tab value="history">History</Tabs.Tab>
+            </Tabs.List>
+            <Tabs.Panel value="operations" pt="md">
+              <OperationsTab order={o} />
+            </Tabs.Panel>
+            <Tabs.Panel value="work-orders" pt="md">
+              <WorkOrdersTab order={o} />
+            </Tabs.Panel>
+            <Tabs.Panel value="materials" pt="md">
+              <MaterialsTab order={o} />
+            </Tabs.Panel>
+            <Tabs.Panel value="records" pt="md">
+              <RecordsTab order={o} />
+            </Tabs.Panel>
+            <Tabs.Panel value="history" pt="md">
+              <HistoryTab order={o} />
+            </Tabs.Panel>
+          </Tabs>
+          {editing && <EditOrderModal order={o} onClose={() => setEditing(false)} />}
+        </Stack>
+      )}
+    </QueryState>
+  );
+}

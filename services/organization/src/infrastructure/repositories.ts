@@ -7,7 +7,7 @@
 import { and, asc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { DepartmentStatus, SiteStatus, SiteType } from '@mom/contracts';
 import { NotFound, VersionConflict } from '@mom/kernel';
-import type { Queryable } from '@mom/service-kit';
+import { pgError, type Queryable } from '@mom/service-kit';
 import { addressFromColumns, addressToColumns } from '../domain/common';
 import { Department, type ParentFacts } from '../domain/department';
 import { Organization } from '../domain/organization';
@@ -96,24 +96,31 @@ export class OrganizationRepository {
   }
 
   /**
-   * Insert unless the code is taken (no exception, so the transaction stays
-   * usable and other organizations' rows are never read). Returns false if taken.
+   * Insert unless the code is taken. Returns false if taken.
+   *
+   * A plain INSERT, not ON CONFLICT DO NOTHING: with ON CONFLICT, PostgreSQL applies
+   * the SELECT policy to the new row, which cannot pass before the organization
+   * exists. No savepoint either: in_org_bootstrap() matches the row's xmin against the
+   * top-level transaction id. A taken code aborts the transaction, which is fine
+   * because the command fails with ORGANIZATION_CODE_EXISTS anyway.
    */
   async insert(org: Organization): Promise<boolean> {
-    const result = await this.db
-      .insert(tenantTable)
-      .values({
+    try {
+      await this.db.insert(tenantTable).values({
         ...this.values(org),
         id: org.id,
         tenantId: org.id,
         code: org.code,
         createdAt: org.createdAt,
         createdBy: org.createdBy,
-      })
-      .onConflictDoNothing({ target: tenantTable.code });
-    const inserted = (result as unknown as { rowCount: number | null }).rowCount === 1;
-    if (inserted) org.markPersisted();
-    return inserted;
+      });
+    } catch (error) {
+      const pg = pgError(error);
+      if (pg?.code === '23505' && pg.constraint === 'uq_tenant_code') return false;
+      throw error;
+    }
+    org.markPersisted();
+    return true;
   }
 
   async save(org: Organization): Promise<void> {

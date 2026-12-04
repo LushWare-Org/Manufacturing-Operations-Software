@@ -14,6 +14,8 @@ interface Props<A extends keyof typeof ACTION_LABELS> {
   loading?: boolean;
   onRun: (action: A, reason?: string) => Promise<unknown>;
   size?: 'xs' | 'sm';
+  /** Also ask for a reason for these actions (e.g. completing an order short). */
+  needsReason?: (action: A) => boolean;
 }
 
 export function LifecycleActions<A extends keyof typeof ACTION_LABELS>({
@@ -23,6 +25,7 @@ export function LifecycleActions<A extends keyof typeof ACTION_LABELS>({
   loading,
   onRun,
   size = 'sm',
+  needsReason,
 }: Props<A>) {
   const [pending, setPending] = useState<A | null>(null);
   const [reason, setReason] = useState('');
@@ -54,7 +57,7 @@ export function LifecycleActions<A extends keyof typeof ACTION_LABELS>({
               loading={loading && pending === action}
               onClick={(e) => {
                 e.stopPropagation();
-                if (destructive) setPending(action);
+                if (destructive || needsReason?.(action)) setPending(action);
                 else void run(action);
               }}
             >

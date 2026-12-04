@@ -39,3 +39,19 @@ export function notifySuccess(message: string): void {
 /** '' → undefined, so optional inputs are omitted instead of sent empty. */
 export const blankToUndefined = (value: string | undefined | null) =>
   value === undefined || value === null || value.trim() === '' ? undefined : value.trim();
+
+/**
+ * For forms without React Hook Form: server violations on `fields` as a field → message
+ * map; anything else (other fields, other errors) becomes a notification.
+ */
+export function fieldErrors(error: unknown, fields: readonly string[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (error instanceof ApiError && error.violations.length > 0) {
+    const unmatched = error.violations.filter((v) => !fields.includes(v.field));
+    for (const v of error.violations) if (fields.includes(v.field)) result[v.field] = v.message;
+    if (unmatched.length) notifyError(unmatched.map((v) => v.message).join(' · '));
+    return result;
+  }
+  notifyError(describeError(error));
+  return result;
+}

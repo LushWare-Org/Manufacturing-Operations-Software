@@ -35,7 +35,7 @@ import {
   type JsonObject,
   type StateTransitionRecord,
 } from '@mom/kernel';
-import { pgError, type Database, type Tx } from '../db/database';
+import { pgError, principalScope, type Database, type SessionScope, type Tx } from '../db/database';
 import { IDEMPOTENCY_PK } from '../db/platform-tables';
 import { wrapEvent, type EventEnvelope } from '../events/envelope';
 import { appendToOutbox } from '../events/outbox';
@@ -143,6 +143,11 @@ export interface CommandDefinition<S extends z.ZodType = z.ZodType> {
   tenantId?: (payload: z.output<S>, principal: Principal, meta: CommandMetadata) => string;
   successStatus?: number;
   approvalPoint?: string;
+  /**
+   * Permission whose plant grants scope the command's transaction (`app.site_ids`).
+   * Defaults to the bus's `sitePermission`.
+   */
+  scopePermission?: string;
   /** Site the command acts on (for site-scoped principals). Defaults to payload.site_id. */
   siteId?: (payload: z.output<S>) => string | null | undefined;
   handle(payload: z.output<S>, ctx: CommandContext): Promise<object>;
@@ -214,12 +219,18 @@ export interface CommandBusOptions {
   clock?: Clock;
   approvalGate?: ApprovalGate;
   idempotencyTtlMs?: number;
+  /**
+   * Plant scope of every command transaction (`app.site_ids`): the plants where the
+   * principal holds this permission. Unset = all plants (services without plant RLS).
+   */
+  sitePermission?: string;
 }
 
 export class CommandBus {
   private readonly clock: Clock;
   private readonly gate: ApprovalGate;
   private readonly ttlMs: number;
+  private readonly sitePermission: string | null;
   private readonly definitions = new Map<string, CommandDefinition>();
 
   constructor(
@@ -229,6 +240,13 @@ export class CommandBus {
     this.clock = options.clock ?? new SystemClock();
     this.gate = options.approvalGate ?? noApprovalGate;
     this.ttlMs = options.idempotencyTtlMs ?? 7 * 24 * 3600 * 1000;
+    this.sitePermission = options.sitePermission ?? null;
+  }
+
+  /** Session scope of a command transaction: organization, user and plants. */
+  private scope(principal: Principal, tenantId: string, command?: CommandDefinition): SessionScope {
+    const permission = command?.scopePermission ?? this.sitePermission;
+    return { ...principalScope(principal, permission), tenantId };
   }
 
   register(...definitions: CommandDefinition[]): this {
@@ -266,7 +284,7 @@ export class CommandBus {
     if (!tenantId) {
       throw new PermissionDenied('Choose an organization first', { code: 'ORGANIZATION_REQUIRED' });
     }
-    const scope = { tenantId, userId: principal.id, email: principal.email };
+    const scope = this.scope(principal, tenantId, command as CommandDefinition);
 
     try {
       if (command.permission !== null) {
@@ -324,7 +342,7 @@ export class CommandBus {
     const now = this.clock.now();
     const requestHash = hashRequest(command.type, payload);
     const successStatus = command.successStatus ?? 200;
-    const scope = { tenantId, userId: principal.id, email: principal.email };
+    const scope = this.scope(principal, tenantId, command as CommandDefinition);
 
     return this.db.tenantTx(scope, async (tx) => {
       if (meta.idempotencyKey && !meta.dryRun) {
@@ -511,7 +529,7 @@ export class CommandBus {
       violations: error.violations,
       details: error.details,
     });
-    const scope = { tenantId, userId: principal.id, email: principal.email };
+    const scope = this.scope(principal, tenantId, command as CommandDefinition);
     try {
       await this.db.tenantTx(scope, async (tx) => {
         await tx.insert(this.db.platform.auditRecord).values(

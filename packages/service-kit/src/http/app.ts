@@ -48,6 +48,11 @@ export interface ServiceAppOptions {
   /** Overrides how identities become principals (organization-service: memberships). */
   accessResolver?: (db: Database) => AccessResolver;
   approvalGate?: ApprovalGate;
+  /**
+   * Services with plant-owned tables (restrictive site_scope RLS): the permission whose
+   * plant grants scope every command transaction, e.g. "production.order.read".
+   */
+  sitePermission?: string;
   logger?: boolean;
 }
 
@@ -99,9 +104,11 @@ export async function createServiceApp(
       options.settings,
       options.accessResolver ? options.accessResolver(db) : accessFromSettings(options.settings),
     );
-  const bus = new CommandBus(db, { clock, approvalGate: options.approvalGate }).register(
-    ...options.commands,
-  );
+  const bus = new CommandBus(db, {
+    clock,
+    approvalGate: options.approvalGate,
+    sitePermission: options.sitePermission,
+  }).register(...options.commands);
 
   @Module({
     controllers: [

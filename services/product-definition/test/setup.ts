@@ -7,8 +7,10 @@ import {
   httpClient,
   migrateFresh,
   serviceTestDbUrls,
+  testAuth,
   truncateAll,
   type HttpClient,
+  type TestGrant,
 } from '@mom/service-kit/testing';
 import { createProductDefinitionApp } from '../src/app';
 import { MIGRATIONS } from '../src/migrations';
@@ -28,6 +30,9 @@ export const BRACKET = {
   item_type: 'finished',
   base_uom: 'EA',
 };
+
+/** Scripted users (by x-dev-user); anyone else gets the default template access. */
+export const GRANTS: Record<string, TestGrant> = {};
 
 export interface Ctx {
   db: Database;
@@ -54,7 +59,11 @@ export function useService(): Ctx {
       databaseSystemUrl: URLS.system,
       databaseOwnerUrl: URLS.owner,
     });
-    ctx.app = await createProductDefinitionApp(settings, { db: ctx.db, logger: false });
+    ctx.app = await createProductDefinitionApp(settings, {
+      db: ctx.db,
+      logger: false,
+      auth: testAuth(GRANTS),
+    });
     ctx.client = httpClient(ctx.app);
   });
   afterAll(async () => {

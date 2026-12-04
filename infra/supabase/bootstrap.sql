@@ -26,6 +26,18 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'product_definition_system') THEN
     CREATE ROLE product_definition_system LOGIN PASSWORD '<product-definition-system-password>';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'resources_app') THEN
+    CREATE ROLE resources_app LOGIN PASSWORD '<resources-app-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'resources_system') THEN
+    CREATE ROLE resources_system LOGIN PASSWORD '<resources-system-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'production_app') THEN
+    CREATE ROLE production_app LOGIN PASSWORD '<production-app-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'production_system') THEN
+    CREATE ROLE production_system LOGIN PASSWORD '<production-system-password>';
+  END IF;
 END $$;
 
 -- Service roles must not inherit Supabase's API privileges, and the Supabase API
@@ -36,7 +48,9 @@ DO $$
 DECLARE s text;
 BEGIN
   FOREACH s IN ARRAY ARRAY['organization', 'organization_platform',
-                           'product_definition', 'product_definition_platform'] LOOP
+                           'product_definition', 'product_definition_platform',
+                           'resources', 'resources_platform',
+                           'production', 'production_platform'] LOOP
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s) THEN
       EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated', s);
       EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated', s);
@@ -48,6 +62,8 @@ END $$;
 SELECT table_schema, grantee, string_agg(DISTINCT privilege_type, ',') AS privileges
 FROM information_schema.role_table_grants
 WHERE table_schema IN ('organization', 'organization_platform',
-                       'product_definition', 'product_definition_platform')
+                       'product_definition', 'product_definition_platform',
+                       'resources', 'resources_platform',
+                       'production', 'production_platform')
 GROUP BY 1, 2
 ORDER BY 1, 2;

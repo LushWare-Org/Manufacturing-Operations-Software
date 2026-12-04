@@ -6,3 +6,6 @@
 export * from './common';
 export * from './organization';
 export * from './product-definition';
+export * from './resources';
+export * from './manufacturing-definition';
+export * from './production';

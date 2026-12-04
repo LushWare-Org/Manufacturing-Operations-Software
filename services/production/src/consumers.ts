@@ -1,0 +1,145 @@
+/**
+ * Event consumers of production-service (docs/09 §9.8, docs/DEV_SECTIONS/B §5.6).
+ *
+ * Published: mom.production.{production_order,operation,work_order,production_record}.events.v1,
+ *            mom.production.production_order.state.v1
+ * Consumed (compacted state topics → local projections, version-guarded upserts):
+ *   mom.organization.site.state.v1           → production.site_ref
+ *   mom.product_definition.item.state.v1     → production.item_ref
+ *   mom.product_definition.bom.state.v1      → production.bom_ref (full revision content)
+ *   mom.product_definition.routing.state.v1  → production.routing_ref (full revision content)
+ *   mom.resources.work_center.state.v1       → production.work_center_ref
+ *   mom.resources.workstation.state.v1       → production.workstation_ref
+ */
+import {
+  BomStateData,
+  ItemStateData,
+  MANUFACTURING_DEFINITION_EVENTS,
+  MANUFACTURING_DEFINITION_TOPICS,
+  ORGANIZATION_EVENTS,
+  ORGANIZATION_TOPICS,
+  PRODUCT_DEFINITION_EVENTS,
+  PRODUCT_DEFINITION_TOPICS,
+  RESOURCES_EVENTS,
+  RESOURCES_TOPICS,
+  RoutingStateData,
+  SiteStateData,
+  WorkCenterStateData,
+  WorkstationStateData,
+} from '@mom/contracts';
+import {
+  EventConsumer,
+  referenceHandler,
+  type Database,
+  type EventConsumerOptions,
+} from '@mom/service-kit';
+import {
+  bomRefTable,
+  itemRefTable,
+  routingRefTable,
+  siteRefTable,
+  workCenterRefTable,
+  workstationRefTable,
+} from './infrastructure/tables';
+
+export const REFERENCE_DATA_CONSUMER = 'production.reference-data';
+
+export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
+  const site = SiteStateData.parse(data);
+  return { code: site.code, name: site.name, timeZone: site.time_zone, status: site.status };
+});
+
+export const itemRefHandler = referenceHandler(itemRefTable, (data) => {
+  const item = ItemStateData.parse(data);
+  return {
+    code: item.code,
+    name: item.name,
+    itemType: item.item_type,
+    baseUom: item.base_uom,
+    procurement: item.procurement,
+    status: item.status,
+  };
+});
+
+export const workCenterRefHandler = referenceHandler(workCenterRefTable, (data) => {
+  const wc = WorkCenterStateData.parse(data);
+  return { siteId: wc.site_id, code: wc.code, name: wc.name, status: wc.status };
+});
+
+export const workstationRefHandler = referenceHandler(workstationRefTable, (data) => {
+  const ws = WorkstationStateData.parse(data);
+  return {
+    siteId: ws.site_id,
+    workCenterId: ws.work_center_id,
+    code: ws.code,
+    name: ws.name,
+    status: ws.status,
+    availability: ws.availability,
+  };
+});
+
+export const bomRefHandler = referenceHandler(bomRefTable, (data) => {
+  const bom = BomStateData.parse(data);
+  return {
+    itemId: bom.item_id,
+    siteId: bom.site_id,
+    bomNumber: bom.bom_number,
+    revision: bom.revision,
+    name: bom.name,
+    bomType: bom.bom_type,
+    baseQuantity: bom.base_quantity,
+    status: bom.status,
+    effectiveFrom: bom.effective_from,
+    effectiveTo: bom.effective_to,
+    lines: bom.lines,
+  };
+});
+
+export const routingRefHandler = referenceHandler(routingRefTable, (data) => {
+  const routing = RoutingStateData.parse(data);
+  return {
+    itemId: routing.item_id,
+    siteId: routing.site_id,
+    routingNumber: routing.routing_number,
+    revision: routing.revision,
+    name: routing.name,
+    sequencing: routing.sequencing,
+    status: routing.status,
+    effectiveFrom: routing.effective_from,
+    effectiveTo: routing.effective_to,
+    operations: routing.operations,
+    dependencies: routing.dependencies,
+  };
+});
+
+export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
+  return [
+    new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
+      .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
+      .on(
+        PRODUCT_DEFINITION_TOPICS.ITEM_STATE,
+        PRODUCT_DEFINITION_EVENTS.ITEM_STATE,
+        itemRefHandler,
+      )
+      .on(
+        MANUFACTURING_DEFINITION_TOPICS.BOM_STATE,
+        MANUFACTURING_DEFINITION_EVENTS.BOM_STATE,
+        bomRefHandler,
+      )
+      .on(
+        MANUFACTURING_DEFINITION_TOPICS.ROUTING_STATE,
+        MANUFACTURING_DEFINITION_EVENTS.ROUTING_STATE,
+        routingRefHandler,
+      )
+      .on(
+        RESOURCES_TOPICS.WORK_CENTER_STATE,
+        RESOURCES_EVENTS.WORK_CENTER_STATE,
+        workCenterRefHandler,
+      )
+      .on(
+        RESOURCES_TOPICS.WORKSTATION_STATE,
+        RESOURCES_EVENTS.WORKSTATION_STATE,
+        workstationRefHandler,
+      ),
+  ];
+}

@@ -2,6 +2,28 @@ import { z } from 'zod';
 
 export const Uuid = z.uuid();
 
+/**
+ * Exact decimal quantity. Accepted as a JSON number or a decimal string, always
+ * returned as a string ("12.5"): quantities are never floats on the server.
+ * At most 12 integer digits and 6 decimals (numeric(18,6)).
+ */
+export const Decimal = z
+  .union([z.number().finite(), z.string().trim()])
+  .transform((v) => (typeof v === 'number' ? v.toString() : v))
+  .pipe(
+    z
+      .string()
+      .regex(/^-?\d{1,12}(\.\d{1,6})?$/, 'A decimal number with at most 12 digits and 6 decimals'),
+  );
+export type DecimalInput = z.input<typeof Decimal>;
+
+/** Decimal as returned by the API. */
+export const DecimalString = z.string();
+
+/** Calendar date YYYY-MM-DD. */
+export const IsoDate = z.iso.date();
+export const IsoDateTime = z.iso.datetime({ offset: true });
+
 /** RFC 9457 Problem Details with the MOM `code` extension. */
 export const ProblemViolation = z.object({
   field: z.string(),

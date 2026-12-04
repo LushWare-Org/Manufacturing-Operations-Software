@@ -153,6 +153,94 @@ services:
       product-definition-migrate: { condition: service_completed_successfully }
       redpanda: { condition: service_healthy }
 
+  resources-migrate:
+    build: { context: ., args: { SERVICE: resources } }
+    image: mom/resources:local
+    pull_policy: build
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &res-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://resources_app:resources_app@postgres:5432/mom_resources
+      MOM_DATABASE_SYSTEM_URL: postgres://resources_system:resources_system@postgres:5432/mom_resources
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_resources
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  resources-api:
+    image: mom/resources:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *res-env
+    depends_on: { resources-migrate: { condition: service_completed_successfully } }
+
+  resources-relay:
+    image: mom/resources:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *res-env
+    depends_on:
+      resources-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  resources-consumers:
+    image: mom/resources:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *res-env
+    depends_on:
+      resources-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  production-migrate:
+    build: { context: ., args: { SERVICE: production } }
+    image: mom/production:local
+    pull_policy: build
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &prod-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://production_app:production_app@postgres:5432/mom_production
+      MOM_DATABASE_SYSTEM_URL: postgres://production_system:production_system@postgres:5432/mom_production
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_production
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  production-api:
+    image: mom/production:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *prod-env
+    depends_on: { production-migrate: { condition: service_completed_successfully } }
+
+  production-relay:
+    image: mom/production:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *prod-env
+    depends_on:
+      production-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  production-consumers:
+    image: mom/production:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *prod-env
+    depends_on:
+      production-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -165,7 +253,7 @@ services:
       - ./deploy/gateway/kong.yml:/kong/kong.yml:ro
     ports:
       - '${MOM_GATEWAY_PORT:-8010}:8000'
-    depends_on: [organization-api, product-definition-api]
+    depends_on: [organization-api, product-definition-api, resources-api, production-api]
 
   web:
     build: { context: ., dockerfile: apps/web/Dockerfile }

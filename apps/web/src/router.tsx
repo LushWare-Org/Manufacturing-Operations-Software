@@ -4,6 +4,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   useNavigate,
 } from '@tanstack/react-router';
@@ -110,6 +111,69 @@ const profileRoute = createRoute({
   component: ProfilePage,
 });
 
+// -- Production Management (docs/DEV_SECTIONS/B), loaded on first visit --------------------------------------------------
+const productionRoutes = [
+  createRoute({
+    getParentRoute: () => app,
+    path: '/production',
+    component: lazyRouteComponent(
+      () => import('./pages/ProductionFloorPages'),
+      'ProductionDashboardPage',
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/production-orders',
+    component: lazyRouteComponent(
+      () => import('./pages/ProductionOrdersPage'),
+      'ProductionOrdersPage',
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/production-orders/$orderId',
+    component: lazyRouteComponent(
+      () => import('./pages/ProductionOrderDetailPage'),
+      'ProductionOrderDetailPage',
+    ),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/work-queue',
+    component: lazyRouteComponent(() => import('./pages/ProductionFloorPages'), 'WorkQueuePage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/wip',
+    component: lazyRouteComponent(() => import('./pages/ProductionFloorPages'), 'WipPage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/boms',
+    component: lazyRouteComponent(() => import('./pages/DefinitionPages'), 'BomsPage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/boms/$bomId',
+    component: lazyRouteComponent(() => import('./pages/DefinitionPages'), 'BomDetailPage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/routings',
+    component: lazyRouteComponent(() => import('./pages/DefinitionPages'), 'RoutingsPage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/routings/$routingId',
+    component: lazyRouteComponent(() => import('./pages/DefinitionPages'), 'RoutingDetailPage'),
+  }),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/resources',
+    component: lazyRouteComponent(() => import('./pages/ResourcesPage'), 'ResourcesPage'),
+  }),
+] as const;
+
 const index = createRoute({
   getParentRoute: () => app,
   path: '/',
@@ -150,6 +214,7 @@ export const router = createRouter({
       auditRoute,
       notificationsRoute,
       profileRoute,
+      ...productionRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

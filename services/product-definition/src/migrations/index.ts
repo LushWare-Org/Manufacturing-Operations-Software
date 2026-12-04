@@ -2,5 +2,6 @@
 import type { Migration } from '@mom/service-kit';
 import { initial } from './0001-initial';
 import { auditResources } from './0002-audit-resources';
+import { manufacturingDefinitions } from './0003-manufacturing-definitions';
 
-export const MIGRATIONS: Migration[] = [initial, auditResources];
+export const MIGRATIONS: Migration[] = [initial, auditResources, manufacturingDefinitions];

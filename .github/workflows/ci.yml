@@ -81,6 +81,10 @@ jobs:
             args: --build-arg SERVICE=organization .
           - name: product-definition
             args: --build-arg SERVICE=product-definition .
+          - name: resources
+            args: --build-arg SERVICE=resources .
+          - name: production
+            args: --build-arg SERVICE=production .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

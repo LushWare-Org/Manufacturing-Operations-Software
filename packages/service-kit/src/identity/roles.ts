@@ -9,10 +9,21 @@
 export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   tenant_admin: ['*'],
   plant_manager: ['*.read', '*.approve'],
-  process_engineer: ['product_definition.*', 'organization.site.read'],
-  production_planner: ['product_definition.*.read', 'organization.site.read', 'production.*'],
+  process_engineer: ['product_definition.*', 'resources.*', 'organization.site.read'],
+  production_planner: [
+    'product_definition.*.read',
+    'resources.*.read',
+    'organization.site.read',
+    'production.*',
+  ],
   storekeeper: ['product_definition.*.read', 'organization.site.read', 'inventory.*'],
-  operator: ['product_definition.*.read', 'organization.site.read'],
+  operator: [
+    'product_definition.*.read',
+    'resources.*.read',
+    'organization.site.read',
+    'production.order.read',
+    'production.work_order.*',
+  ],
   viewer: ['*.read'],
   // Integration principals get explicit grants; no wildcard by default.
   integration: ['product_definition.*', '*.event.read'],

@@ -2,5 +2,6 @@
 import type { Migration } from '@mom/service-kit';
 import { initial } from './0001-initial';
 import { platformCore } from './0002-platform-core';
+import { productionPermissions } from './0003-production-permissions';
 
-export const MIGRATIONS: Migration[] = [initial, platformCore];
+export const MIGRATIONS: Migration[] = [initial, platformCore, productionPermissions];

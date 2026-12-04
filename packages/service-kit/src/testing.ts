@@ -6,9 +6,20 @@
  * database (e.g. Supabase).
  */
 import { randomUUID } from 'node:crypto';
+import type { CloudEvent } from '@mom/contracts';
 import type { ServiceApp } from './http/app';
 import pg from 'pg';
 import { dropServiceSchemas, migrate, type Migration } from './db/migrations';
+import {
+  CompositeAuth,
+  DevIdentityProvider,
+  TemplateAccessResolver,
+  type AccessOptions,
+  type AccessResolver,
+  type AuthProvider,
+  type Identity,
+} from './identity/auth';
+import { Principal } from './identity/principal';
 
 export const TEST_DB_HOST = process.env.MOM_TEST_DB_HOST ?? 'localhost:5433';
 export const TEST_KAFKA = process.env.MOM_TEST_KAFKA ?? 'localhost:19092';
@@ -165,4 +176,69 @@ export async function eventually<T>(
     if (Date.now() > deadline) throw new Error(`condition not met within ${timeoutMs} ms`);
     await new Promise((r) => setTimeout(r, 200));
   }
+}
+
+/** Grants for a scripted test user: organization-wide and per-plant permission patterns. */
+export interface TestGrant {
+  permissions?: string[];
+  sites?: Record<string, string[]>;
+}
+
+class ScriptedAccessResolver implements AccessResolver {
+  private readonly fallback = new TemplateAccessResolver();
+
+  constructor(private readonly grants: Record<string, TestGrant>) {}
+
+  async resolve(identity: Identity, options: AccessOptions): Promise<Principal> {
+    const grant = this.grants[identity.displayName];
+    if (!grant) return this.fallback.resolve(identity, options);
+    return new Principal({
+      id: identity.id,
+      kind: identity.kind,
+      tenantId: identity.requestedTenantId,
+      displayName: identity.displayName,
+      email: identity.email,
+      roles: [],
+      permissions: grant.permissions ?? [],
+      sitePermissions: grant.sites ?? {},
+    });
+  }
+}
+
+/**
+ * Dev-header identities whose permissions come from `grants` (keyed by x-dev-user);
+ * other users fall back to role templates (x-dev-roles). For plant-scope tests.
+ */
+export function testAuth(grants: Record<string, TestGrant>): AuthProvider {
+  return new CompositeAuth(new DevIdentityProvider(), new ScriptedAccessResolver(grants));
+}
+
+/** A CloudEvent as a consumer receives it (for feeding projections in tests). */
+export function stateEvent(
+  type: string,
+  tenantId: string,
+  aggregateId: string,
+  data: Record<string, unknown>,
+  version = 1,
+): CloudEvent {
+  const id = randomUUID();
+  return {
+    specversion: '1.0',
+    id,
+    source: 'test',
+    type,
+    subject: aggregateId,
+    time: new Date().toISOString(),
+    datacontenttype: 'application/json',
+    tenantid: tenantId,
+    siteid: null,
+    correlationid: id,
+    causationid: id,
+    actor: { type: 'system', id: 'test' },
+    aggregatetype: type.split('.')[2] ?? 'test',
+    aggregateid: aggregateId,
+    aggregateversion: version,
+    sequence: version,
+    data,
+  };
 }

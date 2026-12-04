@@ -8,6 +8,7 @@
  * Framework-free: the application layer loads the facts and calls these checks.
  */
 import { Conflict, PermissionDenied } from '@mom/kernel';
+import { PRODUCTION_ROLE_GRANTS } from '../migrations/0003-production-permissions';
 
 export const OWNER_ROLE = 'owner';
 
@@ -55,7 +56,13 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = [
+/** Module B grants (migration 0003 gives existing organizations the same). */
+const withProduction = (code: string, permissions: readonly string[]): string[] => [
+  ...permissions,
+  ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
+];
+
+const BASE_ROLES: readonly SystemRoleDefinition[] = [
   {
     code: OWNER_ROLE,
     name: 'Organization Owner',
@@ -131,6 +138,11 @@ export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = [
     ],
   },
 ];
+
+export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = BASE_ROLES.map((role) => ({
+  ...role,
+  permissions: withProduction(role.code, role.permissions),
+}));
 
 /** The facts about the acting member that escalation checks need. */
 export interface ActorAccess {
