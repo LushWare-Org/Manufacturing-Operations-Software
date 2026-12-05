@@ -8,6 +8,7 @@ import type {
   ItemAction,
   ItemStatus,
   ItemType,
+  MachineLifecycleAction,
   MemberAction,
   MemberStatus,
   OperationAction,
@@ -113,7 +114,8 @@ export const ACTION_LABELS: Record<
   | WorkstationAction
   | OrderAction
   | OperationAction
-  | WorkOrderAction,
+  | WorkOrderAction
+  | MachineLifecycleAction,
   string
 > = {
   block: 'Block',
@@ -145,6 +147,9 @@ export const ACTION_LABELS: Record<
   close: 'Close',
   cancel: 'Cancel',
   skip: 'Skip',
+  start_commissioning: 'Start commissioning',
+  decommission: 'Decommission',
+  dispose: 'Dispose',
 };
 
 /** Actions that stop normal use get a red button and a reason prompt. */
@@ -160,6 +165,8 @@ export const DESTRUCTIVE_ACTIONS = new Set<string>([
   'cancel',
   'hold',
   'skip',
+  'decommission',
+  'dispose',
 ]);
 
 export const RECORD_TYPE_LABELS: Record<RecordType, string> = {

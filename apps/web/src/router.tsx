@@ -174,6 +174,52 @@ const productionRoutes = [
   }),
 ] as const;
 
+// -- Machine & Asset Management (docs/DEV_SECTIONS/C), loaded on first visit --------------------------
+const machinePage = <P extends string>(
+  path: P,
+  load: () => Promise<Record<string, unknown>>,
+  name: string,
+) =>
+  createRoute({
+    getParentRoute: () => app,
+    path,
+    component: lazyRouteComponent(load as never, name as never),
+  });
+
+const machineRoutes = [
+  machinePage('/machines', () => import('./pages/MachinePages'), 'MachinesDashboardPage'),
+  machinePage('/machines/registry', () => import('./pages/MachinePages'), 'MachineRegistryPage'),
+  machinePage(
+    '/machines/$machineId',
+    () => import('./pages/MachineDetailPage'),
+    'MachineDetailPage',
+  ),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/machine-status',
+    validateSearch: (search: Record<string, unknown>): { status?: string } =>
+      typeof search.status === 'string' ? { status: search.status } : {},
+    component: lazyRouteComponent(() => import('./pages/MachinePages'), 'MachineStatusPage'),
+  }),
+  machinePage(
+    '/machine-utilization',
+    () => import('./pages/MachinePages'),
+    'MachineUtilizationPage',
+  ),
+  machinePage(
+    '/asset-locations',
+    () => import('./pages/MachineSettingsPages'),
+    'AssetLocationsPage',
+  ),
+  machinePage(
+    '/machine-settings',
+    () => import('./pages/MachineSettingsPages'),
+    'MachineSettingsPage',
+  ),
+  machinePage('/sensors', () => import('./pages/SensorPages'), 'SensorsPage'),
+  machinePage('/sensors/$sensorId', () => import('./pages/SensorPages'), 'SensorDetailPage'),
+] as const;
+
 const index = createRoute({
   getParentRoute: () => app,
   path: '/',
@@ -215,6 +261,7 @@ export const router = createRouter({
       notificationsRoute,
       profileRoute,
       ...productionRoutes,
+      ...machineRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

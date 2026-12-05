@@ -44,7 +44,7 @@ export function authorize(ctx: CommandContext, permission: string, siteId: strin
   }
 }
 
-async function requireActiveSite(ctx: CommandContext, siteId: string): Promise<void> {
+export async function requireActiveSite(ctx: CommandContext, siteId: string): Promise<void> {
   const site = await new SiteRefRepository(ctx.tx).get(siteId);
   if (!site) throw new NotFound('Plant not found', { code: 'SITE_NOT_FOUND' });
   if (site.status !== 'active') {

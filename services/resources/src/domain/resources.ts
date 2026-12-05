@@ -60,7 +60,7 @@ interface Audited {
   updatedBy: string | null;
 }
 
-function normalizeCode(errors: ErrorCollector, raw: string): string {
+export function normalizeCode(errors: ErrorCollector, raw: string): string {
   const code = raw.trim().toUpperCase();
   if (!CODE_PATTERN.test(code)) {
     errors.add('code', "1-40 chars: A-Z, 0-9, '.', '_', '/', '-'", 'INVALID_CODE');
@@ -68,12 +68,12 @@ function normalizeCode(errors: ErrorCollector, raw: string): string {
   return code;
 }
 
-function checkName(errors: ErrorCollector, name: string): void {
+export function checkName(errors: ErrorCollector, name: string): void {
   if (!name.trim()) errors.add('name', 'Name is required', 'REQUIRED');
 }
 
 /** Apply `next` onto `target`, returning the field-level changes (wire names). */
-function applyChanges<T extends object>(
+export function applyChanges<T extends object>(
   target: T,
   next: Partial<T>,
   wire: Partial<Record<keyof T, string>>,

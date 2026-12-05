@@ -1,0 +1,77 @@
+/*
+ * Chart roles for machine views. Values from the reference data-viz palette: three
+ * categorical hues (blue, aqua, orange — the validated all-pairs set) plus neutral steps.
+ * Dark mode is selected separately, not an automatic flip.
+ */
+:root {
+  --viz-surface: #ffffff;
+  --viz-ink: #191919;
+  --viz-ink-2: #666666;
+  --viz-grid: #e7e7e7;
+  --viz-axis: #c2c2c2;
+  --viz-running: #257de0;
+  --viz-setup: #6aabf1;
+  --viz-planned: #00b894;
+  --viz-unplanned: #f47230;
+  --viz-idle: #9c9c9c;
+  --viz-offline: #e7e7e7;
+  --viz-unknown: #f3f3f3;
+  --viz-series: #257de0;
+  --viz-critical: #dc3c3d;
+  --viz-warning: #fbb315;
+}
+
+[data-mantine-color-scheme='dark'] {
+  --viz-surface: #191919;
+  --viz-ink: #efefef;
+  --viz-ink-2: #9c9c9c;
+  --viz-grid: #303030;
+  --viz-axis: #474747;
+  --viz-running: #338ced;
+  --viz-setup: #1b64be;
+  --viz-planned: #00a888;
+  --viz-unplanned: #e76624;
+  --viz-idle: #6f6f6f;
+  --viz-offline: #383838;
+  --viz-unknown: #262626;
+  --viz-series: #338ced;
+}
+
+.viz-bar {
+  display: flex;
+  gap: 2px;
+  height: 18px;
+  width: 100%;
+}
+
+.viz-bar > span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.viz-bar > span:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.viz-bar > span:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.viz-bar > span:only-child {
+  border-radius: 4px;
+}
+
+/* Unknown time is a hatched texture, so it reads without color. */
+.viz-unknown {
+  background-image: repeating-linear-gradient(45deg, var(--viz-axis) 0 1px, transparent 1px 6px);
+}
+
+.viz-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: baseline;
+}

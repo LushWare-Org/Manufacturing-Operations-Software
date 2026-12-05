@@ -640,3 +640,14 @@ export const SiteStateData = z.object({
   site_type: SiteType.optional(),
 });
 export type SiteStateData = z.infer<typeof SiteStateData>;
+
+/** `data` of mom.organization.department.state.v1 (compacted; key = department id). */
+export const DepartmentStateData = z.object({
+  department_id: Uuid,
+  code: z.string(),
+  name: z.string(),
+  site_id: Uuid.nullable(),
+  parent_id: Uuid.nullable(),
+  status: z.string(),
+});
+export type DepartmentStateData = z.infer<typeof DepartmentStateData>;

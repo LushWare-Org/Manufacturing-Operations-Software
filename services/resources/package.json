@@ -18,7 +18,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test:unit": "vitest run --project unit",
     "test": "vitest run",
-    "consumers": "tsx --tsconfig ../../tsconfig.base.json src/consumers.main.ts"
+    "consumers": "tsx --tsconfig ../../tsconfig.base.json src/consumers.main.ts",
+    "maintain": "tsx --tsconfig ../../tsconfig.base.json src/maintain.ts"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "^1.11.0",

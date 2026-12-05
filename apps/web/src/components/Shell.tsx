@@ -71,6 +71,42 @@ const NAV = [
     permission: 'resources.work_center.read',
   },
   {
+    to: '/machines',
+    label: 'Machines',
+    hint: 'Fleet overview',
+    permission: 'resources.machine.read',
+  },
+  {
+    to: '/machine-status',
+    label: 'Machine status',
+    hint: 'Live board',
+    permission: 'resources.machine.read',
+  },
+  {
+    to: '/machine-utilization',
+    label: 'Utilization',
+    hint: 'Running vs planned',
+    permission: 'resources.machine.read',
+  },
+  {
+    to: '/sensors',
+    label: 'Sensors',
+    hint: 'Telemetry',
+    permission: 'resources.sensor.read',
+  },
+  {
+    to: '/asset-locations',
+    label: 'Asset locations',
+    hint: 'Buildings, areas, cells',
+    permission: 'resources.asset_location.read',
+  },
+  {
+    to: '/machine-settings',
+    label: 'Machine settings',
+    hint: 'Catalogs, integrations',
+    permission: 'resources.machine.read',
+  },
+  {
     to: '/sites',
     label: 'Plants',
     hint: 'Plants and warehouses',

@@ -10,6 +10,7 @@ export default defineConfig({
     relay: 'src/relay.ts',
     consumers: 'src/consumers.main.ts',
     migrate: 'src/migrate.ts',
+    maintain: 'src/maintain.ts',
   },
   format: ['esm'],
   platform: 'node',

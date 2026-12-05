@@ -15,6 +15,10 @@ import {
   type ActorAccess,
 } from '../src/domain/rbac';
 import { Role } from '../src/domain/role';
+import {
+  MACHINE_PERMISSIONS,
+  MACHINE_ROLE_GRANTS,
+} from '../src/migrations/0004-machine-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -85,6 +89,23 @@ describe('RBAC guard rails', () => {
     for (const r of SYSTEM_ROLES) {
       for (const p of r.permissions) expect(admin.permissions).toContain(p);
     }
+  });
+
+  it('grants machine permissions that exist, and ingestion to no human role', () => {
+    const catalog = new Set(MACHINE_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(MACHINE_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      for (const p of grants) {
+        expect(catalog.has(p)).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    expect(SYSTEM_ROLES.some((r) => r.permissions.includes('resources.telemetry.ingest'))).toBe(
+      false,
+    );
+    expect(SYSTEM_ROLES.find((r) => r.code === 'admin')!.permissions).toContain(
+      'resources.machine.lifecycle',
+    );
   });
 });
 

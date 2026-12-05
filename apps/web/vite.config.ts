@@ -34,6 +34,17 @@ export default defineConfig({
       '/api/v1/production-lines': resources,
       '/api/v1/workstations': resources,
       '/api/v1/resources': resources,
+      // Machine & Asset Management (Module C).
+      '/api/v1/machines': resources,
+      '/api/v1/machine-categories': resources,
+      '/api/v1/machine-manufacturers': resources,
+      '/api/v1/downtime-reasons': resources,
+      '/api/v1/capability-definitions': resources,
+      '/api/v1/specification-definitions': resources,
+      '/api/v1/asset-locations': resources,
+      '/api/v1/sensors': resources,
+      '/api/v1/sensor-integrations': resources,
+      '/api/v1/integrations/telemetry': resources,
       // Prefix: also /api/v1/production-orders and /api/v1/production-records.
       '/api/v1/production': production,
       '/api/v1/work-orders': production,

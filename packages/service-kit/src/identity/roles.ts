@@ -23,6 +23,8 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'organization.site.read',
     'production.order.read',
     'production.work_order.*',
+    'resources.machine.set_status',
+    'resources.machine.record_reading',
   ],
   viewer: ['*.read'],
   // Integration principals get explicit grants; no wildcard by default.

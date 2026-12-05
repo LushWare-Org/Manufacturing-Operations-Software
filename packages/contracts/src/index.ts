@@ -9,3 +9,4 @@ export * from './product-definition';
 export * from './resources';
 export * from './manufacturing-definition';
 export * from './production';
+export * from './machines';

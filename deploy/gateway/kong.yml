@@ -40,6 +40,16 @@ services:
             '/api/v1/production-lines',
             '/api/v1/workstations',
             '/api/v1/resources',
+            '/api/v1/machines',
+            '/api/v1/machine-categories',
+            '/api/v1/machine-manufacturers',
+            '/api/v1/downtime-reasons',
+            '/api/v1/capability-definitions',
+            '/api/v1/specification-definitions',
+            '/api/v1/asset-locations',
+            '/api/v1/sensors',
+            '/api/v1/sensor-integrations',
+            '/api/v1/integrations/telemetry',
           ]
         strip_path: false
 

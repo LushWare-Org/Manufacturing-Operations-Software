@@ -197,6 +197,16 @@ services:
       resources-migrate: { condition: service_completed_successfully }
       redpanda: { condition: service_healthy }
 
+  # Telemetry partitions, hourly roll-ups, retention and stale-sensor detection.
+  resources-maintenance:
+    image: mom/resources:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *res-env
+    depends_on:
+      resources-migrate: { condition: service_completed_successfully }
+
   production-migrate:
     build: { context: ., args: { SERVICE: production } }
     image: mom/production:local

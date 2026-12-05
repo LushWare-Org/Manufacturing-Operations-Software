@@ -6,6 +6,7 @@ import type {
   WorkstationStatus,
   WorkstationType,
 } from '@mom/contracts';
+import { MACHINE_TABLES } from './machine-tables';
 
 export const SCHEMA = 'resources';
 const resources = pgSchema(SCHEMA);
@@ -73,9 +74,12 @@ export const workstationTable = resources.table('workstation', {
   ...audit,
 });
 
+export * from './machine-tables';
+
 export const RESOURCES_TABLES = [
   siteRefTable,
   productionLineTable,
   workCenterTable,
   workstationTable,
+  ...MACHINE_TABLES,
 ];
