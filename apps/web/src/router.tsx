@@ -230,6 +230,45 @@ const machineRoutes = [
   machinePage('/sensors/$sensorId', () => import('./pages/SensorPages'), 'SensorDetailPage'),
 ] as const;
 
+// -- Workforce Management (docs/DEV_SECTIONS/D), loaded on first visit -----------------------------
+const workforceRoutes = [
+  machinePage('/workforce', () => import('./pages/WorkforcePages'), 'WorkforceDashboardPage'),
+  machinePage('/workforce/employees', () => import('./pages/WorkforcePages'), 'EmployeesPage'),
+  machinePage(
+    '/workforce/employees/$employeeId',
+    () => import('./pages/EmployeeDetailPage'),
+    'EmployeeDetailPage',
+  ),
+  machinePage(
+    '/workforce/qualifications',
+    () => import('./pages/WorkforcePages'),
+    'QualificationsPage',
+  ),
+  machinePage('/workforce/shifts', () => import('./pages/WorkforceOpsPages'), 'ShiftsPage'),
+  machinePage('/workforce/attendance', () => import('./pages/WorkforceOpsPages'), 'AttendancePage'),
+  machinePage(
+    '/workforce/working-hours',
+    () => import('./pages/WorkforceOpsPages'),
+    'WorkingHoursPage',
+  ),
+  machinePage(
+    '/workforce/availability',
+    () => import('./pages/WorkforceOpsPages'),
+    'AvailabilityPage',
+  ),
+  machinePage(
+    '/workforce/assignments',
+    () => import('./pages/WorkforceOpsPages'),
+    'AssignmentsPage',
+  ),
+  machinePage(
+    '/workforce/settings',
+    () => import('./pages/WorkforcePages'),
+    'WorkforceSettingsPage',
+  ),
+  machinePage('/workforce/me', () => import('./pages/WorkforcePages'), 'MyWorkPage'),
+] as const;
+
 const index = createRoute({
   getParentRoute: () => app,
   path: '/',
@@ -272,6 +311,7 @@ export const router = createRouter({
       profileRoute,
       ...productionRoutes,
       ...machineRoutes,
+      ...workforceRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

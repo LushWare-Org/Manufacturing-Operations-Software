@@ -15,6 +15,7 @@
     "@mom/production-service": "workspace:*",
     "@mom/resources-service": "workspace:*",
     "@mom/service-kit": "workspace:*",
+    "@mom/workforce-service": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1"
   },

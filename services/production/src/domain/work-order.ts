@@ -15,6 +15,7 @@ import {
   ValidationFailed,
   uuid7,
   type AggregateMeta,
+  type JsonObject,
 } from '@mom/kernel';
 import type { Quantities } from './operation';
 
@@ -80,7 +81,9 @@ export const TERMINAL_WORK_ORDER: WorkOrderStatus[] = ['completed', 'cancelled',
 const META: AggregateMeta = {
   aggregateType: 'WorkOrder',
   eventPrefix: 'mom.production.work_order',
-  publishesState: false,
+  // Reference data for workforce (task assignments) and future planning: compacted
+  // mom.production.work_order.state.v1 (docs/DEV_SECTIONS/D §7.2).
+  publishesState: true,
 };
 
 export interface WorkOrderState {
@@ -254,6 +257,26 @@ export class WorkOrder extends AggregateRoot {
       },
       { siteId: this.siteId },
     );
+  }
+
+  /** Snapshot for mom.production.work_order.state.v1 (contract: WorkOrderStateData). */
+  override stateSnapshot(): JsonObject {
+    const iso = (d: Date | null) => (d ? d.toISOString() : null);
+    return {
+      work_order_id: this.id,
+      site_id: this.siteId,
+      order_id: this.orderId,
+      operation_id: this.operationId,
+      work_order_number: this.workOrderNumber,
+      work_center_id: this.workCenterId,
+      workstation_id: this.workstationId,
+      status: this.status,
+      planned_quantity: this.plannedQuantity.toFixed(),
+      planned_start_at: iso(this.plannedStartAt),
+      planned_end_at: iso(this.plannedEndAt),
+      actual_start_at: iso(this.actualStartAt),
+      actual_end_at: iso(this.actualEndAt),
+    };
   }
 
   get allowedActions(): WorkOrderAction[] {

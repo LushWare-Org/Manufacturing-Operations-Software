@@ -538,6 +538,7 @@ describe('production order lifecycle', () => {
       'mom.production.production_record.reversed.v1',
       'mom.production.operation.completed.v1',
       'mom.production.work_order.started.v1',
+      'mom.production.work_order.state.v1',
     ]) {
       expect(types).toContain(type);
     }

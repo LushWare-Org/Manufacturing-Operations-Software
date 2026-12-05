@@ -61,6 +61,14 @@ services:
         paths: ['/api/v1/production', '/api/v1/work-orders', '/api/v1/wip']
         strip_path: false
 
+  - name: workforce
+    url: http://workforce-api:8000
+    routes:
+      - name: workforce-api
+        # Workforce Management: employees, skills, shifts, attendance, assignments, ingestion.
+        paths: ['/api/v1/workforce']
+        strip_path: false
+
 plugins:
   - name: correlation-id
     config: { header_name: X-Request-Id, generator: uuid, echo_downstream: true }

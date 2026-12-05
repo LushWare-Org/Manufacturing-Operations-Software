@@ -19,6 +19,10 @@ import {
   MACHINE_PERMISSIONS,
   MACHINE_ROLE_GRANTS,
 } from '../src/migrations/0004-machine-permissions';
+import {
+  WORKFORCE_PERMISSIONS,
+  WORKFORCE_ROLE_GRANTS,
+} from '../src/migrations/0005-workforce-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -106,6 +110,28 @@ describe('RBAC guard rails', () => {
     expect(SYSTEM_ROLES.find((r) => r.code === 'admin')!.permissions).toContain(
       'resources.machine.lifecycle',
     );
+  });
+});
+
+describe('workforce permissions', () => {
+  it('grants workforce permissions that exist, and attendance ingestion to no human role', () => {
+    const catalog = new Set(WORKFORCE_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(WORKFORCE_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      for (const p of grants) {
+        expect(catalog.has(p)).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    expect(SYSTEM_ROLES.some((r) => r.permissions.includes('workforce.attendance.ingest'))).toBe(
+      false,
+    );
+    const employee = SYSTEM_ROLES.find((r) => r.code === 'employee')!;
+    expect(employee.permissions).toContain('workforce.task_assignment.read');
+    expect(employee.permissions).not.toContain('workforce.employee.read_private');
+    const supervisor = SYSTEM_ROLES.find((r) => r.code === 'supervisor')!;
+    expect(supervisor.permissions).toContain('workforce.attendance.correct');
+    expect(supervisor.permissions).not.toContain('workforce.task_assignment.override');
   });
 });
 

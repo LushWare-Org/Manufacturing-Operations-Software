@@ -4,10 +4,12 @@ import { initial } from './0001-initial';
 import { platformCore } from './0002-platform-core';
 import { productionPermissions } from './0003-production-permissions';
 import { machinePermissions } from './0004-machine-permissions';
+import { workforcePermissions } from './0005-workforce-permissions';
 
 export const MIGRATIONS: Migration[] = [
   initial,
   platformCore,
   productionPermissions,
   machinePermissions,
+  workforcePermissions,
 ];

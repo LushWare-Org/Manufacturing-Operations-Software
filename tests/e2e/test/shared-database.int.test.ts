@@ -33,11 +33,15 @@ import * as res from '@mom/resources-service/settings';
 import { PRODUCTION_TABLES } from '@mom/production-service/tables';
 import { MIGRATIONS as PROD_MIGRATIONS } from '@mom/production-service/migrations';
 import * as prod from '@mom/production-service/settings';
+import { WORKFORCE_TABLES } from '@mom/workforce-service/tables';
+import { MIGRATIONS as WF_MIGRATIONS } from '@mom/workforce-service/migrations';
+import * as wf from '@mom/workforce-service/settings';
 
-/** Module B services, migrated after organization and product-definition. */
+/** Module B–D services, migrated after organization and product-definition. */
 const MODULE_B = [
   { settings: res, schema: 'resources_platform', migrations: RES_MIGRATIONS },
   { settings: prod, schema: 'production_platform', migrations: PROD_MIGRATIONS },
+  { settings: wf, schema: 'workforce_platform', migrations: WF_MIGRATIONS },
 ] as const;
 
 const DB = 'mom_shared_test';
@@ -126,7 +130,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     if (available) await superuser([`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`]);
   });
 
-  it('migrates all four services as a non-superuser and matches each model', async () => {
+  it('migrates all services as a non-superuser and matches each model', async () => {
     const orgPlatform = platformTables('organization_platform');
     const pdPlatform = platformTables('product_definition_platform');
     const moduleB = MODULE_B.flatMap(({ schema }) => {
@@ -151,6 +155,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         orgPlatform.idempotencyRecord,
         ...RESOURCES_TABLES,
         ...PRODUCTION_TABLES,
+        ...WORKFORCE_TABLES,
         ...moduleB,
       ]),
     ).toEqual([]);
@@ -165,6 +170,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       'product_definition_platform',
       'production_platform',
       'resources_platform',
+      'workforce_platform',
     ]);
     const history = (
       await query(
@@ -177,6 +183,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       'mom_schema_migrations_product_definition',
       'mom_schema_migrations_production',
       'mom_schema_migrations_resources',
+      'mom_schema_migrations_workforce',
     ]);
     // Re-running is a no-op.
     expect(
@@ -247,6 +254,12 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       ['product_definition_app', 'production.production_record'],
       ['product_definition_app', 'resources.workstation'],
       ['organization_app', 'production.work_order'],
+      ['workforce_app', 'production.work_order'],
+      ['workforce_app', 'organization.member'],
+      ['workforce_system', 'production_platform.outbox_event'],
+      ['production_app', 'workforce.employee'],
+      ['resources_app', 'workforce.employee_private'],
+      ['organization_app', 'workforce.attendance_event'],
     ];
     for (const [role, table] of denied) {
       await expect(
@@ -259,5 +272,6 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       [],
     );
     expect(await query(url('resources_app'), 'SELECT 1 FROM resources.work_center')).toEqual([]);
+    expect(await query(url('workforce_app'), 'SELECT 1 FROM workforce.employee')).toEqual([]);
   });
 });

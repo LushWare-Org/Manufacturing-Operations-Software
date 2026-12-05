@@ -10,3 +10,4 @@ export * from './resources';
 export * from './manufacturing-definition';
 export * from './production';
 export * from './machines';
+export * from './workforce';

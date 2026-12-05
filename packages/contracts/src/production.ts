@@ -445,6 +445,25 @@ export const ProductionOrderStateData = z.object({
 });
 export type ProductionOrderStateData = z.infer<typeof ProductionOrderStateData>;
 
+/** `data` of mom.production.work_order.state.v1 (compacted; key = work order id). */
+export const WorkOrderStateData = z.object({
+  work_order_id: Uuid,
+  site_id: Uuid,
+  order_id: Uuid,
+  order_number: z.string().nullable().optional(),
+  operation_id: Uuid,
+  work_order_number: z.string(),
+  work_center_id: Uuid,
+  workstation_id: Uuid.nullable(),
+  status: WorkOrderStatus,
+  planned_quantity: z.string(),
+  planned_start_at: z.string().nullable(),
+  planned_end_at: z.string().nullable(),
+  actual_start_at: z.string().nullable(),
+  actual_end_at: z.string().nullable(),
+});
+export type WorkOrderStateData = z.infer<typeof WorkOrderStateData>;
+
 export const PRODUCTION_EVENTS = {
   ORDER_CREATED: 'mom.production.production_order.created.v1',
   ORDER_CONFIRMED: 'mom.production.production_order.confirmed.v1',
@@ -459,6 +478,7 @@ export const PRODUCTION_EVENTS = {
   WORK_ORDER_CREATED: 'mom.production.work_order.created.v1',
   WORK_ORDER_STARTED: 'mom.production.work_order.started.v1',
   WORK_ORDER_COMPLETED: 'mom.production.work_order.completed.v1',
+  WORK_ORDER_STATE: 'mom.production.work_order.state.v1',
   RECORD_RECORDED: 'mom.production.production_record.recorded.v1',
   RECORD_REVERSED: 'mom.production.production_record.reversed.v1',
 } as const;
@@ -468,5 +488,6 @@ export const PRODUCTION_TOPICS = {
   ORDER_STATE: 'mom.production.production_order.state.v1',
   OPERATION_EVENTS: 'mom.production.operation.events.v1',
   WORK_ORDER_EVENTS: 'mom.production.work_order.events.v1',
+  WORK_ORDER_STATE: 'mom.production.work_order.state.v1',
   RECORD_EVENTS: 'mom.production.production_record.events.v1',
 } as const;

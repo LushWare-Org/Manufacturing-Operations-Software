@@ -10,6 +10,7 @@
 import { Conflict, PermissionDenied } from '@mom/kernel';
 import { PRODUCTION_ROLE_GRANTS } from '../migrations/0003-production-permissions';
 import { MACHINE_ROLE_GRANTS } from '../migrations/0004-machine-permissions';
+import { WORKFORCE_ROLE_GRANTS } from '../migrations/0005-workforce-permissions';
 
 export const OWNER_ROLE = 'owner';
 
@@ -57,11 +58,12 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-/** Module B and C grants (migrations 0003/0004 give existing organizations the same). */
+/** Module B, C and D grants (migrations 0003–0005 give existing organizations the same). */
 const withProduction = (code: string, permissions: readonly string[]): string[] => [
   ...permissions,
   ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
   ...(MACHINE_ROLE_GRANTS[code] ?? []),
+  ...(WORKFORCE_ROLE_GRANTS[code] ?? []),
 ];
 
 const BASE_ROLES: readonly SystemRoleDefinition[] = [

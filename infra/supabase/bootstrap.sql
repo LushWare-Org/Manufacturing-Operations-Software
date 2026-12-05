@@ -50,7 +50,8 @@ BEGIN
   FOREACH s IN ARRAY ARRAY['organization', 'organization_platform',
                            'product_definition', 'product_definition_platform',
                            'resources', 'resources_platform',
-                           'production', 'production_platform'] LOOP
+                           'production', 'production_platform',
+                           'workforce', 'workforce_platform'] LOOP
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s) THEN
       EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated', s);
       EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated', s);
@@ -64,6 +65,7 @@ FROM information_schema.role_table_grants
 WHERE table_schema IN ('organization', 'organization_platform',
                        'product_definition', 'product_definition_platform',
                        'resources', 'resources_platform',
-                       'production', 'production_platform')
+                       'production', 'production_platform',
+                       'workforce', 'workforce_platform')
 GROUP BY 1, 2
 ORDER BY 1, 2;

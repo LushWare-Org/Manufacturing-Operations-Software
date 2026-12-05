@@ -2,7 +2,7 @@
  * Event consumers of production-service (docs/09 §9.8, docs/DEV_SECTIONS/B §5.6).
  *
  * Published: mom.production.{production_order,operation,work_order,production_record}.events.v1,
- *            mom.production.production_order.state.v1
+ *            mom.production.production_order.state.v1, mom.production.work_order.state.v1 (workforce)
  * Consumed (compacted state topics → local projections, version-guarded upserts):
  *   mom.organization.site.state.v1           → production.site_ref
  *   mom.product_definition.item.state.v1     → production.item_ref
