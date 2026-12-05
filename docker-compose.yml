@@ -74,7 +74,6 @@ services:
   organization-migrate:
     build: { context: ., args: { SERVICE: organization } }
     image: mom/organization:local
-    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &org-env
@@ -111,7 +110,6 @@ services:
   product-definition-migrate:
     build: { context: ., args: { SERVICE: product-definition } }
     image: mom/product-definition:local
-    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &pd-env
@@ -156,7 +154,6 @@ services:
   resources-migrate:
     build: { context: ., args: { SERVICE: resources } }
     image: mom/resources:local
-    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &res-env
@@ -210,7 +207,6 @@ services:
   production-migrate:
     build: { context: ., args: { SERVICE: production } }
     image: mom/production:local
-    pull_policy: build
     profiles: ['apps']
     command: ['node', 'dist/migrate.js']
     environment: &prod-env
@@ -268,7 +264,6 @@ services:
   web:
     build: { context: ., dockerfile: apps/web/Dockerfile }
     image: mom/web:local
-    pull_policy: build
     profiles: ['apps']
     ports:
       - '${MOM_WEB_PORT:-8080}:8080'

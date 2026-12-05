@@ -3,10 +3,12 @@
  * and specification definitions), asset locations and sensor integrations (plan §6.7).
  */
 import { useMemo, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Alert,
   Badge,
   Button,
+  Card,
   Code,
   CopyButton,
   Group,
@@ -39,6 +41,7 @@ import {
   useCreateIntegration,
   useIntegrations,
   useLocationAction,
+  useMachines,
   useRevokeIntegration,
   useRotateIntegrationKey,
   useSaveCatalogEntry,
@@ -47,7 +50,7 @@ import {
   type CatalogPath,
 } from '../api/machines';
 import { useSession } from '../api/session';
-import { LocationPicker } from '../components/MachineParts';
+import { LocationPicker, OperationalBadge } from '../components/MachineParts';
 import { PlantPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
@@ -569,12 +572,57 @@ function LocationModal({
   );
 }
 
+function LocationMachines({ location }: { location: AssetLocation }) {
+  const navigate = useNavigate();
+  const machines = useMachines({ locationId: location.id });
+  return (
+    <Card withBorder>
+      <Text fw={600} mb="xs">
+        Machines in {location.code} · {location.name}
+        <Text span size="xs" c="dimmed">
+          {' '}
+          (including sub-locations)
+        </Text>
+      </Text>
+      <QueryState isLoading={machines.isLoading} error={machines.error}>
+        {(machines.data ?? []).length === 0 ? (
+          <Text size="sm" c="dimmed">
+            No machines here.
+          </Text>
+        ) : (
+          <Table verticalSpacing={4} highlightOnHover>
+            <Table.Tbody>
+              {(machines.data ?? []).map((m) => (
+                <Table.Tr
+                  key={m.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    void navigate({ to: '/machines/$machineId', params: { machineId: m.id } })
+                  }
+                >
+                  <Table.Td ff="monospace">{m.machine_code}</Table.Td>
+                  <Table.Td>{m.name}</Table.Td>
+                  <Table.Td>{m.location_name ?? ''}</Table.Td>
+                  <Table.Td>
+                    <OperationalBadge status={m.operational_status} />
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </QueryState>
+    </Card>
+  );
+}
+
 export function AssetLocationsPage() {
   const session = useSession();
   const access = useAccess();
   const locations = useAssetLocations(session.siteId || null);
   const action = useLocationAction();
   const [editing, setEditing] = useState<AssetLocation | 'new' | null>(null);
+  const [selected, setSelected] = useState<AssetLocation | null>(null);
   const canManage = access.canAny('resources.asset_location.manage');
   const rows = useMemo(() => {
     const all = locations.data ?? [];
@@ -620,7 +668,12 @@ export function AssetLocationsPage() {
             </Table.Thead>
             <Table.Tbody>
               {rows.map(({ location: l, depth }) => (
-                <Table.Tr key={l.id}>
+                <Table.Tr
+                  key={l.id}
+                  style={{ cursor: 'pointer' }}
+                  bg={selected?.id === l.id ? 'var(--mantine-color-default-hover)' : undefined}
+                  onClick={() => setSelected(selected?.id === l.id ? null : l)}
+                >
                   <Table.Td style={{ paddingLeft: 8 + depth * 20 }}>
                     {depth > 0 && (
                       <Text span c="dimmed">
@@ -639,7 +692,7 @@ export function AssetLocationsPage() {
                   </Table.Td>
                   <Table.Td>
                     {canManage && (
-                      <Group gap={4} justify="flex-end">
+                      <Group gap={4} justify="flex-end" onClick={(e) => e.stopPropagation()}>
                         <Button size="compact-xs" variant="subtle" onClick={() => setEditing(l)}>
                           Edit
                         </Button>
@@ -668,6 +721,7 @@ export function AssetLocationsPage() {
           </Table>
         )}
       </QueryState>
+      {selected && <LocationMachines location={selected} />}
       {editing && (
         <LocationModal
           location={editing === 'new' ? null : editing}

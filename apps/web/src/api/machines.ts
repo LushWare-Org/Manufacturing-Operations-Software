@@ -6,7 +6,7 @@
  * Every query lives under the `machines` root key; any mutation refreshes all of them,
  * because one status change moves the board, the dashboard, utilization and the timeline.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import {
   AssetLocation,
@@ -57,6 +57,10 @@ import {
   type MachineLifecycleAction,
   type OperationalStatus,
   type RecordMachineEventBody,
+  type ReviseCapabilityBody,
+  type ReviseSpecificationBody,
+  type UpdateAvailabilityPeriodBody,
+  type UpdateMeterBody,
   type RecordMeterReadingBody,
   type SensorAction,
   type SpecificationInput,
@@ -265,9 +269,20 @@ export function useStatusBoard(filters: MachineFilters) {
   );
 }
 
-export function useMachineDashboard(siteId?: string | null) {
-  return useMachineQuery(['dashboard', siteId], () =>
-    api(`/api/v1/machines/dashboard${query({ site_id: siteId })}`, { schema: MachineDashboard }),
+export function useMachineDashboard(filters: {
+  siteId?: string | null;
+  categoryId?: string | null;
+  locationId?: string | null;
+}) {
+  return useMachineQuery(['dashboard', filters], () =>
+    api(
+      `/api/v1/machines/dashboard${query({
+        site_id: filters.siteId,
+        category_id: filters.categoryId,
+        location_id: filters.locationId,
+      })}`,
+      { schema: MachineDashboard },
+    ),
   );
 }
 
@@ -558,19 +573,28 @@ export function useRecordMeterReading() {
   );
 }
 
-export function useOperatingHours(id: string) {
-  return useMachineQuery(['operating-hours', id], () =>
-    api(`/api/v1/machines/${id}/operating-hours`, { schema: OperatingHours }),
+export function useOperatingHours(id: string, window: WindowFilter = {}) {
+  return useMachineQuery(['operating-hours', id, window], () =>
+    api(`/api/v1/machines/${id}/operating-hours${query({ from: window.from, to: window.to })}`, {
+      schema: OperatingHours,
+    }),
   );
 }
 
 // history
+/** Equipment timeline, newest first, 100 events per page. */
 export function useMachineHistory(id: string, category?: string | null) {
-  return useMachineQuery(['history', id, category], async () =>
-    api(`/api/v1/machines/${id}/history${query({ category, limit: 200 })}`, {
-      schema: page(MachineEvent),
-    }),
-  );
+  const { organizationId } = useSession();
+  return useInfiniteQuery({
+    queryKey: [ROOT, organizationId, 'history', id, category],
+    enabled: Boolean(organizationId),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api(`/api/v1/machines/${id}/history${query({ category, limit: 100, cursor: pageParam })}`, {
+        schema: page(MachineEvent),
+      }),
+    getNextPageParam: (last) => last.next_cursor,
+  });
 }
 
 export function useRecordMachineEvent() {
@@ -743,6 +767,114 @@ export function useRevokeIntegration() {
       { reason: input.reason || null },
       SensorIntegration,
       input.integration.version,
+    ),
+  );
+}
+
+// -- paged lists (registry, sensors) -----------------------------------------------------------------
+const PAGE_SIZE = 100;
+
+export function useMachinePages(filters: MachineFilters) {
+  const { organizationId } = useSession();
+  return useInfiniteQuery({
+    queryKey: [ROOT, organizationId, 'pages', filters],
+    enabled: Boolean(organizationId),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api(
+        `/api/v1/machines${query({ ...machineParams(filters), limit: PAGE_SIZE, cursor: pageParam })}`,
+        { schema: page(Machine) },
+      ),
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+export function useSensorPages(filters: SensorFilters) {
+  const { organizationId } = useSession();
+  return useInfiniteQuery({
+    queryKey: [ROOT, organizationId, 'sensor-pages', filters],
+    enabled: Boolean(organizationId),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api(
+        `/api/v1/sensors${query({
+          site_id: filters.siteId,
+          machine_id: filters.machineId,
+          stale: filters.stale === null || filters.stale === undefined ? null : filters.stale,
+          q: filters.q?.trim(),
+          limit: PAGE_SIZE,
+          cursor: pageParam,
+        })}`,
+        { schema: page(Sensor) },
+      ),
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+// -- edits ---------------------------------------------------------------------------------------------
+export function useWorkstationMachines(workstationId: string | null) {
+  return useMachineQuery(
+    ['workstation-machines', workstationId],
+    () =>
+      api(`/api/v1/workstations/${workstationId}/machines`, {
+        schema: z.array(WorkstationAssignment),
+      }),
+    Boolean(workstationId),
+  );
+}
+
+export function useReviseSpecification() {
+  return useMachineMutation(
+    (input: { machineId: string; specId: string; body: ReviseSpecificationBody }) =>
+      patch(
+        `/api/v1/machines/${input.machineId}/specifications/${input.specId}`,
+        input.body,
+        MachineSpecification,
+      ),
+  );
+}
+
+export function useReviseCapability() {
+  return useMachineMutation(
+    (input: { machineId: string; capabilityId: string; body: ReviseCapabilityBody }) =>
+      patch(
+        `/api/v1/machines/${input.machineId}/capabilities/${input.capabilityId}`,
+        input.body,
+        MachineCapability,
+      ),
+  );
+}
+
+export function useUpdateMeter() {
+  return useMachineMutation((input: { meter: Meter; changes: UpdateMeterBody }) =>
+    patch(
+      `/api/v1/machines/${input.meter.machine_id}/meters/${input.meter.id}`,
+      input.changes,
+      Meter,
+      input.meter.version,
+    ),
+  );
+}
+
+export function useUpdateAvailabilityPeriod() {
+  return useMachineMutation(
+    (input: { period: AvailabilityPeriod; changes: UpdateAvailabilityPeriodBody }) =>
+      patch(
+        `/api/v1/machines/${input.period.machine_id}/availability-periods/${input.period.id}`,
+        input.changes,
+        AvailabilityPeriod,
+        input.period.version,
+      ),
+  );
+}
+
+export function useUpdateThreshold() {
+  return useMachineMutation((input: { threshold: SensorThreshold; value: string }) =>
+    patch(
+      `/api/v1/sensors/${input.threshold.sensor_id}/thresholds/${input.threshold.id}`,
+      { value: input.value },
+      SensorThreshold,
+      input.threshold.version,
     ),
   );
 }

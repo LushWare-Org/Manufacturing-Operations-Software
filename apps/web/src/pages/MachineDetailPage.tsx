@@ -1,9 +1,10 @@
 /**
  * One machine (plan §6.3): header with lifecycle and operational status, then tabs for
- * master data, status history, utilization, availability, meters, specifications and
- * capabilities, workstation assignments, sensors and the equipment timeline.
+ * master data, status history, utilization and operating hours, availability, meters,
+ * specifications and capabilities, workstation assignments, sensors, the equipment
+ * timeline and documents.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Anchor,
   Badge,
@@ -11,6 +12,7 @@ import {
   Button,
   Card,
   Checkbox,
+  FileButton,
   Group,
   Menu,
   Modal,
@@ -28,30 +30,31 @@ import {
 import { useNavigate, useParams } from '@tanstack/react-router';
 import {
   AssignmentType,
-  type AvailabilityType,
+  DOCUMENT_TYPES,
   OPERATIONAL_STATUSES,
   ReadingType,
+  type AvailabilityPeriod,
   type Criticality,
+  type DocumentType,
+  type MachineCapability,
   type MachineDetail,
-  type MeterType,
+  type MachineEvent,
+  type MachineSpecification,
+  type Meter,
   type OperationalStatus,
+  type OwnershipType,
   type StateInterval,
   type StatusMode,
   type UpdateMachineBody,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
+import { describeError } from '../api/client';
 import {
-  useAddCapability,
-  useAddSpecification,
   useAssignIntervalReason,
   useAssignWorkstation,
   useAssignments,
   useCancelAvailabilityPeriod,
   useCapabilities,
-  useCapabilityDefinitions,
-  useChangeStatus,
-  useCreateAvailabilityPeriod,
-  useCreateMeter,
   useEndAssignment,
   useEndCapability,
   useEndSpecification,
@@ -74,13 +77,25 @@ import {
   useStatusHistory,
   useUpdateMachine,
 } from '../api/machines';
+import { downloadDocument, useDocuments, useUploadDocument } from '../api/platform';
 import { HistoryTable } from '../components/HistoryTable';
 import { LifecycleActions } from '../components/LifecycleActions';
 import {
+  CapabilityModal,
+  DepartmentPicker,
+  MeterModal,
+  PeriodModal,
+  SpecificationModal,
+  StatusDialog,
+  useDateRange,
+} from '../components/MachineForms';
+import {
   CategoryPicker,
+  ColumnChart,
   DowntimeReasonPicker,
   LifecycleBadge,
   LocationPicker,
+  MachinePicker,
   ManufacturerPicker,
   OperationalBadge,
   Stat,
@@ -89,9 +104,9 @@ import {
 } from '../components/MachineParts';
 import { ProductionLinePicker, WorkCenterPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
+import { StatusBadge } from '../components/StatusBadge';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { formatDateTime, formatOptionalDateTime, options, qty } from '../lib/labels';
-import { describeError } from '../api/client';
 import {
   AVAILABILITY_LABELS,
   CONNECTIVITY_COLORS,
@@ -100,11 +115,9 @@ import {
   OWNERSHIP_LABELS,
   STATUS_MODE_LABELS,
   duration,
-  fromLocalInput,
   hours,
   measurementLabel,
   pct,
-  toLocalInput,
 } from '../lib/machine-labels';
 import { UtilizationTable } from './MachinePages';
 
@@ -119,97 +132,8 @@ const run = async (fn: () => Promise<unknown>, success: string) => {
   }
 };
 
-// -- status change -------------------------------------------------------------------------------
-function StatusDialog({ machine, onClose }: { machine: MachineDetail; onClose: () => void }) {
-  const change = useChangeStatus();
-  const [status, setStatus] = useState<OperationalStatus | null>(null);
-  const [reasonCodeId, setReasonCodeId] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const [at, setAt] = useState('');
-  const stop = status && ['unplanned_downtime', 'faulted', 'planned_downtime'].includes(status);
-  const submit = async () => {
-    if (!status) return;
-    try {
-      const result = await change.mutateAsync({
-        machineId: machine.id,
-        body: {
-          status,
-          reason_code_id: reasonCodeId,
-          reason: reason || null,
-          occurred_at: fromLocalInput(at),
-        },
-      });
-      notifySuccess(
-        result.outcome === 'changed'
-          ? `${machine.machine_code} is now ${OPERATIONAL_LABELS[status].toLowerCase()}`
-          : `No change (${result.outcome})`,
-      );
-      onClose();
-    } catch (error) {
-      notifyError(describeError(error));
-    }
-  };
-  return (
-    <Modal opened onClose={onClose} title={`Set status of ${machine.machine_code}`} centered>
-      <Stack>
-        <Text size="sm">
-          Now: <OperationalBadge status={machine.operational_status} /> since{' '}
-          {formatDateTime(machine.status_since)}
-        </Text>
-        {machine.status_mode !== 'manual' && (
-          <Text size="xs" c="dimmed">
-            This machine follows{' '}
-            {machine.status_mode === 'automatic' ? 'its sensors' : 'work orders'}; a manual change
-            holds until the next automatic signal.
-          </Text>
-        )}
-        <Select
-          label="New status"
-          data={OPERATIONAL_STATUSES.filter((s) => s !== 'unknown').map((s) => ({
-            value: s,
-            label: OPERATIONAL_LABELS[s],
-          }))}
-          value={status}
-          onChange={(v) => setStatus(v as OperationalStatus | null)}
-          data-autofocus
-        />
-        {stop && (
-          <DowntimeReasonPicker
-            label="Reason code"
-            value={reasonCodeId}
-            onChange={setReasonCodeId}
-          />
-        )}
-        <Textarea
-          label="Note"
-          description="Required when leaving Faulted or Under maintenance"
-          autosize
-          minRows={2}
-          value={reason}
-          onChange={(e) => setReason(e.currentTarget.value)}
-        />
-        <TextInput
-          type="datetime-local"
-          label="Happened at"
-          description="Leave empty for now"
-          value={at}
-          onChange={(e) => setAt(e.currentTarget.value)}
-        />
-        <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button disabled={!status} loading={change.isPending} onClick={() => void submit()}>
-            Set status
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
-  );
-}
-
 // -- overview --------------------------------------------------------------------------------------
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
       <Text size="xs" c="dimmed">
@@ -231,10 +155,17 @@ function EditMachineModal({ machine, onClose }: { machine: MachineDetail; onClos
     asset_number: machine.asset_number ?? '',
     year_built: machine.year_built ?? ('' as number | string),
     ownership_type: machine.ownership_type,
+    owner_name: machine.owner_name ?? '',
     criticality: machine.criticality,
+    parent_machine_id: machine.parent_machine_id,
+    department_id: machine.department_id,
     work_center_id: machine.work_center_id,
     production_line_id: machine.production_line_id,
     status_mode: machine.status_mode,
+    purchase_date: machine.purchase_date ?? '',
+    installation_date: machine.installation_date ?? '',
+    commissioning_date: machine.commissioning_date ?? '',
+    warranty_start_date: machine.warranty_start_date ?? '',
     warranty_end_date: machine.warranty_end_date ?? '',
     description: machine.description ?? '',
     notes: machine.notes ?? '',
@@ -252,10 +183,17 @@ function EditMachineModal({ machine, onClose }: { machine: MachineDetail; onClos
       asset_number: n(v.asset_number),
       year_built: v.year_built === '' ? null : Number(v.year_built),
       ownership_type: v.ownership_type,
+      owner_name: n(v.owner_name),
       criticality: v.criticality,
+      parent_machine_id: v.parent_machine_id,
+      department_id: v.department_id,
       work_center_id: v.work_center_id,
       production_line_id: v.production_line_id,
       status_mode: v.status_mode,
+      purchase_date: n(v.purchase_date),
+      installation_date: n(v.installation_date),
+      commissioning_date: n(v.commissioning_date),
+      warranty_start_date: n(v.warranty_start_date),
       warranty_end_date: n(v.warranty_end_date),
       description: n(v.description),
       notes: n(v.notes),
@@ -273,10 +211,27 @@ function EditMachineModal({ machine, onClose }: { machine: MachineDetail; onClos
       setErrors(fieldErrors(error, Object.keys(next)));
     }
   };
+  const date = (
+    k:
+      | 'purchase_date'
+      | 'installation_date'
+      | 'commissioning_date'
+      | 'warranty_start_date'
+      | 'warranty_end_date',
+    label: string,
+  ) => (
+    <TextInput
+      type="date"
+      label={label}
+      value={v[k]}
+      onChange={(e) => set(k, e.currentTarget.value)}
+      error={errors[k]}
+    />
+  );
   return (
-    <Modal opened onClose={onClose} title={`Edit ${machine.machine_code}`} size="lg" centered>
+    <Modal opened onClose={onClose} title={`Edit ${machine.machine_code}`} size="xl" centered>
       <Stack>
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+        <SimpleGrid cols={{ base: 1, sm: 3 }}>
           <TextInput
             label="Name"
             value={v.name}
@@ -317,24 +272,43 @@ function EditMachineModal({ machine, onClose }: { machine: MachineDetail; onClos
             onChange={(x) => set('year_built', x)}
             error={errors.year_built}
           />
-          <TextInput
-            type="date"
-            label="Warranty ends"
-            value={v.warranty_end_date}
-            onChange={(e) => set('warranty_end_date', e.currentTarget.value)}
-            error={errors.warranty_end_date}
-          />
           <Select
             label="Ownership"
             data={options(OWNERSHIP_LABELS)}
             value={v.ownership_type}
-            onChange={(x) => x && set('ownership_type', x as typeof v.ownership_type)}
+            onChange={(x) => x && set('ownership_type', x as OwnershipType)}
+          />
+          <TextInput
+            label="Owner"
+            value={v.owner_name}
+            onChange={(e) => set('owner_name', e.currentTarget.value)}
           />
           <Select
             label="Criticality"
             data={['A', 'B', 'C']}
             value={v.criticality}
             onChange={(x) => x && set('criticality', x as Criticality)}
+          />
+          <Select
+            label="Status mode"
+            data={options(STATUS_MODE_LABELS)}
+            value={v.status_mode}
+            onChange={(x) => x && set('status_mode', x as StatusMode)}
+          />
+          <MachinePicker
+            label="Part of machine"
+            placeholder="None"
+            siteId={machine.site_id}
+            value={v.parent_machine_id}
+            onChange={(x) => set('parent_machine_id', x === machine.id ? null : x)}
+            error={errors.parent_machine_id}
+          />
+          <DepartmentPicker
+            label="Department"
+            siteId={machine.site_id}
+            value={v.department_id}
+            onChange={(x) => set('department_id', x)}
+            error={errors.department_id}
           />
           <WorkCenterPicker
             label="Work center"
@@ -351,12 +325,11 @@ function EditMachineModal({ machine, onClose }: { machine: MachineDetail; onClos
             onChange={(x) => set('production_line_id', x)}
             error={errors.production_line_id}
           />
-          <Select
-            label="Status mode"
-            data={options(STATUS_MODE_LABELS)}
-            value={v.status_mode}
-            onChange={(x) => x && set('status_mode', x as StatusMode)}
-          />
+          {date('purchase_date', 'Purchased')}
+          {date('installation_date', 'Installed')}
+          {date('commissioning_date', 'Commissioned')}
+          {date('warranty_start_date', 'Warranty starts')}
+          {date('warranty_end_date', 'Warranty ends')}
         </SimpleGrid>
         <Textarea
           label="Description"
@@ -427,6 +400,7 @@ function RelocateModal({ machine, onClose }: { machine: MachineDetail; onClose: 
 
 function OverviewTab({ machine }: { machine: MachineDetail }) {
   const access = useAccess();
+  const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [moving, setMoving] = useState(false);
   const locations = useLocationHistory(machine.id);
@@ -450,11 +424,35 @@ function OverviewTab({ machine }: { machine: MachineDetail }) {
           <Field label="Serial number">{machine.serial_number}</Field>
           <Field label="Asset number">{machine.asset_number}</Field>
           <Field label="Year built">{machine.year_built}</Field>
-          <Field label="Ownership">{OWNERSHIP_LABELS[machine.ownership_type]}</Field>
+          <Field label="Ownership">
+            {OWNERSHIP_LABELS[machine.ownership_type]}
+            {machine.owner_name ? ` · ${machine.owner_name}` : ''}
+          </Field>
           <Field label="Criticality">{machine.criticality}</Field>
+          <Field label="Purchased">{machine.purchase_date}</Field>
+          <Field label="Installed">{machine.installation_date}</Field>
           <Field label="Commissioned">{machine.commissioning_date}</Field>
-          <Field label="Warranty ends">{machine.warranty_end_date}</Field>
+          <Field label="Warranty">
+            {machine.warranty_start_date || machine.warranty_end_date
+              ? `${machine.warranty_start_date ?? '…'} → ${machine.warranty_end_date ?? '…'}`
+              : ''}
+          </Field>
           <Field label="Status mode">{STATUS_MODE_LABELS[machine.status_mode]}</Field>
+          <Field label="Part of">
+            {machine.parent_machine_id && (
+              <Anchor
+                size="sm"
+                onClick={() =>
+                  void navigate({
+                    to: '/machines/$machineId',
+                    params: { machineId: machine.parent_machine_id! },
+                  })
+                }
+              >
+                parent machine
+              </Anchor>
+            )}
+          </Field>
           <Field label="Sensors / meters">
             {machine.sensor_count} / {machine.meter_count}
           </Field>
@@ -462,6 +460,11 @@ function OverviewTab({ machine }: { machine: MachineDetail }) {
         {machine.description && (
           <Text size="sm" mt="sm">
             {machine.description}
+          </Text>
+        )}
+        {machine.notes && (
+          <Text size="sm" mt="xs" c="dimmed">
+            {machine.notes}
           </Text>
         )}
       </Card>
@@ -540,7 +543,7 @@ function IntervalActions({
     <>
       <Menu position="bottom-end">
         <Menu.Target>
-          <Button size="compact-xs" variant="subtle">
+          <Button size="compact-xs" variant="subtle" aria-label="Interval actions">
             ⋯
           </Button>
         </Menu.Target>
@@ -573,7 +576,10 @@ function IntervalActions({
               label="Correct status"
               data={OPERATIONAL_STATUSES.filter(
                 (s) => s !== interval.status && s !== 'unknown',
-              ).map((s) => ({ value: s, label: OPERATIONAL_LABELS[s] }))}
+              ).map((s) => ({
+                value: s,
+                label: OPERATIONAL_LABELS[s],
+              }))}
               value={status}
               onChange={(v) => setStatus(v as OperationalStatus | null)}
             />
@@ -615,37 +621,20 @@ function IntervalActions({
   );
 }
 
-const DAY = 86_400_000;
-
 function StatusTab({ machine }: { machine: MachineDetail }) {
   const access = useAccess();
-  const [days, setDays] = useState('1');
-  const window = useMemo(() => {
-    const to = new Date();
-    return { from: new Date(to.getTime() - Number(days) * DAY), to };
-  }, [days]);
+  const { range, control } = useDateRange('1');
   const history = useStatusHistory(machine.id, {
-    from: window.from.toISOString(),
-    to: window.to.toISOString(),
+    from: range.from.toISOString(),
+    to: range.to.toISOString(),
   });
   const canCorrect = access.can('resources.machine.correct_status', machine.site_id);
   return (
     <Stack>
-      <Group>
-        <Select
-          data={[
-            { value: '1', label: 'Last 24 h' },
-            { value: '7', label: 'Last 7 days' },
-            { value: '30', label: 'Last 30 days' },
-          ]}
-          value={days}
-          onChange={(v) => setDays(v ?? '1')}
-          w={160}
-        />
-      </Group>
+      {control}
       <QueryState isLoading={history.isLoading} error={history.error}>
         <Card withBorder>
-          <StatusTimeline intervals={history.data ?? []} from={window.from} to={window.to} />
+          <StatusTimeline intervals={history.data ?? []} from={range.from} to={range.to} />
         </Card>
         <Table verticalSpacing={4}>
           <Table.Thead>
@@ -691,17 +680,20 @@ function StatusTab({ machine }: { machine: MachineDetail }) {
 }
 
 function UtilizationTab({ machine }: { machine: MachineDetail }) {
-  const report = useMachineUtilization(machine.id);
-  const hoursQ = useOperatingHours(machine.id);
+  const { range, control } = useDateRange('7');
+  const window = { from: range.from.toISOString(), to: range.to.toISOString() };
+  const report = useMachineUtilization(machine.id, window);
+  const hoursQ = useOperatingHours(machine.id, window);
   return (
     <Stack>
+      {control}
       <QueryState isLoading={report.isLoading} error={report.error}>
         {report.data && (
           <Stack>
             <SimpleGrid cols={{ base: 2, md: 4 }}>
-              <Stat label="Utilization (7 d)" value={pct(report.data.total.utilization_pct)} />
-              <Stat label="Availability (7 d)" value={pct(report.data.total.availability_pct)} />
-              <Stat label="Running (7 d)" value={hours(report.data.total.seconds.running ?? 0)} />
+              <Stat label="Utilization" value={pct(report.data.total.utilization_pct)} />
+              <Stat label="Availability" value={pct(report.data.total.availability_pct)} />
+              <Stat label="Running" value={hours(report.data.total.seconds.running ?? 0)} />
               <Stat label="Unplanned stops" value={report.data.total.unplanned_stop_count} />
             </SimpleGrid>
             <Card withBorder>
@@ -715,9 +707,9 @@ function UtilizationTab({ machine }: { machine: MachineDetail }) {
         {hoursQ.data && (
           <Card withBorder>
             <Text fw={600} mb="xs">
-              Operating hours from status history (30 days)
+              Operating hours from status history
             </Text>
-            <Group gap="xl">
+            <Group gap="xl" mb="sm">
               <Text size="sm">Running {hoursQ.data.computed.running_hours.toFixed(1)} h</Text>
               <Text size="sm">Setup {hoursQ.data.computed.setup_hours.toFixed(1)} h</Text>
               <Text size="sm">Idle {hoursQ.data.computed.idle_hours.toFixed(1)} h</Text>
@@ -726,6 +718,26 @@ function UtilizationTab({ machine }: { machine: MachineDetail }) {
                 Lifetime running {hoursQ.data.computed.lifetime_running_hours.toFixed(0)} h
               </Text>
             </Group>
+            <Text size="xs" c="dimmed" mb={4}>
+              Running hours per day
+            </Text>
+            <ColumnChart
+              data={hoursQ.data.daily.map((d) => ({ label: d.day, value: d.running_hours }))}
+              unit="h"
+              max={24}
+            />
+            <Table verticalSpacing={2} mt="sm">
+              <Table.Tbody>
+                {[...hoursQ.data.daily].reverse().map((d) => (
+                  <Table.Tr key={d.day}>
+                    <Table.Td>{d.day}</Table.Td>
+                    <Table.Td ta="right" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {d.running_hours.toFixed(1)} h
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
           </Card>
         )}
       </QueryState>
@@ -737,76 +749,25 @@ function UtilizationTab({ machine }: { machine: MachineDetail }) {
 function AvailabilityTab({ machine }: { machine: MachineDetail }) {
   const access = useAccess();
   const availability = useMachineAvailability(machine.id);
-  const create = useCreateAvailabilityPeriod();
   const cancel = useCancelAvailabilityPeriod();
-  const [type, setType] = useState<AvailabilityType>('reserved');
-  const [start, setStart] = useState(toLocalInput(new Date()));
-  const [end, setEnd] = useState(toLocalInput(new Date(Date.now() + 2 * 3600_000)));
-  const [reason, setReason] = useState('');
+  const [editing, setEditing] = useState<AvailabilityPeriod | 'new' | null>(null);
   const canSchedule = access.can('resources.machine.schedule', machine.site_id);
   const a = availability.data;
   return (
     <QueryState isLoading={availability.isLoading} error={availability.error}>
       {a && (
         <Stack>
-          <Group>
-            <Badge color={a.available_now ? 'green' : 'orange'} variant="light" size="lg">
-              {a.available_now ? 'Available now' : `Not available: ${a.unavailable_reason ?? ''}`}
-            </Badge>
-            <Text size="sm" c="dimmed">
-              Free in the next 14 days: {hours(a.available_seconds)}
-            </Text>
+          <Group justify="space-between">
+            <Group>
+              <Badge color={a.available_now ? 'green' : 'orange'} variant="light" size="lg">
+                {a.available_now ? 'Available now' : `Not available: ${a.unavailable_reason ?? ''}`}
+              </Badge>
+              <Text size="sm" c="dimmed">
+                Free in the next 14 days: {hours(a.available_seconds)}
+              </Text>
+            </Group>
+            {canSchedule && <Button onClick={() => setEditing('new')}>Add period</Button>}
           </Group>
-          {canSchedule && (
-            <Card withBorder>
-              <Group align="flex-end">
-                <Select
-                  label="Type"
-                  data={options(AVAILABILITY_LABELS)}
-                  value={type}
-                  onChange={(v) => setType((v as AvailabilityType) ?? 'reserved')}
-                  w={200}
-                />
-                <TextInput
-                  type="datetime-local"
-                  label="From"
-                  value={start}
-                  onChange={(e) => setStart(e.currentTarget.value)}
-                />
-                <TextInput
-                  type="datetime-local"
-                  label="To"
-                  value={end}
-                  onChange={(e) => setEnd(e.currentTarget.value)}
-                />
-                <TextInput
-                  label="Reason / reference"
-                  value={reason}
-                  onChange={(e) => setReason(e.currentTarget.value)}
-                />
-                <Button
-                  loading={create.isPending}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        create.mutateAsync({
-                          machineId: machine.id,
-                          body: {
-                            availability_type: type,
-                            start_at: fromLocalInput(start) ?? '',
-                            end_at: fromLocalInput(end) ?? '',
-                            reason: reason || null,
-                          },
-                        }),
-                      'Period added',
-                    )
-                  }
-                >
-                  Add period
-                </Button>
-              </Group>
-            </Card>
-          )}
           <Table verticalSpacing={4}>
             <Table.Thead>
               <Table.Tr>
@@ -838,16 +799,21 @@ function AvailabilityTab({ machine }: { machine: MachineDetail }) {
                   </Table.Td>
                   <Table.Td>
                     {canSchedule && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="red"
-                        onClick={() =>
-                          void run(() => cancel.mutateAsync({ period: p }), 'Period cancelled')
-                        }
-                      >
-                        Cancel
-                      </Button>
+                      <Group gap={4} justify="flex-end" wrap="nowrap">
+                        <Button size="compact-xs" variant="subtle" onClick={() => setEditing(p)}>
+                          Edit
+                        </Button>
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          color="red"
+                          onClick={() =>
+                            void run(() => cancel.mutateAsync({ period: p }), 'Period cancelled')
+                          }
+                        >
+                          Cancel
+                        </Button>
+                      </Group>
                     )}
                   </Table.Td>
                 </Table.Tr>
@@ -870,6 +836,13 @@ function AvailabilityTab({ machine }: { machine: MachineDetail }) {
               ))
             )}
           </Card>
+          {editing && (
+            <PeriodModal
+              machineId={machine.id}
+              period={editing === 'new' ? null : editing}
+              onClose={() => setEditing(null)}
+            />
+          )}
         </Stack>
       )}
     </QueryState>
@@ -883,23 +856,26 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
   const [meterId, setMeterId] = useState<string | null>(null);
   const readings = useMeterReadings(machine.id, meterId);
   const record = useRecordMeterReading();
-  const createMeter = useCreateMeter();
   const [value, setValue] = useState<number | string>('');
   const [type, setType] = useState<ReadingType>('reading');
   const [reason, setReason] = useState('');
-  const [newMeter, setNewMeter] = useState(false);
-  const [m, setM] = useState({
-    code: '',
-    name: '',
-    meter_type: 'running_hours' as MeterType,
-    unit: 'h',
-    initial: '' as number | string,
-  });
+  const [editing, setEditing] = useState<Meter | 'new' | null>(null);
   const canRecord = access.can('resources.machine.record_reading', machine.site_id);
   const canCorrect = access.can('resources.machine.correct_reading', machine.site_id);
   const canManage = access.can('resources.machine.update', machine.site_id);
+  const selected = meters.data?.find((x) => x.id === meterId);
   return (
     <Stack>
+      <Group justify="space-between">
+        <Text size="sm" c="dimmed">
+          Click a meter to see its readings and record a new one.
+        </Text>
+        {canManage && (
+          <Button size="xs" variant="default" onClick={() => setEditing('new')}>
+            Add meter
+          </Button>
+        )}
+      </Group>
       <QueryState isLoading={meters.isLoading} error={meters.error}>
         <Table verticalSpacing={4} highlightOnHover>
           <Table.Thead>
@@ -910,6 +886,7 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
               <Table.Th ta="right">Lifetime</Table.Th>
               <Table.Th>Read at</Table.Th>
               <Table.Th>Source</Table.Th>
+              <Table.Th />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -918,6 +895,7 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
                 key={x.id}
                 style={{ cursor: 'pointer' }}
                 bg={meterId === x.id ? 'var(--mantine-color-default-hover)' : undefined}
+                c={x.status === 'inactive' ? 'dimmed' : undefined}
                 onClick={() => setMeterId(meterId === x.id ? null : x.id)}
               >
                 <Table.Td>
@@ -932,20 +910,30 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
                 </Table.Td>
                 <Table.Td>{formatOptionalDateTime(x.current_reading_at)}</Table.Td>
                 <Table.Td>{x.source}</Table.Td>
+                <Table.Td>
+                  {canManage && (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing(x);
+                      }}
+                    >
+                      Edit
+                    </Button>
+                  )}
+                </Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
         </Table>
       </QueryState>
-      <Group>
-        {canManage && (
-          <Button size="xs" variant="default" onClick={() => setNewMeter(true)}>
-            Add meter
-          </Button>
-        )}
-      </Group>
-      {canRecord && meterId && (
+      {canRecord && selected && selected.status === 'active' && (
         <Card withBorder>
+          <Text size="sm" fw={600} mb="xs">
+            Record reading for {selected.code}
+          </Text>
           <Group align="flex-end">
             <Select
               label="Reading type"
@@ -957,7 +945,12 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
               onChange={(v) => setType((v as ReadingType) ?? 'reading')}
               w={150}
             />
-            <NumberInput label="Value" value={value} onChange={setValue} w={160} />
+            <NumberInput
+              label={`Value (${selected.unit})`}
+              value={value}
+              onChange={setValue}
+              w={160}
+            />
             <TextInput
               label="Reason"
               description="Required for reset, replacement, correction"
@@ -965,6 +958,7 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
               onChange={(e) => setReason(e.currentTarget.value)}
             />
             <Button
+              disabled={value === ''}
               loading={record.isPending}
               onClick={() =>
                 void run(
@@ -972,14 +966,19 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
                     record.mutateAsync({
                       machineId: machine.id,
                       body: {
-                        meter_id: meterId,
+                        meter_id: selected.id,
                         value: String(value),
                         reading_type: type,
                         reason: reason || null,
                       },
                     }),
                   'Reading recorded',
-                ).then((ok) => ok && setValue(''))
+                ).then((ok) => {
+                  if (ok) {
+                    setValue('');
+                    setReason('');
+                  }
+                })
               }
             >
               Record
@@ -1025,88 +1024,43 @@ function MetersTab({ machine }: { machine: MachineDetail }) {
           </Table.Tbody>
         </Table>
       </QueryState>
-      <Modal opened={newMeter} onClose={() => setNewMeter(false)} title="Add meter" centered>
-        <Stack>
-          <TextInput
-            label="Code"
-            value={m.code}
-            onChange={(e) => setM({ ...m, code: e.currentTarget.value })}
-          />
-          <TextInput
-            label="Name"
-            value={m.name}
-            onChange={(e) => setM({ ...m, name: e.currentTarget.value })}
-          />
-          <Select
-            label="Type"
-            data={options(METER_TYPE_LABELS)}
-            value={m.meter_type}
-            onChange={(v) => v && setM({ ...m, meter_type: v as MeterType })}
-          />
-          <TextInput
-            label="Unit"
-            value={m.unit}
-            onChange={(e) => setM({ ...m, unit: e.currentTarget.value })}
-          />
-          <NumberInput
-            label="Initial value"
-            value={m.initial}
-            onChange={(v) => setM({ ...m, initial: v })}
-          />
-          <Group justify="flex-end">
-            <Button
-              loading={createMeter.isPending}
-              onClick={() =>
-                void run(
-                  () =>
-                    createMeter.mutateAsync({
-                      machineId: machine.id,
-                      body: {
-                        code: m.code,
-                        name: m.name,
-                        meter_type: m.meter_type,
-                        unit: m.unit,
-                        initial_value: m.initial === '' ? null : String(m.initial),
-                      },
-                    }),
-                  'Meter added',
-                ).then((ok) => ok && setNewMeter(false))
-              }
-            >
-              Add
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+      {editing && (
+        <MeterModal
+          machineId={machine.id}
+          meter={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </Stack>
   );
 }
 
 // -- specifications & capabilities -----------------------------------------------------------------
+function specValue(s: MachineSpecification) {
+  const v =
+    s.value_kind === 'numeric'
+      ? qty(s.numeric_value)
+      : s.value_kind === 'boolean'
+        ? s.boolean_value
+          ? 'Yes'
+          : 'No'
+        : s.text_value;
+  const range =
+    s.minimum_value || s.maximum_value
+      ? ` (${qty(s.minimum_value)} … ${qty(s.maximum_value)})`
+      : '';
+  return `${v ?? '–'} ${s.unit ?? ''}${range}`;
+}
+
 function SpecsTab({ machine }: { machine: MachineDetail }) {
   const access = useAccess();
   const [history, setHistory] = useState(false);
   const specs = useSpecifications(machine.id, history);
   const caps = useCapabilities(machine.id, history);
-  const addSpec = useAddSpecification();
   const endSpec = useEndSpecification();
-  const addCap = useAddCapability();
   const endCap = useEndCapability();
-  const definitions = useCapabilityDefinitions('active');
-  const [spec, setSpec] = useState({ code: '', name: '', value: '', unit: '' });
-  const [cap, setCap] = useState<{
-    id: string | null;
-    param: string;
-    min: string;
-    max: string;
-    unit: string;
-  }>({
-    id: null,
-    param: '',
-    min: '',
-    max: '',
-    unit: '',
-  });
+  const [specEdit, setSpecEdit] = useState<MachineSpecification | 'new' | null>(null);
+  const [capEdit, setCapEdit] = useState<MachineCapability | 'new' | null>(null);
   const canSpec = access.can('resources.machine_spec.manage', machine.site_id);
   const canCap = access.can('resources.machine_capability.manage', machine.site_id);
   return (
@@ -1117,215 +1071,164 @@ function SpecsTab({ machine }: { machine: MachineDetail }) {
         onChange={(e) => setHistory(e.currentTarget.checked)}
       />
       <Card withBorder>
-        <Text fw={600} mb="xs">
-          Specifications
-        </Text>
-        <QueryState isLoading={specs.isLoading} error={specs.error}>
-          <Table verticalSpacing={4}>
-            <Table.Tbody>
-              {(specs.data ?? []).map((s) => (
-                <Table.Tr key={s.id} c={s.effective_to ? 'dimmed' : undefined}>
-                  <Table.Td ff="monospace">{s.code}</Table.Td>
-                  <Table.Td>{s.name}</Table.Td>
-                  <Table.Td>
-                    {s.value_kind === 'numeric'
-                      ? qty(s.numeric_value)
-                      : s.value_kind === 'boolean'
-                        ? String(s.boolean_value)
-                        : s.text_value}{' '}
-                    {s.unit ?? ''}
-                    {(s.minimum_value || s.maximum_value) &&
-                      ` (${qty(s.minimum_value)} … ${qty(s.maximum_value)})`}
-                  </Table.Td>
-                  <Table.Td>{s.source.replace(/_/g, ' ')}</Table.Td>
-                  <Table.Td>
-                    {formatDateTime(s.effective_from)}
-                    {s.effective_to ? ` → ${formatDateTime(s.effective_to)}` : ''}
-                  </Table.Td>
-                  <Table.Td>
-                    {canSpec && !s.effective_to && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="red"
-                        onClick={() =>
-                          void run(
-                            () => endSpec.mutateAsync({ machineId: machine.id, specId: s.id }),
-                            'Specification ended',
-                          )
-                        }
-                      >
-                        End
-                      </Button>
-                    )}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </QueryState>
-        {canSpec && (
-          <Group align="flex-end" mt="sm">
-            <TextInput
-              label="Code"
-              value={spec.code}
-              onChange={(e) => setSpec({ ...spec, code: e.currentTarget.value })}
-              w={140}
-            />
-            <TextInput
-              label="Name"
-              value={spec.name}
-              onChange={(e) => setSpec({ ...spec, name: e.currentTarget.value })}
-            />
-            <TextInput
-              label="Value"
-              value={spec.value}
-              onChange={(e) => setSpec({ ...spec, value: e.currentTarget.value })}
-              w={120}
-            />
-            <TextInput
-              label="Unit"
-              value={spec.unit}
-              onChange={(e) => setSpec({ ...spec, unit: e.currentTarget.value })}
-              w={90}
-            />
-            <Button
-              loading={addSpec.isPending}
-              onClick={() => {
-                const numeric = spec.value.trim() !== '' && !Number.isNaN(Number(spec.value));
-                void run(
-                  () =>
-                    addSpec.mutateAsync({
-                      machineId: machine.id,
-                      body: {
-                        code: spec.code,
-                        name: spec.name || spec.code,
-                        value_kind: numeric ? 'numeric' : 'text',
-                        numeric_value: numeric ? spec.value : null,
-                        text_value: numeric ? null : spec.value,
-                        unit: spec.unit || null,
-                      },
-                    }),
-                  'Specification saved (a new version replaces the old one)',
-                ).then((ok) => ok && setSpec({ code: '', name: '', value: '', unit: '' }));
-              }}
-            >
-              Add / revise
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Specifications</Text>
+          {canSpec && (
+            <Button size="xs" variant="default" onClick={() => setSpecEdit('new')}>
+              Add specification
             </Button>
-          </Group>
-        )}
+          )}
+        </Group>
+        <QueryState isLoading={specs.isLoading} error={specs.error}>
+          {(specs.data ?? []).length === 0 ? (
+            <Text size="sm" c="dimmed">
+              No specifications yet.
+            </Text>
+          ) : (
+            <Table verticalSpacing={4}>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Code</Table.Th>
+                  <Table.Th>Name</Table.Th>
+                  <Table.Th>Value</Table.Th>
+                  <Table.Th>Source</Table.Th>
+                  <Table.Th>Effective</Table.Th>
+                  <Table.Th />
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {(specs.data ?? []).map((s) => (
+                  <Table.Tr key={s.id} c={s.effective_to ? 'dimmed' : undefined}>
+                    <Table.Td ff="monospace">
+                      {s.code}
+                      {s.is_critical && (
+                        <Badge ml={6} size="xs" color="orange" variant="light">
+                          critical
+                        </Badge>
+                      )}
+                    </Table.Td>
+                    <Table.Td>{s.name}</Table.Td>
+                    <Table.Td>{specValue(s)}</Table.Td>
+                    <Table.Td>{s.source.replace(/_/g, ' ')}</Table.Td>
+                    <Table.Td>
+                      {formatDateTime(s.effective_from)}
+                      {s.effective_to ? ` → ${formatDateTime(s.effective_to)}` : ''}
+                      {s.change_reason && (
+                        <Text size="xs" c="dimmed">
+                          {s.change_reason}
+                        </Text>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      {canSpec && !s.effective_to && (
+                        <Group gap={4} justify="flex-end" wrap="nowrap">
+                          <Button size="compact-xs" variant="subtle" onClick={() => setSpecEdit(s)}>
+                            Revise
+                          </Button>
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            color="red"
+                            onClick={() =>
+                              void run(
+                                () => endSpec.mutateAsync({ machineId: machine.id, specId: s.id }),
+                                'Specification ended',
+                              )
+                            }
+                          >
+                            End
+                          </Button>
+                        </Group>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )}
+        </QueryState>
       </Card>
       <Card withBorder>
-        <Text fw={600} mb="xs">
-          Capabilities
-        </Text>
-        <QueryState isLoading={caps.isLoading} error={caps.error}>
-          <Table verticalSpacing={4}>
-            <Table.Tbody>
-              {(caps.data ?? []).map((c) => (
-                <Table.Tr key={c.id} c={c.effective_to ? 'dimmed' : undefined}>
-                  <Table.Td ff="monospace">{c.capability_code}</Table.Td>
-                  <Table.Td>{c.capability_name}</Table.Td>
-                  <Table.Td>
-                    {c.limits
-                      .map((l) =>
-                        l.limit_kind === 'set'
-                          ? `${l.parameter_code}: ${l.allowed_values?.join(', ')}`
-                          : `${l.parameter_code}: ${qty(l.minimum_value)} … ${qty(l.maximum_value)} ${l.unit ?? ''}`,
-                      )
-                      .join(' · ') || '–'}
-                  </Table.Td>
-                  <Table.Td>
-                    {canCap && !c.effective_to && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        color="red"
-                        onClick={() =>
-                          void run(
-                            () => endCap.mutateAsync({ machineId: machine.id, capabilityId: c.id }),
-                            'Capability ended',
-                          )
-                        }
-                      >
-                        End
-                      </Button>
-                    )}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </QueryState>
-        {canCap && (
-          <Group align="flex-end" mt="sm">
-            <Select
-              label="Capability"
-              data={(definitions.data ?? []).map((d) => ({
-                value: d.id,
-                label: `${d.code} · ${d.name}`,
-              }))}
-              value={cap.id}
-              onChange={(v) => setCap({ ...cap, id: v })}
-              w={220}
-            />
-            <TextInput
-              label="Limit parameter"
-              placeholder="thickness"
-              value={cap.param}
-              onChange={(e) => setCap({ ...cap, param: e.currentTarget.value })}
-              w={150}
-            />
-            <TextInput
-              label="Min"
-              value={cap.min}
-              onChange={(e) => setCap({ ...cap, min: e.currentTarget.value })}
-              w={90}
-            />
-            <TextInput
-              label="Max"
-              value={cap.max}
-              onChange={(e) => setCap({ ...cap, max: e.currentTarget.value })}
-              w={90}
-            />
-            <TextInput
-              label="Unit"
-              value={cap.unit}
-              onChange={(e) => setCap({ ...cap, unit: e.currentTarget.value })}
-              w={80}
-            />
-            <Button
-              disabled={!cap.id}
-              loading={addCap.isPending}
-              onClick={() =>
-                void run(
-                  () =>
-                    addCap.mutateAsync({
-                      machineId: machine.id,
-                      body: {
-                        capability_definition_id: cap.id!,
-                        limits: cap.param
-                          ? [
-                              {
-                                parameter_code: cap.param,
-                                limit_kind: 'range',
-                                minimum_value: cap.min || null,
-                                maximum_value: cap.max || null,
-                                unit: cap.unit || null,
-                              },
-                            ]
-                          : [],
-                      },
-                    }),
-                  'Capability added',
-                )
-              }
-            >
-              Add
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Capabilities</Text>
+          {canCap && (
+            <Button size="xs" variant="default" onClick={() => setCapEdit('new')}>
+              Add capability
             </Button>
-          </Group>
-        )}
+          )}
+        </Group>
+        <QueryState isLoading={caps.isLoading} error={caps.error}>
+          {(caps.data ?? []).length === 0 ? (
+            <Text size="sm" c="dimmed">
+              No capabilities yet.
+            </Text>
+          ) : (
+            <Table verticalSpacing={4}>
+              <Table.Tbody>
+                {(caps.data ?? []).map((c) => (
+                  <Table.Tr key={c.id} c={c.effective_to ? 'dimmed' : undefined}>
+                    <Table.Td ff="monospace">{c.capability_code}</Table.Td>
+                    <Table.Td>
+                      {c.capability_name}
+                      {c.notes && (
+                        <Text size="xs" c="dimmed">
+                          {c.notes}
+                        </Text>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      {c.limits
+                        .map((l) =>
+                          l.limit_kind === 'set'
+                            ? `${l.parameter_code}: ${l.allowed_values?.join(', ')}`
+                            : `${l.parameter_code}: ${qty(l.minimum_value)} … ${qty(l.maximum_value)} ${l.unit ?? ''}`,
+                        )
+                        .join(' · ') || '–'}
+                    </Table.Td>
+                    <Table.Td>
+                      {canCap && !c.effective_to && (
+                        <Group gap={4} justify="flex-end" wrap="nowrap">
+                          <Button size="compact-xs" variant="subtle" onClick={() => setCapEdit(c)}>
+                            Revise
+                          </Button>
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            color="red"
+                            onClick={() =>
+                              void run(
+                                () =>
+                                  endCap.mutateAsync({ machineId: machine.id, capabilityId: c.id }),
+                                'Capability ended',
+                              )
+                            }
+                          >
+                            End
+                          </Button>
+                        </Group>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )}
+        </QueryState>
       </Card>
+      {specEdit && (
+        <SpecificationModal
+          machineId={machine.id}
+          spec={specEdit === 'new' ? null : specEdit}
+          onClose={() => setSpecEdit(null)}
+        />
+      )}
+      {capEdit && (
+        <CapabilityModal
+          machineId={machine.id}
+          capability={capEdit === 'new' ? null : capEdit}
+          onClose={() => setCapEdit(null)}
+        />
+      )}
     </Stack>
   );
 }
@@ -1505,6 +1408,9 @@ const HISTORY_CATEGORIES = [
   'production',
   'maintenance',
   'inspection',
+  'calibration',
+  'incident',
+  'note',
   'sensor',
   'meter',
   'specification',
@@ -1513,6 +1419,17 @@ const HISTORY_CATEGORIES = [
   'availability',
 ];
 
+/** Event types people may record by hand (the server accepts these prefixes). */
+const RECORDABLE = [
+  'maintenance.work_completed',
+  'inspection.completed',
+  'calibration.completed',
+  'incident.reported',
+  'note.added',
+];
+const isRecordable = (e: MachineEvent) =>
+  /^(maintenance|inspection|calibration|note|incident)\./.test(e.event_type);
+
 function HistoryTab({ machine }: { machine: MachineDetail }) {
   const access = useAccess();
   const [category, setCategory] = useState<string | null>(null);
@@ -1520,6 +1437,11 @@ function HistoryTab({ machine }: { machine: MachineDetail }) {
   const record = useRecordMachineEvent();
   const [type, setType] = useState('maintenance.work_completed');
   const [summary, setSummary] = useState('');
+  const [correcting, setCorrecting] = useState<MachineEvent | null>(null);
+  const [correction, setCorrection] = useState('');
+  const canRecord = access.can('resources.machine.record_event', machine.site_id);
+  const events = history.data?.pages.flatMap((p) => p.items) ?? [];
+  const corrected = new Set(events.map((e) => e.corrects_event_id).filter(Boolean));
   return (
     <Stack>
       <Group>
@@ -1532,17 +1454,11 @@ function HistoryTab({ machine }: { machine: MachineDetail }) {
           w={200}
         />
       </Group>
-      {access.can('resources.machine.record_event', machine.site_id) && (
+      {canRecord && (
         <Group align="flex-end">
           <Select
             label="Record event"
-            data={[
-              'maintenance.work_completed',
-              'inspection.completed',
-              'calibration.completed',
-              'incident.reported',
-              'note.added',
-            ]}
+            data={RECORDABLE}
             value={type}
             onChange={(v) => setType(v ?? 'note.added')}
             w={240}
@@ -1572,28 +1488,235 @@ function HistoryTab({ machine }: { machine: MachineDetail }) {
         </Group>
       )}
       <QueryState isLoading={history.isLoading} error={history.error}>
-        <Table verticalSpacing={4}>
-          <Table.Tbody>
-            {(history.data?.items ?? []).map((e) => (
-              <Table.Tr key={e.id}>
-                <Table.Td w={170}>{formatDateTime(e.occurred_at)}</Table.Td>
-                <Table.Td w={230}>
-                  <Text size="xs" ff="monospace">
-                    {e.event_type}
-                  </Text>
-                </Table.Td>
-                <Table.Td>{e.summary}</Table.Td>
-                <Table.Td w={140}>
-                  <Text size="xs" c="dimmed">
-                    {e.source_type}
-                    {e.source_reference ? ` · ${e.source_reference}` : ''}
-                  </Text>
-                </Table.Td>
+        {events.length === 0 ? (
+          <Text c="dimmed">No events.</Text>
+        ) : (
+          <Table verticalSpacing={4}>
+            <Table.Tbody>
+              {events.map((e) => (
+                <Table.Tr key={e.id} c={corrected.has(e.id) ? 'dimmed' : undefined}>
+                  <Table.Td w={170}>{formatDateTime(e.occurred_at)}</Table.Td>
+                  <Table.Td w={240}>
+                    <Text size="xs" ff="monospace">
+                      {e.event_type}
+                    </Text>
+                    {e.is_correction && (
+                      <Badge size="xs" variant="light">
+                        correction
+                      </Badge>
+                    )}
+                    {corrected.has(e.id) && (
+                      <Badge size="xs" color="gray" variant="light">
+                        corrected
+                      </Badge>
+                    )}
+                  </Table.Td>
+                  <Table.Td>{e.summary}</Table.Td>
+                  <Table.Td w={140}>
+                    <Text size="xs" c="dimmed">
+                      {e.source_type}
+                      {e.source_reference ? ` · ${e.source_reference}` : ''}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td w={80}>
+                    {canRecord && isRecordable(e) && !e.is_correction && !corrected.has(e.id) && (
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        onClick={() => {
+                          setCorrecting(e);
+                          setCorrection(e.summary);
+                        }}
+                      >
+                        Correct
+                      </Button>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+        {history.hasNextPage && (
+          <Group justify="center">
+            <Button
+              variant="default"
+              loading={history.isFetchingNextPage}
+              onClick={() => void history.fetchNextPage()}
+            >
+              Load older events
+            </Button>
+          </Group>
+        )}
+      </QueryState>
+      <Modal
+        opened={correcting !== null}
+        onClose={() => setCorrecting(null)}
+        title="Correct event"
+        centered
+      >
+        {correcting && (
+          <Stack>
+            <Text size="sm" c="dimmed">
+              The original stays in the history, marked as corrected; the correction is recorded
+              with your name.
+            </Text>
+            <Text size="sm">
+              {formatDateTime(correcting.occurred_at)} · {correcting.event_type}
+            </Text>
+            <Textarea
+              label="Corrected summary"
+              autosize
+              value={correction}
+              onChange={(e) => setCorrection(e.currentTarget.value)}
+            />
+            <Group justify="flex-end">
+              <Button
+                disabled={!correction.trim()}
+                loading={record.isPending}
+                onClick={() =>
+                  void run(
+                    () =>
+                      record.mutateAsync({
+                        machineId: machine.id,
+                        body: {
+                          event_type: correcting.event_type,
+                          summary: correction,
+                          occurred_at: correcting.occurred_at,
+                          details: correcting.details,
+                          corrects_event_id: correcting.id,
+                        },
+                      }),
+                    'Correction recorded',
+                  ).then((ok) => ok && setCorrecting(null))
+                }
+              >
+                Save correction
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+    </Stack>
+  );
+}
+
+// -- documents ---------------------------------------------------------------------------------------
+function DocumentsTab({ machine }: { machine: MachineDetail }) {
+  const access = useAccess();
+  const documents = useDocuments({ entityType: 'machine', entityId: machine.id });
+  const upload = useUploadDocument();
+  const [title, setTitle] = useState('');
+  const [type, setType] = useState<DocumentType>('manual');
+  const [progress, setProgress] = useState<number | null>(null);
+  const rows = documents.data?.pages.flatMap((p) => p.items) ?? [];
+  const canUpload = access.can('organization.document.create', machine.site_id);
+  const send = async (file: File) => {
+    try {
+      setProgress(0);
+      await upload.mutateAsync({
+        file,
+        metadata: {
+          title: title.trim() || file.name,
+          document_type: type,
+          site_id: machine.site_id,
+          entity_type: 'machine',
+          entity_id: machine.id,
+          metadata: { machine_code: machine.machine_code },
+        },
+        onProgress: setProgress,
+      });
+      notifySuccess('Document uploaded');
+      setTitle('');
+    } catch (error) {
+      notifyError(describeError(error));
+    } finally {
+      setProgress(null);
+    }
+  };
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Manuals, drawings, certificates and reports for this machine. They also appear under
+        Documents.
+      </Text>
+      {canUpload && (
+        <Group align="flex-end">
+          <TextInput
+            label="Title"
+            placeholder="Defaults to the file name"
+            value={title}
+            onChange={(e) => setTitle(e.currentTarget.value)}
+            w={280}
+          />
+          <Select
+            label="Type"
+            data={Object.entries(DOCUMENT_TYPES).map(([value, label]) => ({ value, label }))}
+            value={type}
+            onChange={(v) => setType((v as DocumentType) ?? 'manual')}
+            w={180}
+          />
+          <FileButton onChange={(f) => f && void send(f)}>
+            {(props) => (
+              <Button {...props} loading={upload.isPending}>
+                {progress !== null ? `Uploading ${progress}%` : 'Upload file'}
+              </Button>
+            )}
+          </FileButton>
+        </Group>
+      )}
+      <QueryState isLoading={documents.isLoading} error={documents.error}>
+        {rows.length === 0 ? (
+          <Text c="dimmed">No documents attached.</Text>
+        ) : (
+          <Table verticalSpacing={4}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Title</Table.Th>
+                <Table.Th>Type</Table.Th>
+                <Table.Th>File</Table.Th>
+                <Table.Th>Version</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th />
               </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-        {history.data?.items.length === 0 && <Text c="dimmed">No events.</Text>}
+            </Table.Thead>
+            <Table.Tbody>
+              {rows.map((d) => (
+                <Table.Tr key={d.id}>
+                  <Table.Td>{d.title}</Table.Td>
+                  <Table.Td>{DOCUMENT_TYPES[d.document_type]}</Table.Td>
+                  <Table.Td>{d.current_version?.original_file_name ?? '–'}</Table.Td>
+                  <Table.Td>
+                    {d.current_version ? `v${d.current_version.version_no}` : '–'}
+                  </Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={d.status} />
+                  </Table.Td>
+                  <Table.Td>
+                    {d.current_version && (
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        onClick={() =>
+                          void downloadDocument(d).catch((e: unknown) =>
+                            notifyError(describeError(e)),
+                          )
+                        }
+                      >
+                        Download
+                      </Button>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+        {documents.hasNextPage && (
+          <Button variant="default" onClick={() => void documents.fetchNextPage()}>
+            Load more
+          </Button>
+        )}
       </QueryState>
     </Stack>
   );
@@ -1609,6 +1732,19 @@ export function MachineDetailPage() {
   const [settingStatus, setSettingStatus] = useState(false);
   const [tab, setTab] = useState<string | null>('overview');
   const m = machine.data;
+  const statusTarget = useMemo(
+    () =>
+      m
+        ? {
+            id: m.id,
+            code: m.machine_code,
+            status: m.operational_status,
+            since: m.status_since,
+            mode: m.status_mode,
+          }
+        : null,
+    [m],
+  );
   return (
     <QueryState isLoading={machine.isLoading} error={machine.error}>
       {m && (
@@ -1669,7 +1805,7 @@ export function MachineDetailPage() {
             <Tabs.List>
               <Tabs.Tab value="overview">Overview</Tabs.Tab>
               <Tabs.Tab value="status">Status history</Tabs.Tab>
-              <Tabs.Tab value="utilization">Utilization</Tabs.Tab>
+              <Tabs.Tab value="utilization">Utilization & hours</Tabs.Tab>
               <Tabs.Tab value="availability">Availability</Tabs.Tab>
               <Tabs.Tab value="meters">Meters</Tabs.Tab>
               <Tabs.Tab value="specs">Specs & capabilities</Tabs.Tab>
@@ -1678,6 +1814,9 @@ export function MachineDetailPage() {
                 <Tabs.Tab value="sensors">Sensors</Tabs.Tab>
               )}
               <Tabs.Tab value="history">History</Tabs.Tab>
+              {access.can('organization.document.read', m.site_id) && (
+                <Tabs.Tab value="documents">Documents</Tabs.Tab>
+              )}
             </Tabs.List>
             <Tabs.Panel value="overview" pt="md">
               <OverviewTab machine={m} />
@@ -1706,8 +1845,13 @@ export function MachineDetailPage() {
             <Tabs.Panel value="history" pt="md">
               <HistoryTab machine={m} />
             </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <DocumentsTab machine={m} />
+            </Tabs.Panel>
           </Tabs>
-          {settingStatus && <StatusDialog machine={m} onClose={() => setSettingStatus(false)} />}
+          {settingStatus && statusTarget && (
+            <StatusDialog machine={statusTarget} onClose={() => setSettingStatus(false)} />
+          )}
         </Stack>
       )}
     </QueryState>

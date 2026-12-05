@@ -721,9 +721,44 @@ The operator role template gains `set_status` and `record_reading`.
 - `resources-maintenance` service in docker-compose.
 
 **Web**
-- Data layer `api/machines.ts`; pages for dashboard, registry, machine detail (9 tabs),
-  status board, utilization, asset locations, sensors and sensor detail, and machine
-  settings (catalogs and integrations); navigation entries.
+- Data layer `api/machines.ts`; pages for dashboard, registry, machine detail (10 tabs),
+  status board, utilization, availability board, machine suitability search ("Find a
+  machine"), asset locations, sensors and sensor detail, and machine settings (catalogs and
+  integrations); navigation entries.
+- Shared forms in `components/MachineForms.tsx`:
+  - status dialog with a reason picker
+  - specification add and revise; capability add and revise, with range and set limits
+  - meter create and edit; availability period create and edit
+  - sensor edit
+  - a preset or custom date range control
+- Second UI pass:
+  - **Dashboard:** category and location filters.
+  - **Registry:**
+    - paged with "Load more"
+    - operational-status and location filters
+    - registration covers department, parent machine, owner, and purchase, installation,
+      commissioning and warranty dates
+  - **Status board:** "Set status" on every card and row, plus a "Stopped" view of
+    machines in unplanned, maintenance or planned stops, longest first, flagging any with
+    no reason.
+  - **Machine detail:**
+    - the master-data edit covers every field
+    - custom date ranges on status and utilization, plus running hours per day
+    - meters and availability periods can be edited
+    - specifications and capabilities are revised in place, not ended and re-added
+    - history is paged, and recorded events can be corrected (the original stays,
+      marked corrected)
+    - new Documents tab: upload and download organization documents linked to the
+      machine
+  - **Sensors:**
+    - the list is paged
+    - the sensor detail page has an Edit button
+    - threshold values can be changed
+    - readings take a custom range
+  - **Asset locations:** select a location to list the machines in it and its
+    sub-locations.
+  - **Production resources:** each workstation has a "Machines" view of the machines
+    assigned to it.
 - Charts are built from plain HTML/SVG:
   - The status mix and status timeline use three validated hues plus neutral steps, a
     hatched texture for unknown time, legends, tooltips and table views.
@@ -741,6 +776,7 @@ The operator role template gains `set_status` and `record_reading`.
 | production integration (regression) | 10/10 |
 | kernel, service-kit, product-definition, web unit | all pass |
 | `pnpm lint`, `pnpm typecheck` (9 packages), `prettier --check`, `vite build` | clean |
+| second UI pass: web `tsc --noEmit`, `pnpm lint`, `vite build`, web unit | clean, 8/8 |
 
 The integration suite covers:
 - registry validation and duplicates, plant rules, location filters, and the guards on
@@ -766,9 +802,10 @@ this.
 
 - The web screens typecheck and build but have **not been exercised in a browser** yet.
   There is no browser or E2E coverage for them.
-- Two planned web features are not built: the machine **Documents** tab (machine documents
-  are not linked yet) and a separate downtime list on the status board (downtime is in the
-  machine status history).
+- Machine documents use the organization document store's generic `entity_type`/`entity_id`
+  link (`machine`). Document permissions come from Platform Core, not from machine access.
+- The availability board looks ahead from now only. Booking a period from the board is not
+  built; periods are added on the machine's Availability tab.
 - Utilization is time-based only. **OEE needs performance and quality data from Production
   and stays `null`** (`oee_note` explains this).
 - The idempotency record of `CreateIntegration` / `RotateIntegrationKey` stores the command

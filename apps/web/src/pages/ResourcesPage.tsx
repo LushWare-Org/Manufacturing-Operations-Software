@@ -1,5 +1,6 @@
 /** Production lines, work centers and workstations per plant (resources-service). */
 import { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Button,
   Group,
@@ -43,6 +44,7 @@ import {
   useWorkstationHistory,
   useWorkstations,
 } from '../api/production';
+import { useWorkstationMachines } from '../api/machines';
 import { useSession } from '../api/session';
 import { useSites } from '../api/hooks';
 import { HistoryTable } from '../components/HistoryTable';
@@ -51,7 +53,7 @@ import { PlantPicker, ProductionLinePicker, WorkCenterPicker } from '../componen
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
-import { qty } from '../lib/labels';
+import { formatDateTime, qty } from '../lib/labels';
 
 const typeLabel = (t: string) => t.replace(/_/g, ' ');
 
@@ -454,13 +456,71 @@ function WorkstationHistoryModal({
   );
 }
 
+function WorkstationMachinesModal({
+  station,
+  onClose,
+}: {
+  station: Workstation;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const assignments = useWorkstationMachines(station.id);
+  const rows = (assignments.data ?? []).filter((a) => !a.effective_to);
+  return (
+    <Modal opened onClose={onClose} title={`Machines · ${station.code}`} centered size="lg">
+      <QueryState isLoading={assignments.isLoading} error={assignments.error}>
+        {rows.length === 0 ? (
+          <Text c="dimmed" size="sm">
+            No machine is assigned to this workstation. Assign one from the machine&apos;s
+            Workstations tab.
+          </Text>
+        ) : (
+          <Table verticalSpacing={4} highlightOnHover>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Machine</Table.Th>
+                <Table.Th>Assignment</Table.Th>
+                <Table.Th>Since</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {rows.map((a) => (
+                <Table.Tr
+                  key={a.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    void navigate({
+                      to: '/machines/$machineId',
+                      params: { machineId: a.machine_id },
+                    })
+                  }
+                >
+                  <Table.Td>
+                    <Text span ff="monospace">
+                      {a.machine_code ?? ''}
+                    </Text>{' '}
+                    {a.machine_name ?? ''}
+                  </Table.Td>
+                  <Table.Td>{a.assignment_type}</Table.Td>
+                  <Table.Td>{formatDateTime(a.effective_from)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </QueryState>
+    </Modal>
+  );
+}
+
 const AVAILABILITY: WorkstationAvailability[] = ['available', 'unavailable', 'maintenance'];
 
 type Editing =
   | { kind: 'line'; line: ProductionLine | null }
   | { kind: 'center'; center: WorkCenter | null }
   | { kind: 'station'; station: Workstation | null }
-  | { kind: 'history'; station: Workstation };
+  | { kind: 'history'; station: Workstation }
+  | { kind: 'machines'; station: Workstation };
 
 export function ResourcesPage() {
   const access = useAccess();
@@ -625,6 +685,15 @@ export function ResourcesPage() {
                         >
                           History
                         </Button>
+                        {access.can('resources.machine.read', s.site_id) && (
+                          <Button
+                            size="xs"
+                            variant="subtle"
+                            onClick={() => setEditing({ kind: 'machines', station: s })}
+                          >
+                            Machines
+                          </Button>
+                        )}
                         {s.status === 'active' &&
                           access.can('resources.workstation.set_availability', s.site_id) && (
                             <Menu>
@@ -765,6 +834,9 @@ export function ResourcesPage() {
       )}
       {editing?.kind === 'history' && (
         <WorkstationHistoryModal station={editing.station} onClose={close} />
+      )}
+      {editing?.kind === 'machines' && (
+        <WorkstationMachinesModal station={editing.station} onClose={close} />
       )}
     </Stack>
   );

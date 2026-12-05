@@ -89,6 +89,18 @@ const NAV = [
     permission: 'resources.machine.read',
   },
   {
+    to: '/machine-availability',
+    label: 'Machine availability',
+    hint: 'Reservations, free time',
+    permission: 'resources.machine.read',
+  },
+  {
+    to: '/machine-suitability',
+    label: 'Find a machine',
+    hint: 'By capability',
+    permission: 'resources.machine.read',
+  },
+  {
     to: '/sensors',
     label: 'Sensors',
     hint: 'Telemetry',

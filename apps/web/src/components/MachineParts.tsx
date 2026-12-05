@@ -561,3 +561,85 @@ export function PercentBar({ value, label }: { value: number | null; label?: str
     </Tooltip>
   );
 }
+
+/**
+ * One series of columns over days (e.g. running hours per day). 4px rounded tops anchored to
+ * the baseline, 2px gaps, hover tooltip per column, value label only on the maximum.
+ */
+export function ColumnChart({
+  data,
+  unit,
+  max: fixedMax,
+  height = 160,
+}: {
+  data: { label: string; value: number }[];
+  unit: string;
+  max?: number;
+  height?: number;
+}) {
+  if (data.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        No data in this window.
+      </Text>
+    );
+  }
+  const max = Math.max(fixedMax ?? 0, ...data.map((d) => d.value), 1);
+  const peak = data.reduce((best, d, k) => (d.value > data[best]!.value ? k : best), 0);
+  return (
+    <div>
+      <div
+        role="img"
+        aria-label={`Columns in ${unit}`}
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 2,
+          height,
+          borderBottom: '1px solid var(--viz-axis)',
+        }}
+      >
+        {data.map((d, k) => (
+          <Tooltip key={d.label} label={`${d.label}: ${d.value.toFixed(1)} ${unit}`} withArrow>
+            <div
+              style={{
+                flex: 1,
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'flex-end',
+              }}
+            >
+              {k === peak && d.value > 0 && (
+                <Text
+                  size="xs"
+                  ta="center"
+                  c="dimmed"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {d.value.toFixed(1)}
+                </Text>
+              )}
+              <div
+                style={{
+                  height: `${(d.value / max) * 100}%`,
+                  minHeight: d.value > 0 ? 2 : 0,
+                  background: 'var(--viz-series)',
+                  borderRadius: '4px 4px 0 0',
+                }}
+              />
+            </div>
+          </Tooltip>
+        ))}
+      </div>
+      <Group justify="space-between" mt={2}>
+        <Text size="xs" c="dimmed">
+          {data[0]!.label}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {data.at(-1)!.label}
+        </Text>
+      </Group>
+    </div>
+  );
+}

@@ -207,6 +207,16 @@ const machineRoutes = [
     'MachineUtilizationPage',
   ),
   machinePage(
+    '/machine-availability',
+    () => import('./pages/MachinePages'),
+    'MachineAvailabilityPage',
+  ),
+  machinePage(
+    '/machine-suitability',
+    () => import('./pages/MachinePages'),
+    'MachineSuitabilityPage',
+  ),
+  machinePage(
     '/asset-locations',
     () => import('./pages/MachineSettingsPages'),
     'AssetLocationsPage',

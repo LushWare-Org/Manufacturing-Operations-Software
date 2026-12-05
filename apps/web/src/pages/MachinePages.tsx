@@ -18,6 +18,7 @@ import {
   SimpleGrid,
   Stack,
   Table,
+  TagsInput,
   Text,
   TextInput,
   Textarea,
@@ -33,22 +34,34 @@ import {
   type OwnershipType,
   type StatusBoardEntry,
   type StatusMode,
+  type SuitabilityQuery,
   type UtilizationGroupBy,
   type UtilizationRow,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
+import { describeError } from '../api/client';
 import {
   useMachineDashboard,
-  useMachines,
+  useMachinePages,
   useRegisterMachine,
+  useAvailabilityBoard,
+  useCapabilityDefinitions,
   useStatusBoard,
+  useSuitability,
   useUtilization,
 } from '../api/machines';
 import { useSession } from '../api/session';
 import {
+  DepartmentPicker,
+  StatusDialog,
+  useDateRange,
+  type StatusTarget,
+} from '../components/MachineForms';
+import {
   CategoryPicker,
   LifecycleBadge,
   LocationPicker,
+  MachinePicker,
   ManufacturerPicker,
   OperationalBadge,
   PercentBar,
@@ -57,9 +70,10 @@ import {
 } from '../components/MachineParts';
 import { PlantPicker, ProductionLinePicker, WorkCenterPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
-import { fieldErrors, notifySuccess } from '../lib/forms';
+import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { formatDateTime, options } from '../lib/labels';
 import {
+  AVAILABILITY_LABELS,
   LIFECYCLE_LABELS,
   OPERATIONAL_LABELS,
   OWNERSHIP_LABELS,
@@ -69,13 +83,22 @@ import {
   pct,
 } from '../lib/machine-labels';
 
+/** Status classes that mean the machine is stopped. */
+const DOWN_CLASSES: string[] = ['unplanned_stop', 'maintenance', 'planned_stop'];
+
 const sinceNow = (iso: string) => duration((Date.now() - new Date(iso).getTime()) / 1000);
 
 // -- dashboard -------------------------------------------------------------------------------------
 export function MachinesDashboardPage() {
   const session = useSession();
   const navigate = useNavigate();
-  const dashboard = useMachineDashboard(session.siteId || null);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [locationId, setLocationId] = useState<string | null>(null);
+  const dashboard = useMachineDashboard({
+    siteId: session.siteId || null,
+    categoryId,
+    locationId,
+  });
   const d = dashboard.data;
   return (
     <Stack>
@@ -92,6 +115,22 @@ export function MachinesDashboardPage() {
           </Button>
           <Button onClick={() => void navigate({ to: '/machines/registry' })}>Registry</Button>
         </Group>
+      </Group>
+      <Group>
+        <CategoryPicker
+          placeholder="Any category"
+          clearable
+          value={categoryId}
+          onChange={setCategoryId}
+          w={220}
+        />
+        <LocationPicker
+          placeholder="Any location"
+          siteId={session.siteId || null}
+          value={locationId}
+          onChange={setLocationId}
+          w={240}
+        />
       </Group>
       <QueryState isLoading={dashboard.isLoading} error={dashboard.error}>
         {d && (
@@ -218,6 +257,16 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
   const [lineId, setLineId] = useState<string | null>(null);
   const [mode, setMode] = useState<StatusMode>('manual');
   const [description, setDescription] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [parentId, setParentId] = useState<string | null>(null);
+  const [dates, setDates] = useState({
+    purchase_date: '',
+    installation_date: '',
+    commissioning_date: '',
+    warranty_start_date: '',
+    warranty_end_date: '',
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const fields = [
     'site_id',
@@ -232,6 +281,10 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
     'location_id',
     'work_center_id',
     'production_line_id',
+    'department_id',
+    'parent_machine_id',
+    'owner_name',
+    ...Object.keys(dates),
   ];
   const submit = async () => {
     try {
@@ -252,6 +305,14 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
         production_line_id: lineId,
         status_mode: mode,
         description: description || null,
+        owner_name: ownerName.trim() || null,
+        department_id: departmentId,
+        parent_machine_id: parentId,
+        purchase_date: dates.purchase_date || null,
+        installation_date: dates.installation_date || null,
+        commissioning_date: dates.commissioning_date || null,
+        warranty_start_date: dates.warranty_start_date || null,
+        warranty_end_date: dates.warranty_end_date || null,
       });
       notifySuccess(`Machine ${m.machine_code} registered`);
       onClose();
@@ -261,7 +322,7 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Modal opened onClose={onClose} title="Register machine" size="lg" centered>
+    <Modal opened onClose={onClose} title="Register machine" size="xl" centered>
       <Stack>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <PlantPicker
@@ -273,6 +334,8 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
               setLocationId(null);
               setWorkCenterId(null);
               setLineId(null);
+              setDepartmentId(null);
+              setParentId(null);
             }}
             error={errors.site_id}
           />
@@ -372,6 +435,49 @@ function RegisterMachineModal({ onClose }: { onClose: () => void }) {
             onChange={setLineId}
             error={errors.production_line_id}
           />
+          <DepartmentPicker
+            label="Department"
+            siteId={siteId}
+            value={departmentId}
+            onChange={setDepartmentId}
+            error={errors.department_id}
+          />
+          <MachinePicker
+            label="Part of machine"
+            placeholder="None"
+            siteId={siteId}
+            value={parentId}
+            onChange={setParentId}
+            error={errors.parent_machine_id}
+          />
+          {ownership !== 'owned' && (
+            <TextInput
+              label="Owner"
+              value={ownerName}
+              onChange={(e) => setOwnerName(e.currentTarget.value)}
+              error={errors.owner_name}
+            />
+          )}
+        </SimpleGrid>
+        <SimpleGrid cols={{ base: 2, sm: 5 }}>
+          {(
+            [
+              ['purchase_date', 'Purchased'],
+              ['installation_date', 'Installed'],
+              ['commissioning_date', 'Commissioned'],
+              ['warranty_start_date', 'Warranty starts'],
+              ['warranty_end_date', 'Warranty ends'],
+            ] as const
+          ).map(([k, label]) => (
+            <TextInput
+              key={k}
+              type="date"
+              label={label}
+              value={dates[k]}
+              onChange={(e) => setDates({ ...dates, [k]: e.currentTarget.value })}
+              error={errors[k]}
+            />
+          ))}
         </SimpleGrid>
         <Textarea
           label="Description"
@@ -404,15 +510,20 @@ export function MachineRegistryPage() {
   const [q, setQ] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [lifecycle, setLifecycle] = useState<string | null>(null);
+  const [operational, setOperational] = useState<string | null>(null);
+  const [locationId, setLocationId] = useState<string | null>(null);
   const [includeRetired, setIncludeRetired] = useState(false);
   const [registering, setRegistering] = useState(false);
-  const machines = useMachines({
+  const machines = useMachinePages({
     siteId: session.siteId || null,
     categoryId,
     lifecycleStatus: (lifecycle as LifecycleStatus | null) ?? null,
+    operationalStatus: (operational as OperationalStatus | null) ?? null,
+    locationId,
     includeRetired,
     q,
   });
+  const rows = machines.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <Stack>
       <Group justify="space-between">
@@ -448,6 +559,21 @@ export function MachineRegistryPage() {
           onChange={setLifecycle}
           w={200}
         />
+        <Select
+          placeholder="Any status"
+          clearable
+          data={OPERATIONAL_STATUSES.map((s) => ({ value: s, label: OPERATIONAL_LABELS[s] }))}
+          value={operational}
+          onChange={setOperational}
+          w={200}
+        />
+        <LocationPicker
+          placeholder="Any location"
+          siteId={session.siteId || null}
+          value={locationId}
+          onChange={setLocationId}
+          w={220}
+        />
         <Checkbox
           label="Include retired"
           checked={includeRetired}
@@ -455,7 +581,7 @@ export function MachineRegistryPage() {
         />
       </Group>
       <QueryState isLoading={machines.isLoading} error={machines.error}>
-        {(machines.data ?? []).length === 0 ? (
+        {rows.length === 0 ? (
           <Text c="dimmed">No machines match.</Text>
         ) : (
           <Table highlightOnHover verticalSpacing="xs">
@@ -471,7 +597,7 @@ export function MachineRegistryPage() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {(machines.data ?? []).map((m) => (
+              {rows.map((m) => (
                 <Table.Tr
                   key={m.id}
                   style={{ cursor: 'pointer' }}
@@ -497,6 +623,17 @@ export function MachineRegistryPage() {
             </Table.Tbody>
           </Table>
         )}
+        {machines.hasNextPage && (
+          <Group justify="center">
+            <Button
+              variant="default"
+              loading={machines.isFetchingNextPage}
+              onClick={() => void machines.fetchNextPage()}
+            >
+              Load more
+            </Button>
+          </Group>
+        )}
       </QueryState>
       {registering && <RegisterMachineModal onClose={() => setRegistering(false)} />}
     </Stack>
@@ -504,7 +641,21 @@ export function MachineRegistryPage() {
 }
 
 // -- status board ----------------------------------------------------------------------------------
-function BoardCard({ entry }: { entry: StatusBoardEntry }) {
+const toTarget = (e: StatusBoardEntry): StatusTarget => ({
+  id: e.machine_id,
+  code: e.machine_code,
+  status: e.operational_status,
+  since: e.status_since,
+  mode: e.status_mode,
+});
+
+function BoardCard({
+  entry,
+  onSetStatus,
+}: {
+  entry: StatusBoardEntry;
+  onSetStatus?: (e: StatusBoardEntry) => void;
+}) {
   const navigate = useNavigate();
   return (
     <Card
@@ -543,6 +694,19 @@ function BoardCard({ entry }: { entry: StatusBoardEntry }) {
             {entry.stale_sensors} silent sensor(s)
           </Badge>
         )}
+        {onSetStatus && entry.lifecycle_status === 'active' && (
+          <Button
+            size="compact-xs"
+            variant="light"
+            ml="auto"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSetStatus(entry);
+            }}
+          >
+            Set status
+          </Button>
+        )}
       </Group>
     </Card>
   );
@@ -555,7 +719,9 @@ export function MachineStatusPage() {
   const status = search.status ?? null;
   const setStatus = (v: string | null) =>
     void navigate({ to: '/machine-status', search: v ? { status: v } : {} });
-  const [view, setView] = useState<'cards' | 'table'>('cards');
+  const access = useAccess();
+  const [view, setView] = useState<'cards' | 'table' | 'downtime'>('cards');
+  const [target, setTarget] = useState<StatusBoardEntry | null>(null);
   const board = useStatusBoard({
     siteId: session.siteId || null,
     operationalStatus: (status as OperationalStatus | null) ?? null,
@@ -566,6 +732,15 @@ export function MachineStatusPage() {
     for (const r of rows) c.set(r.status_class, (c.get(r.status_class) ?? 0) + 1);
     return c;
   }, [rows]);
+  const down = useMemo(
+    () =>
+      rows
+        .filter((r) => DOWN_CLASSES.includes(r.status_class))
+        .sort((a, b) => a.status_since.localeCompare(b.status_since)),
+    [rows],
+  );
+  const canSet = (e: StatusBoardEntry) => access.can('resources.machine.set_status', e.site_id);
+  const pick = (e: StatusBoardEntry) => setTarget(e);
   return (
     <Stack>
       <div>
@@ -585,10 +760,11 @@ export function MachineStatusPage() {
         />
         <SegmentedControl
           value={view}
-          onChange={(v) => setView(v as 'cards' | 'table')}
+          onChange={(v) => setView(v as 'cards' | 'table' | 'downtime')}
           data={[
             { value: 'cards', label: 'Cards' },
             { value: 'table', label: 'Table' },
+            { value: 'downtime', label: `Stopped (${down.length})` },
           ]}
         />
         <Text size="sm" c="dimmed">
@@ -600,10 +776,66 @@ export function MachineStatusPage() {
       <QueryState isLoading={board.isLoading} error={board.error}>
         {rows.length === 0 ? (
           <Text c="dimmed">No machines match.</Text>
+        ) : view === 'downtime' ? (
+          down.length === 0 ? (
+            <Text c="dimmed">No machine is stopped right now.</Text>
+          ) : (
+            <Table verticalSpacing="xs">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Machine</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th ta="right">Down for</Table.Th>
+                  <Table.Th>Reason</Table.Th>
+                  <Table.Th>Location</Table.Th>
+                  <Table.Th />
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {down.map((r) => (
+                  <Table.Tr key={r.machine_id}>
+                    <Table.Td>
+                      <Anchor
+                        ff="monospace"
+                        onClick={() =>
+                          void navigate({
+                            to: '/machines/$machineId',
+                            params: { machineId: r.machine_id },
+                          })
+                        }
+                      >
+                        {r.machine_code}
+                      </Anchor>{' '}
+                      {r.name}
+                    </Table.Td>
+                    <Table.Td>
+                      <OperationalBadge status={r.operational_status} />
+                    </Table.Td>
+                    <Table.Td ta="right">{sinceNow(r.status_since)}</Table.Td>
+                    <Table.Td>
+                      {r.reason_name ?? r.status_reason ?? (
+                        <Text size="sm" c="orange">
+                          No reason yet
+                        </Text>
+                      )}
+                    </Table.Td>
+                    <Table.Td>{r.location_name ?? ''}</Table.Td>
+                    <Table.Td>
+                      {canSet(r) && (
+                        <Button size="compact-xs" variant="light" onClick={() => pick(r)}>
+                          Set status
+                        </Button>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )
         ) : view === 'cards' ? (
           <SimpleGrid cols={{ base: 1, sm: 2, md: 3, xl: 4 }}>
             {rows.map((r) => (
-              <BoardCard key={r.machine_id} entry={r} />
+              <BoardCard key={r.machine_id} entry={r} onSetStatus={canSet(r) ? pick : undefined} />
             ))}
           </SimpleGrid>
         ) : (
@@ -616,6 +848,7 @@ export function MachineStatusPage() {
                 <Table.Th>Source</Table.Th>
                 <Table.Th>Reason</Table.Th>
                 <Table.Th>Location</Table.Th>
+                <Table.Th />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -642,18 +875,25 @@ export function MachineStatusPage() {
                   <Table.Td>{r.status_source}</Table.Td>
                   <Table.Td>{r.reason_name ?? r.status_reason ?? ''}</Table.Td>
                   <Table.Td>{r.location_name ?? ''}</Table.Td>
+                  <Table.Td>
+                    {canSet(r) && r.lifecycle_status === 'active' && (
+                      <Button size="compact-xs" variant="subtle" onClick={() => pick(r)}>
+                        Set status
+                      </Button>
+                    )}
+                  </Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
           </Table>
         )}
       </QueryState>
+      {target && <StatusDialog machine={toTarget(target)} onClose={() => setTarget(null)} />}
     </Stack>
   );
 }
 
 // -- utilization -----------------------------------------------------------------------------------
-const RANGES = { '1': 'Last 24 h', '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days' };
 
 export function UtilizationTable({
   rows,
@@ -717,17 +957,15 @@ export function UtilizationTable({
 export function MachineUtilizationPage() {
   const session = useSession();
   const [groupBy, setGroupBy] = useState<UtilizationGroupBy>('machine');
-  const [range, setRange] = useState<keyof typeof RANGES>('7');
+  const { range, control } = useDateRange('7');
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const window = useMemo(() => {
-    const to = new Date();
-    return {
-      from: new Date(to.getTime() - Number(range) * 86_400_000).toISOString(),
-      to: to.toISOString(),
-    };
-    // Recompute only when the range changes, not on every render.
-  }, [range]);
-  const report = useUtilization({ ...window, siteId: session.siteId || null, categoryId, groupBy });
+  const report = useUtilization({
+    from: range.from.toISOString(),
+    to: range.to.toISOString(),
+    siteId: session.siteId || null,
+    categoryId,
+    groupBy,
+  });
   const r = report.data;
   return (
     <Stack>
@@ -738,12 +976,7 @@ export function MachineUtilizationPage() {
         </Text>
       </div>
       <Group>
-        <Select
-          data={Object.entries(RANGES).map(([value, label]) => ({ value, label }))}
-          value={range}
-          onChange={(v) => setRange((v as keyof typeof RANGES) ?? '7')}
-          w={160}
-        />
+        {control}
         <SegmentedControl
           value={groupBy}
           onChange={(v) => setGroupBy(v as UtilizationGroupBy)}
@@ -789,6 +1022,440 @@ export function MachineUtilizationPage() {
               </Text>
             </Card>
           </Stack>
+        )}
+      </QueryState>
+    </Stack>
+  );
+}
+
+// -- suitability search ----------------------------------------------------------------------------
+interface ParamRow {
+  code: string;
+  kind: 'value' | 'range' | 'set';
+  value: number | string;
+  min: number | string;
+  max: number | string;
+  values: string[];
+  unit: string;
+}
+interface ReqRow {
+  capability: string;
+  params: ParamRow[];
+}
+const emptyParam = (): ParamRow => ({
+  code: '',
+  kind: 'value',
+  value: '',
+  min: '',
+  max: '',
+  values: [],
+  unit: '',
+});
+
+export function MachineSuitabilityPage() {
+  const session = useSession();
+  const navigate = useNavigate();
+  const suitability = useSuitability();
+  const capabilities = useCapabilityDefinitions();
+  const [reqs, setReqs] = useState<ReqRow[]>([{ capability: '', params: [] }]);
+  const [workCenterId, setWorkCenterId] = useState<string | null>(null);
+  const [useWindow, setUseWindow] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [onlySuitable, setOnlySuitable] = useState(true);
+  const setReq = (i: number, next: ReqRow) => setReqs(reqs.map((r, k) => (k === i ? next : r)));
+  const setParam = (i: number, j: number, next: ParamRow) =>
+    setReq(i, { ...reqs[i]!, params: reqs[i]!.params.map((p, k) => (k === j ? next : p)) });
+  const num = (v: number | string) => (v === '' ? null : String(v));
+  const search = () => {
+    const body: SuitabilityQuery = {
+      site_id: session.siteId || null,
+      work_center_id: workCenterId,
+      only_suitable: onlySuitable,
+      from: useWindow && from ? new Date(from).toISOString() : null,
+      to: useWindow && to ? new Date(to).toISOString() : null,
+      requirements: reqs
+        .filter((r) => r.capability)
+        .map((r) => ({
+          capability_code: r.capability,
+          parameters: r.params
+            .filter((p) => p.code.trim())
+            .map((p) => ({
+              code: p.code.trim(),
+              unit: p.unit.trim() || null,
+              ...(p.kind === 'value'
+                ? { value: num(p.value) }
+                : p.kind === 'range'
+                  ? { min: num(p.min), max: num(p.max) }
+                  : { values: p.values }),
+            })),
+        })),
+    };
+    suitability.mutate(body, { onError: (e) => notifyError(describeError(e)) });
+  };
+  const capOptions = (capabilities.data ?? [])
+    .filter((c) => c.status === 'active')
+    .map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` }));
+  return (
+    <Stack>
+      <div>
+        <Title order={2}>Find a machine</Title>
+        <Text c="dimmed" size="sm">
+          Which machines can do this job? Matches capabilities and their limits, and optionally
+          checks free time in a window.
+        </Text>
+      </div>
+      <Card withBorder>
+        <Stack>
+          {reqs.map((r, i) => (
+            <Card key={i} withBorder padding="sm">
+              <Group align="flex-end">
+                <Select
+                  label={`Capability ${i + 1}`}
+                  placeholder="Choose capability"
+                  searchable
+                  data={capOptions}
+                  value={r.capability || null}
+                  onChange={(v) => setReq(i, { ...r, capability: v ?? '' })}
+                  w={320}
+                />
+                <Button
+                  size="xs"
+                  variant="default"
+                  onClick={() => setReq(i, { ...r, params: [...r.params, emptyParam()] })}
+                >
+                  Add parameter
+                </Button>
+                {reqs.length > 1 && (
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="red"
+                    onClick={() => setReqs(reqs.filter((_, k) => k !== i))}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </Group>
+              {r.params.map((p, j) => (
+                <Group key={j} align="flex-end" mt="xs" ml="md">
+                  <TextInput
+                    label="Parameter"
+                    placeholder="max_diameter"
+                    value={p.code}
+                    onChange={(e) => setParam(i, j, { ...p, code: e.currentTarget.value })}
+                    w={170}
+                  />
+                  <Select
+                    label="Needs"
+                    data={[
+                      { value: 'value', label: 'Value within range' },
+                      { value: 'range', label: 'Covers range' },
+                      { value: 'set', label: 'Allows values' },
+                    ]}
+                    value={p.kind}
+                    onChange={(v) =>
+                      setParam(i, j, { ...p, kind: (v as ParamRow['kind']) ?? 'value' })
+                    }
+                    w={180}
+                  />
+                  {p.kind === 'value' && (
+                    <NumberInput
+                      label="Value"
+                      value={p.value}
+                      onChange={(v) => setParam(i, j, { ...p, value: v })}
+                      w={120}
+                    />
+                  )}
+                  {p.kind === 'range' && (
+                    <>
+                      <NumberInput
+                        label="Min"
+                        value={p.min}
+                        onChange={(v) => setParam(i, j, { ...p, min: v })}
+                        w={110}
+                      />
+                      <NumberInput
+                        label="Max"
+                        value={p.max}
+                        onChange={(v) => setParam(i, j, { ...p, max: v })}
+                        w={110}
+                      />
+                    </>
+                  )}
+                  {p.kind === 'set' && (
+                    <TagsInput
+                      label="Values"
+                      value={p.values}
+                      onChange={(v) => setParam(i, j, { ...p, values: v })}
+                      w={240}
+                    />
+                  )}
+                  {p.kind !== 'set' && (
+                    <TextInput
+                      label="Unit"
+                      value={p.unit}
+                      onChange={(e) => setParam(i, j, { ...p, unit: e.currentTarget.value })}
+                      w={90}
+                    />
+                  )}
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    color="red"
+                    onClick={() => setReq(i, { ...r, params: r.params.filter((_, k) => k !== j) })}
+                  >
+                    ✕
+                  </Button>
+                </Group>
+              ))}
+            </Card>
+          ))}
+          <Group>
+            <Button
+              size="xs"
+              variant="default"
+              disabled={reqs.length >= 20}
+              onClick={() => setReqs([...reqs, { capability: '', params: [] }])}
+            >
+              Add capability
+            </Button>
+          </Group>
+          <Group align="flex-end">
+            <WorkCenterPicker
+              label="Work center"
+              placeholder="Any"
+              siteId={session.siteId || null}
+              clearable
+              value={workCenterId}
+              onChange={setWorkCenterId}
+              w={240}
+            />
+            <Checkbox
+              label="Must be free in a window"
+              checked={useWindow}
+              onChange={(e) => setUseWindow(e.currentTarget.checked)}
+              mb={8}
+            />
+            {useWindow && (
+              <>
+                <TextInput
+                  type="datetime-local"
+                  label="From"
+                  value={from}
+                  onChange={(e) => setFrom(e.currentTarget.value)}
+                />
+                <TextInput
+                  type="datetime-local"
+                  label="To"
+                  value={to}
+                  onChange={(e) => setTo(e.currentTarget.value)}
+                />
+              </>
+            )}
+            <Checkbox
+              label="Only suitable machines"
+              checked={onlySuitable}
+              onChange={(e) => setOnlySuitable(e.currentTarget.checked)}
+              mb={8}
+            />
+          </Group>
+          <Group justify="flex-end">
+            <Button
+              disabled={!reqs.some((r) => r.capability) || (useWindow && (!from || !to))}
+              loading={suitability.isPending}
+              onClick={search}
+            >
+              Search
+            </Button>
+          </Group>
+        </Stack>
+      </Card>
+      {suitability.data &&
+        (suitability.data.length === 0 ? (
+          <Text c="dimmed">No machine meets these requirements.</Text>
+        ) : (
+          <Table highlightOnHover verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Machine</Table.Th>
+                <Table.Th>Suitable</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th>Free in window</Table.Th>
+                <Table.Th>Not met</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {suitability.data.map((r) => (
+                <Table.Tr
+                  key={r.machine_id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    void navigate({
+                      to: '/machines/$machineId',
+                      params: { machineId: r.machine_id },
+                    })
+                  }
+                >
+                  <Table.Td>
+                    <Text ff="monospace" span fw={600}>
+                      {r.machine_code}
+                    </Text>{' '}
+                    {r.machine_name}
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge color={r.suitable ? 'green' : 'gray'} variant="light">
+                      {r.suitable ? '✓ Yes' : '✕ No'}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={4}>
+                      {r.lifecycle_status !== 'active' && (
+                        <LifecycleBadge status={r.lifecycle_status} />
+                      )}
+                      <OperationalBadge status={r.operational_status} />
+                    </Group>
+                  </Table.Td>
+                  <Table.Td>
+                    {r.available_in_window === null ? '–' : r.available_in_window ? 'Yes' : 'No'}
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs">{r.unmet.join('; ')}</Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        ))}
+    </Stack>
+  );
+}
+
+// -- availability board ----------------------------------------------------------------------------
+export function MachineAvailabilityPage() {
+  const session = useSession();
+  const navigate = useNavigate();
+  const [days, setDays] = useState('7');
+  const [workCenterId, setWorkCenterId] = useState<string | null>(null);
+  const window = useMemo(() => {
+    const from = new Date();
+    return {
+      from: from.toISOString(),
+      to: new Date(from.getTime() + Number(days) * 86_400_000).toISOString(),
+    };
+  }, [days]);
+  const board = useAvailabilityBoard({ ...window, siteId: session.siteId || null, workCenterId });
+  const rows = board.data ?? [];
+  const span = new Date(window.to).getTime() - new Date(window.from).getTime();
+  return (
+    <Stack>
+      <div>
+        <Title order={2}>Machine availability</Title>
+        <Text c="dimmed" size="sm">
+          Reservations, blocks and free time ahead, per machine.
+        </Text>
+      </div>
+      <Group>
+        <Select
+          aria-label="Look ahead"
+          data={[
+            { value: '1', label: 'Next 24 h' },
+            { value: '7', label: 'Next 7 days' },
+            { value: '14', label: 'Next 14 days' },
+            { value: '30', label: 'Next 30 days' },
+          ]}
+          value={days}
+          onChange={(v) => setDays(v ?? '7')}
+          w={160}
+        />
+        <WorkCenterPicker
+          placeholder="Any work center"
+          siteId={session.siteId || null}
+          clearable
+          value={workCenterId}
+          onChange={setWorkCenterId}
+          w={240}
+        />
+      </Group>
+      <QueryState isLoading={board.isLoading} error={board.error}>
+        {rows.length === 0 ? (
+          <Text c="dimmed">No machines match.</Text>
+        ) : (
+          <Table verticalSpacing="xs">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Machine</Table.Th>
+                <Table.Th>Now</Table.Th>
+                <Table.Th ta="right">Free</Table.Th>
+                <Table.Th w={200}>Free share</Table.Th>
+                <Table.Th>Booked periods</Table.Th>
+                <Table.Th>Next free window</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {rows.map((r) => (
+                <Table.Tr key={r.machine_id}>
+                  <Table.Td>
+                    <Anchor
+                      ff="monospace"
+                      onClick={() =>
+                        void navigate({
+                          to: '/machines/$machineId',
+                          params: { machineId: r.machine_id },
+                        })
+                      }
+                    >
+                      {r.machine_code}
+                    </Anchor>{' '}
+                    {r.name}
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge color={r.available_now ? 'green' : 'orange'} variant="light">
+                      {r.available_now ? 'Available' : (r.unavailable_reason ?? 'Unavailable')}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td ta="right">{hours(r.available_seconds)}</Table.Td>
+                  <Table.Td>
+                    <PercentBar
+                      value={Math.min(100, (r.available_seconds * 1000 * 100) / span)}
+                      label={`${hours(r.available_seconds)} free in the window`}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    {r.periods.length === 0 ? (
+                      <Text size="xs" c="dimmed">
+                        none
+                      </Text>
+                    ) : (
+                      r.periods.slice(0, 3).map((p) => (
+                        <Text key={p.id} size="xs">
+                          {AVAILABILITY_LABELS[p.availability_type]} · {formatDateTime(p.start_at)}{' '}
+                          → {formatDateTime(p.end_at)}
+                        </Text>
+                      ))
+                    )}
+                    {r.periods.length > 3 && (
+                      <Text size="xs" c="dimmed">
+                        +{r.periods.length - 3} more
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {r.free_windows[0] ? (
+                      <Text size="xs">
+                        {formatDateTime(r.free_windows[0].start_at)} →{' '}
+                        {formatDateTime(r.free_windows[0].end_at)}
+                      </Text>
+                    ) : (
+                      <Text size="xs" c="dimmed">
+                        none
+                      </Text>
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
         )}
       </QueryState>
     </Stack>

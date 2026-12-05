@@ -23,6 +23,7 @@ import {
   MEASUREMENT_TYPES,
   SensorType,
   type MeasurementType,
+  type SensorThreshold,
   type Severity,
   type ThresholdType,
 } from '@mom/contracts';
@@ -38,13 +39,15 @@ import {
   useSensorConnectivity,
   useSensorHistory,
   useSensorReadings,
+  useSensorPages,
   useSensorViolations,
-  useSensors,
   useThresholdAction,
   useThresholds,
+  useUpdateThreshold,
 } from '../api/machines';
 import { useSession } from '../api/session';
 import { HistoryTable } from '../components/HistoryTable';
+import { SensorEditModal } from '../components/MachineForms';
 import { LineChart, MachinePicker, type Point } from '../components/MachineParts';
 import { PlantPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
@@ -186,11 +189,12 @@ export function SensorsPage() {
   const [q, setQ] = useState('');
   const [stale, setStale] = useState<'all' | 'stale'>('all');
   const [registering, setRegistering] = useState(false);
-  const sensors = useSensors({
+  const sensors = useSensorPages({
     siteId: session.siteId || null,
     q,
     stale: stale === 'stale' ? true : null,
   });
+  const rows = sensors.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <Stack>
       <Group justify="space-between">
@@ -221,7 +225,7 @@ export function SensorsPage() {
         />
       </Group>
       <QueryState isLoading={sensors.isLoading} error={sensors.error}>
-        {(sensors.data ?? []).length === 0 ? (
+        {rows.length === 0 ? (
           <Text c="dimmed">No sensors match.</Text>
         ) : (
           <Table highlightOnHover verticalSpacing="xs">
@@ -237,7 +241,7 @@ export function SensorsPage() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {(sensors.data ?? []).map((s) => (
+              {rows.map((s) => (
                 <Table.Tr
                   key={s.id}
                   style={{ cursor: 'pointer' }}
@@ -273,6 +277,17 @@ export function SensorsPage() {
             </Table.Tbody>
           </Table>
         )}
+        {sensors.hasNextPage && (
+          <Group justify="center">
+            <Button
+              variant="default"
+              loading={sensors.isFetchingNextPage}
+              onClick={() => void sensors.fetchNextPage()}
+            >
+              Load more
+            </Button>
+          </Group>
+        )}
       </QueryState>
       {registering && <RegisterSensorModal onClose={() => setRegistering(false)} />}
     </Stack>
@@ -283,14 +298,20 @@ export function SensorsPage() {
 const RANGES = { '6': 'Last 6 h', '24': 'Last 24 h', '168': 'Last 7 days', '720': 'Last 30 days' };
 
 function ReadingsPanel({ sensorId, unit }: { sensorId: string; unit: string | null }) {
-  const [range, setRange] = useState<keyof typeof RANGES>('24');
+  const [range, setRange] = useState<string>('24');
+  const [custom, setCustom] = useState({ from: '', to: '' });
   const window = useMemo(() => {
+    if (range === 'custom') {
+      const from = new Date(custom.from);
+      const to = new Date(custom.to);
+      if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+        return { from: from.toISOString(), to: to.toISOString() };
+      }
+    }
     const to = new Date();
-    return {
-      from: new Date(to.getTime() - Number(range) * 3600_000).toISOString(),
-      to: to.toISOString(),
-    };
-  }, [range]);
+    const h = range === 'custom' ? 24 : Number(range);
+    return { from: new Date(to.getTime() - h * 3600_000).toISOString(), to: to.toISOString() };
+  }, [range, custom.from, custom.to]);
   const readings = useSensorReadings(sensorId, window);
   const thresholds = useThresholds(sensorId);
   const points: Point[] = useMemo(() => {
@@ -323,11 +344,31 @@ function ReadingsPanel({ sensorId, unit }: { sensorId: string; unit: string | nu
     <Stack>
       <Group>
         <Select
-          data={Object.entries(RANGES).map(([value, label]) => ({ value, label }))}
+          aria-label="Period"
+          data={[
+            ...Object.entries(RANGES).map(([value, label]) => ({ value, label })),
+            { value: 'custom', label: 'Custom…' },
+          ]}
           value={range}
-          onChange={(v) => setRange((v as keyof typeof RANGES) ?? '24')}
+          onChange={(v) => setRange(v ?? '24')}
           w={160}
         />
+        {range === 'custom' && (
+          <>
+            <TextInput
+              type="datetime-local"
+              aria-label="From"
+              value={custom.from}
+              onChange={(e) => setCustom({ ...custom, from: e.currentTarget.value })}
+            />
+            <TextInput
+              type="datetime-local"
+              aria-label="To"
+              value={custom.to}
+              onChange={(e) => setCustom({ ...custom, to: e.currentTarget.value })}
+            />
+          </>
+        )}
         {readings.data && (
           <Text size="xs" c="dimmed">
             {readings.data.resolution === 'hour'
@@ -388,6 +429,9 @@ function ThresholdsPanel({ sensorId, canManage }: { sensorId: string; canManage:
   const violations = useSensorViolations(sensorId);
   const create = useCreateThreshold();
   const action = useThresholdAction();
+  const update = useUpdateThreshold();
+  const [editing, setEditing] = useState<SensorThreshold | null>(null);
+  const [newValue, setNewValue] = useState<number | string>('');
   const [type, setType] = useState<ThresholdType>('max');
   const [severity, setSeverity] = useState<Severity>('warning');
   const [value, setValue] = useState<number | string>('');
@@ -412,6 +456,18 @@ function ThresholdsPanel({ sensorId, canManage }: { sensorId: string; canManage:
                 </Table.Td>
                 <Table.Td>{t.status}</Table.Td>
                 <Table.Td>
+                  {canManage && t.status === 'active' && (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      onClick={() => {
+                        setEditing(t);
+                        setNewValue(Number(t.value));
+                      }}
+                    >
+                      Change value
+                    </Button>
+                  )}
                   {canManage &&
                     t.allowed_actions.map((a) => (
                       <Button
@@ -472,6 +528,39 @@ function ThresholdsPanel({ sensorId, canManage }: { sensorId: string; canManage:
           </Button>
         </Group>
       )}
+      <Modal
+        opened={editing !== null}
+        onClose={() => setEditing(null)}
+        title="Change threshold value"
+        centered
+      >
+        {editing && (
+          <Stack>
+            <Text size="sm">
+              {editing.threshold_type === 'max' ? 'Alert above' : 'Alert below'} ·{' '}
+              {editing.severity} · now {qty(editing.value)}
+            </Text>
+            <NumberInput label="New value" value={newValue} onChange={setNewValue} data-autofocus />
+            <Group justify="flex-end">
+              <Button
+                disabled={newValue === ''}
+                loading={update.isPending}
+                onClick={() =>
+                  void update
+                    .mutateAsync({ threshold: editing, value: String(newValue) })
+                    .then(() => {
+                      notifySuccess('Threshold updated');
+                      setEditing(null);
+                    })
+                    .catch((e: unknown) => notifyError(describeError(e)))
+                }
+              >
+                Save
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
       <Text fw={600} mt="sm">
         Violations (30 days)
       </Text>
@@ -521,6 +610,7 @@ export function SensorDetailPage() {
   const act = useSensorAction();
   const install = useInstallSensor();
   const [machineId, setMachineId] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const s = sensor.data;
   const canManage = Boolean(s && access.can('resources.sensor.manage', s.site_id));
   const run = (fn: () => Promise<unknown>, msg: string) =>
@@ -577,6 +667,9 @@ export function SensorDetailPage() {
             </div>
             {canManage && (
               <Group>
+                <Button variant="default" onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
                 {s.machine_id ? (
                   <Button
                     variant="default"
@@ -666,6 +759,7 @@ export function SensorDetailPage() {
               />
             </Tabs.Panel>
           </Tabs>
+          {editing && <SensorEditModal sensor={s} onClose={() => setEditing(false)} />}
         </Stack>
       )}
     </QueryState>

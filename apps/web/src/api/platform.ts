@@ -452,6 +452,9 @@ export interface DocumentFilters {
   documentType?: DocumentType | null;
   siteId?: string | null;
   status?: Document['status'] | null;
+  /** Documents attached to one record, e.g. `machine` + its id. */
+  entityType?: string | null;
+  entityId?: string | null;
 }
 
 export function useDocuments(filters: DocumentFilters) {
@@ -466,6 +469,8 @@ export function useDocuments(filters: DocumentFilters) {
       if (filters.documentType) params.set('document_type', filters.documentType);
       if (filters.siteId) params.set('site_id', filters.siteId);
       if (filters.status) params.set('status', filters.status);
+      if (filters.entityType) params.set('entity_type', filters.entityType);
+      if (filters.entityId) params.set('entity_id', filters.entityId);
       if (pageParam) params.set('cursor', pageParam);
       return api(`/api/v1/documents?${params}`, { schema: DocumentPage });
     },
