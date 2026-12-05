@@ -180,6 +180,21 @@ export function SitesPage() {
   const sites = useSites();
   const action = useSiteAction();
   const [editing, setEditing] = useState<Site | null | undefined>(undefined);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState<string | null>(null);
+  // Plants are few and already cached for the pickers, so filtering happens here.
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return (sites.data ?? []).filter(
+      (s) =>
+        (!statusFilter || s.status === statusFilter) &&
+        (!typeFilter || s.site_type === typeFilter) &&
+        (!term ||
+          [s.code, s.name, s.address.city ?? ''].some((v) => v.toLowerCase().includes(term))),
+    );
+  }, [sites.data, search, statusFilter, typeFilter]);
+  const filtering = Boolean(search.trim() || statusFilter || typeFilter);
 
   const runAction = async (site: Site, name: Site['allowed_actions'][number], reason?: string) => {
     try {
@@ -204,9 +219,55 @@ export function SitesPage() {
           <Button onClick={() => setEditing(null)}>New plant</Button>
         )}
       </Group>
+      {(sites.data?.length ?? 0) > 0 && (
+        <Group gap="sm" align="flex-end">
+          <TextInput
+            label="Search"
+            placeholder="Code, name or city"
+            value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)}
+            w={240}
+          />
+          <Select
+            label="Type"
+            placeholder="All types"
+            data={options(SITE_TYPES)}
+            value={typeFilter}
+            onChange={setTypeFilter}
+            clearable
+            w={200}
+          />
+          <Select
+            label="Status"
+            placeholder="All statuses"
+            data={[
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+            ]}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            clearable
+            w={160}
+          />
+          {filtering && (
+            <Button
+              variant="subtle"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter(null);
+                setTypeFilter(null);
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </Group>
+      )}
       <QueryState isLoading={sites.isLoading} error={sites.error}>
         {sites.data?.length === 0 ? (
           <Text c="dimmed">No plants yet.</Text>
+        ) : visible.length === 0 ? (
+          <Text c="dimmed">No plants match these filters.</Text>
         ) : (
           <Table.ScrollContainer minWidth={720}>
             <Table striped highlightOnHover verticalSpacing="sm">
@@ -222,7 +283,7 @@ export function SitesPage() {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {sites.data?.map((site) => (
+                {visible.map((site) => (
                   <Table.Tr key={site.id}>
                     <Table.Td ff="monospace">{site.code}</Table.Td>
                     <Table.Td>{site.name}</Table.Td>

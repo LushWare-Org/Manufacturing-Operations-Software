@@ -2,7 +2,7 @@
  * Supabase "shared project" mode (docs/runbooks/supabase.md, option A), simulated
  * on the local Postgres:
  *
- * - one database for both services, migrated by a NON-superuser owner (like
+ * - one database for all four services, migrated by a NON-superuser owner (like
  *   Supabase's `postgres` role), so no BYPASSRLS anywhere
  * - per-service platform schemas (`<svc>_platform`) and migration history tables
  * - each service's roles are denied the other service's schemas
@@ -27,6 +27,18 @@ import * as org from '@mom/organization-service/settings';
 import { PRODUCT_DEFINITION_TABLES } from '@mom/product-definition-service/tables';
 import { MIGRATIONS as PD_MIGRATIONS } from '@mom/product-definition-service/migrations';
 import * as pd from '@mom/product-definition-service/settings';
+import { RESOURCES_TABLES } from '@mom/resources-service/tables';
+import { MIGRATIONS as RES_MIGRATIONS } from '@mom/resources-service/migrations';
+import * as res from '@mom/resources-service/settings';
+import { PRODUCTION_TABLES } from '@mom/production-service/tables';
+import { MIGRATIONS as PROD_MIGRATIONS } from '@mom/production-service/migrations';
+import * as prod from '@mom/production-service/settings';
+
+/** Module B services, migrated after organization and product-definition. */
+const MODULE_B = [
+  { settings: res, schema: 'resources_platform', migrations: RES_MIGRATIONS },
+  { settings: prod, schema: 'production_platform', migrations: PROD_MIGRATIONS },
+] as const;
 
 const DB = 'mom_shared_test';
 const OWNER_ROLE = 'mom_shared_owner';
@@ -83,6 +95,15 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       platformSchema: 'product_definition_platform',
       migrations: PD_MIGRATIONS,
     });
+    for (const service of MODULE_B) {
+      await migrate({
+        ownerUrl: OWNER,
+        service: service.settings.SERVICE,
+        rolePrefix: service.settings.ROLE_PREFIX,
+        platformSchema: service.schema,
+        migrations: service.migrations,
+      });
+    }
     db = new Database({
       appUrl: url('organization_app'),
       systemUrl: url('organization_system'),
@@ -105,9 +126,19 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     if (available) await superuser([`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`]);
   });
 
-  it('migrates both services as a non-superuser and matches each model', async () => {
+  it('migrates all four services as a non-superuser and matches each model', async () => {
     const orgPlatform = platformTables('organization_platform');
     const pdPlatform = platformTables('product_definition_platform');
+    const moduleB = MODULE_B.flatMap(({ schema }) => {
+      const t = platformTables(schema);
+      return [
+        t.outboxEvent,
+        t.inboxEvent,
+        t.auditRecord,
+        t.stateTransitionLog,
+        t.idempotencyRecord,
+      ];
+    });
     expect(
       await verifySchema(OWNER, [
         ...PRODUCT_DEFINITION_TABLES,
@@ -118,6 +149,9 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         pdPlatform.idempotencyRecord,
         orgPlatform.outboxEvent,
         orgPlatform.idempotencyRecord,
+        ...RESOURCES_TABLES,
+        ...PRODUCTION_TABLES,
+        ...moduleB,
       ]),
     ).toEqual([]);
     const schemas = (
@@ -126,7 +160,12 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         "SELECT nspname FROM pg_namespace WHERE nspname LIKE '%platform%' ORDER BY 1",
       )
     ).map((r) => r.nspname);
-    expect(schemas).toEqual(['organization_platform', 'product_definition_platform']);
+    expect(schemas).toEqual([
+      'organization_platform',
+      'product_definition_platform',
+      'production_platform',
+      'resources_platform',
+    ]);
     const history = (
       await query(
         OWNER,
@@ -136,6 +175,8 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     expect(history).toEqual([
       'mom_schema_migrations_organization',
       'mom_schema_migrations_product_definition',
+      'mom_schema_migrations_production',
+      'mom_schema_migrations_resources',
     ]);
     // Re-running is a no-op.
     expect(
@@ -167,8 +208,10 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     );
     expect(res.status).toBe(201);
     const broker = new InMemoryBroker();
-    expect(await new OutboxRelay(db, broker.publisher()).runOnce()).toBe(4);
+    // tenant created + state, owner member joined, site created + state
+    expect(await new OutboxRelay(db, broker.publisher()).runOnce()).toBe(5);
     expect([...broker.topics.keys()].sort()).toEqual([
+      'mom.organization.member.events.v1',
       'mom.organization.site.events.v1',
       'mom.organization.site.state.v1',
       'mom.organization.tenant.events.v1',
@@ -188,5 +231,33 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     await expect(
       query(url('product_definition_app'), 'SELECT 1 FROM organization.site'),
     ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('keeps the Module B services out of each other and out of the older services', async () => {
+    // Each pair: a role of one service, a table of another. Reference data crosses only
+    // through Kafka, never through another service's schema.
+    const denied: [string, string][] = [
+      ['production_app', 'resources.work_center'],
+      ['production_app', 'product_definition.bom'],
+      ['production_app', 'organization.site'],
+      ['production_system', 'resources_platform.outbox_event'],
+      ['resources_app', 'production.production_order'],
+      ['resources_app', 'product_definition.item'],
+      ['resources_system', 'production_platform.outbox_event'],
+      ['product_definition_app', 'production.production_record'],
+      ['product_definition_app', 'resources.workstation'],
+      ['organization_app', 'production.work_order'],
+    ];
+    for (const [role, table] of denied) {
+      await expect(
+        query(url(role), `SELECT 1 FROM ${table}`),
+        `${role} → ${table}`,
+      ).rejects.toMatchObject({ code: '42501' });
+    }
+    // Each service still reads its own schema (RLS hides rows without a tenant context).
+    expect(await query(url('production_app'), 'SELECT 1 FROM production.production_order')).toEqual(
+      [],
+    );
+    expect(await query(url('resources_app'), 'SELECT 1 FROM resources.work_center')).toEqual([]);
   });
 });

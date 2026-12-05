@@ -721,6 +721,8 @@ run and passed against a real PostgreSQL 16.16 (embedded, port 5433). Gaps are s
 | organization-service (unit + integration, now with migration 0003) | 37/37 |
 | service-kit, kernel, web unit tests | 28/28, 16/16, 8/8 |
 | web production build (Vite) | pass, production screens in separate chunks |
+| e2e over Redpanda + Postgres in Docker (`tests/e2e`, §8.7) | 6/6 |
+| `docker compose --profile apps` stack, smoke test through the gateway (§8.7) | pass |
 
 What the production integration tests prove:
 
@@ -775,13 +777,18 @@ migrations.
 
 ### 8.5 Not tested or not built (honest list)
 
-- **Kafka end to end was not run.** Docker is not available in this environment, so the e2e
-  package (`tests/e2e`, needs Redpanda) and the relay/consumer processes for the new topics were
-  not exercised. Projections were tested by calling the consumer handlers directly with state
-  events. `docker-compose.yml` and `kong.yml` were validated only by parsing (Prettier), not by
-  starting the containers.
 - **The browser UI was not clicked through.** The web app typechecks, lints and builds, and its
-  existing unit tests pass. No component or browser tests exist for the new screens.
+  existing unit tests pass. The running web container serves every production screen's code and
+  proxies the API (§8.7), but no one has used the screens in a browser, and no component or browser
+  tests exist for them.
+- **Cold start of the stack:** for about a minute after `docker compose up`, a request can fail
+  with 500. The services ask organization for the caller's access with a 2-second timeout, which a
+  cold organization service can miss. Consumers can also take up to about 50 s to receive their
+  first messages while their groups join. Both settle without intervention (§8.7). Returning 503
+  instead of 500 for an access-lookup timeout is a small Platform Core follow-up.
+- **No restart policy in `docker-compose.yml`:** a process that crashes stays down. Consumers no
+  longer crash on a broker that is still starting (§8.7), but a restart policy is still worth adding
+  for deployments.
 - **No separate unit tests for the production domain.** The quantity model, state machines and
   progress maths are covered by the HTTP integration tests above, not by isolated unit tests as §7
   planned. BOM explosion and cycle checks are covered by the product-definition tests.
@@ -811,3 +818,48 @@ covered by an integration test.
 | Routing → **Edit dependencies** (draft, network) | Predecessors for each operation, saved as one graph; the server rejects cycles |
 | Routing → **Revisions** tab | Every revision of the routing number |
 | Production order → **Work in progress** tab | WIP of this order per operation |
+
+### 8.7 Kafka and the full stack (run on 2026-12-05, Docker available)
+
+**End-to-end tests** (`tests/e2e`, Redpanda and Postgres from `docker compose`), 6/6:
+
+- `production-flow.int.test.ts` (new) runs the four services with their real consumers on Kafka:
+  1. A plant created in organization reaches resources, product-definition and production.
+  2. Work centers and a workstation created in resources reach product-definition and production.
+  3. Items, an active BOM and an active routing reach production.
+  4. A production order is then created, confirmed, planned and released from those projections
+     alone. Its snapshot is MOTOR 10 and BOLT 42 (5 % scrap), and its work orders land on MACH/CNC-1
+     and ASSY.
+  5. A separate subscriber receives production's own `created`, `confirmed` and `released` events.
+  6. A later availability change of the workstation reaches production.
+- `shared-database.int.test.ts` now migrates all four services into one database as a
+  non-superuser (Supabase shared-project mode). It checks each model, the per-service platform
+  schemas and migration history, and that every service's roles are denied the other services'
+  schemas.
+- The existing organization → product-definition site flow still passes.
+
+**Full stack** (`docker compose --profile apps up`, 19 containers): all four migrations ran, and
+every API, relay and consumer stayed up. A smoke script went through the Kong gateway (:8010) only,
+as the owner of an organization created with the admin CLI. Access was resolved remotely by
+organization, so the production permissions granted by migration 0003 were used for real. In order:
+plant → work centers, line, workstation → items, BOM, routing (released) → production order
+(confirmed, planned, released) → start work order → record 8 good and 1 scrap → WIP (8 waiting at
+0020), dashboard, progress → workstation into maintenance. All succeeded. Warm-stack propagation:
+0.5 s from organization to resources, 0.1 s from resources to product-definition, 7.4 s until all
+production references had arrived. The web container (:8080) serves the app, every production
+screen chunk, deep links and the `/api` proxy.
+
+**Defects found and fixed by running against Kafka:**
+
+- **State topics were not compacted.** Nothing created topics, so Redpanda auto-created them as
+  ordinary topics whose old messages expire. A new consumer group, such as a production service
+  deployed later, could then not rebuild its reference data. `KafkaPublisher` now creates a topic
+  before its first send, and `KafkaSource` before subscribing (`ensureTopics`, `*.state.v*`
+  compacted). Concurrent creation by two processes is tolerated. All Module B state topics were
+  verified compacted. On an existing broker, a state topic created before this fix stays as it is:
+  run `rpk topic alter-config <topic> --set cleanup.policy=compact`. This was done locally for
+  `mom.organization.tenant.state.v1`.
+- **A consumer died if the broker was not ready at start.** On the first `compose up`,
+  `resources-consumers` exited on a transient `Broker transport failure` while creating its
+  topics. The consumer now retries topic setup with backoff (0.5 s doubling, up to 15 s) until it
+  succeeds or is stopped. After a rebuild, all consumers started cleanly.

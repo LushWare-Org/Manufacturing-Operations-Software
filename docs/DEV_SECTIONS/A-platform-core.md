@@ -403,7 +403,7 @@ Status as of 2026-12-04. "Implemented" means the code exists and compiles. "Veri
 | Operator CLI | `services/organization/src/cli.ts` | `create-tenant` (with an optional first owner), `grant-owner` (recovery), `suspend-tenant`, `activate-tenant`. Each runs through the outbox and writes an audit record. |
 | product-definition | `services/product-definition/src/migrations/0002-audit-resources.ts` | Adds the audit columns. Takes permissions from memberships when `MOM_ACCESS_MODE=remote` (set in docker-compose). |
 | Infra | `infra/supabase/storage.sql`, `deploy/gateway/kong.yml`, `apps/web/vite.config.ts`, `docker-compose.yml`, `docs/runbooks/supabase.md` | Private buckets with no client policies, new gateway and dev-proxy routes, auth/storage/access environment variables, and a runbook covering email confirmation, redirect URLs and the go-live checklist. |
-| Web app | `apps/web/src/*` | Supabase sign-in, sign-up, password reset and invitation/recovery links using the public anon key only (dev sign-in when Supabase is not configured). Organization switcher, plant selector, notifications bell and user menu. Screens: Organizations, Organization settings and logo, Plants, Departments (tree), People (members, plant-scoped roles, invitations), Roles (permission matrix), Documents (upload, versions, download, archive), Audit log, Notifications, Profile (avatar). The UI hides actions the user can't take via `useAccess()`; the server still enforces every check. |
+| Web app | `apps/web/src/*` | Supabase sign-in, sign-up, password reset and invitation/recovery links using the public anon key only (dev sign-in when Supabase is not configured). Organization switcher, plant selector, notifications bell and user menu. Screens: Organizations, Organization settings and logo, Plants (search, type and status filters), Departments (tree), People (members, plant-scoped roles, invitations), Roles (permission matrix), Documents (upload with a progress bar, versions, download, archive), Audit log, Notifications, Profile (avatar, language for date/number formats, appearance saved to the profile and applied on load). The UI hides actions the user can't take via `useAccess()`; the server still enforces every check. |
 
 ### 8.2 Verification
 
@@ -413,11 +413,12 @@ Status as of 2026-12-04. "Implemented" means the code exists and compiles. "Veri
 | `pnpm lint` (`--max-warnings 0`) and `pnpm format:check` | Passed |
 | `pnpm test:unit` | Passed: 81 tests (kernel 16, service-kit 28, organization 20, product-definition 9, web 8) |
 | `vite build` of the web app | Passed. A grep of the source and the bundle finds no service-role key reference. |
-| **Integration tests** (`services/organization/test/sites.int.test.ts`, product-definition, `tests/e2e`) | **Not run.** The local Docker engine returned HTTP 500 for the whole session (WSL was unresponsive), so no PostgreSQL was available. |
+| Browser test (2026-12-05), headless Chrome driven by Playwright against the real organization-service and a fresh migrated database; storage replaced by a local stand-in that accepts the signed PUT | Passed, no console errors or failed API calls: dev sign-in → create organization → create 3 plants → deactivate one → plant search, type and status filters, combined filters, "no match" message, clear filters; document upload showing intermediate progress then "Verifying upload…", new version from the drawer with progress, download opens the v2 signed URL; profile language `de` changes audit-log dates to `05.12.2026, 12:04`, dark appearance applied, both survive a reload with the local colour-scheme setting cleared; header toggle saved to the profile |
+| Integration tests against PostgreSQL 16 and Redpanda (`docker compose`), run 2026-12-05 | Passed: organization 17, product-definition, service-kit and e2e 4 (`pnpm test`: organization 37, product-definition 46, service-kit 28, e2e 4 in total) |
 
 The organization unit tests cover the RBAC guard rails, role catalog validation and read-only system roles, the invitation email binding, expiry and events without email, member lifecycle, department cycle/plant/depth rules, document paths, file checks and activation, and access folding (Owner becomes `*`, plant permissions stay separate). The service-kit tests cover plant-scoped principals, Supabase/dev identity, remote access caching (including the per-user key fix), 403 mapping and audit diffs. The web tests cover headers per session mode, user versus organization scope, Supabase sessions never sending dev headers, and `can`/`canAny`.
 
-**Written but not yet executed:** `sites.int.test.ts` covers these against real PostgreSQL:
+**Integration coverage.** `sites.int.test.ts` covers these against real PostgreSQL:
 - self-service creation and idempotency;
 - non-member, missing-organization and suspended-organization access;
 - the organization update audit diff and operator provisioning;
@@ -430,17 +431,20 @@ The organization unit tests cover the RBAC guard rails, role catalog validation 
 - the document two-step upload and plant/tenant isolation;
 - the migration ↔ Drizzle drift check.
 
-**The migration SQL and RLS policies have therefore not yet been executed against a database.** Expect possible fixes when these tests first run.
+`0002_platform_core` migrates cleanly from scratch, and the Drizzle model matches it (drift check). The e2e suite needed one update: provisioning with an owner now also publishes `mom.organization.member.events.v1`, so the relay test expects 5 events and that topic.
+
+Unrelated to this module: `pnpm test:unit` (and so `pnpm check`) fails in `services/production` and `services/resources`. Those services, added in later commits, have no unit test files, and Vitest exits with code 1 when it finds none (fix: add unit tests or `passWithNoTests`).
 
 ### 8.3 To do before calling the module complete
 
-1. Get Docker running (restart WSL with `wsl --shutdown` or reboot), then run `docker compose up -d --wait` and `pnpm test` (integration and e2e). Fix whatever the first real run of `0002_platform_core` and the RLS tests reveals.
-2. Against a Supabase project, run `bootstrap.sql`, the migrations and `storage.sql`, then smoke-test sign-up, email confirmation, invitation emails, a real signed upload/download and a JWKS-verified token.
-3. Manually check the web app in a browser: no UI was exercised beyond typecheck, unit tests and build.
+1. Against a Supabase project, run `bootstrap.sql`, the migrations and `storage.sql`, then smoke-test sign-up, email confirmation, invitation emails, a real signed upload/download and a JWKS-verified token.
+2. Click through the screens the browser test did not cover (Departments, People and invitations with a second user, Roles, Notifications, Organization settings and logo) with a real Supabase project. The browser test found and fixed one issue: a profile with an empty name (dev sign-in, or a Supabase invitee who never entered one) could not save any other setting.
 
 ### 8.4 Known limitations and deviations from the plan
 
-- No upload progress bar. The plant list has no filter controls yet (the API supports `status`, `site_type` and `q`). Profile `preferences` and `locale` are not editable in the UI. Member details use a modal, not a drawer.
+- Member details use a modal, not a drawer. Plant filters run in the browser over the cached plant list (plants are few); the API's `status`, `site_type` and `q` parameters are available if that changes.
+- Upload progress comes from the browser's upload events. On a fast local network it may jump in large steps.
+- The profile language sets date and number formats only. The UI text is English.
 - The upload "complete" step checks size only; the bucket's MIME allow-list restricts types.
 - Stale pending uploads (registered but never completed) are not cleaned up.
 - Signed upload URLs are re-issued on an idempotent replay of the register call. This is harmless: the same path is used, and an object can't be overwritten.

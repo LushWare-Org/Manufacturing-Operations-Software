@@ -26,6 +26,7 @@ import type {
   WorkstationAvailability,
   WorkstationStatus,
 } from '@mom/contracts';
+import { getDisplayLocale } from './preferences';
 
 export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   raw: 'Raw material',
@@ -184,7 +185,9 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 export function qty(value: string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '–';
   const n = Number(value);
-  return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: 6 }) : value;
+  return Number.isFinite(n)
+    ? n.toLocaleString(getDisplayLocale(), { maximumFractionDigits: 6 })
+    : value;
 }
 
 export function formatOptionalDateTime(iso: string | null | undefined): string {
@@ -195,7 +198,8 @@ export const options = <K extends string>(labels: Record<K, string>) =>
   (Object.entries(labels) as [K, string][]).map(([value, label]) => ({ value, label }));
 
 export function formatDateTime(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(iso),
-  );
+  return new Intl.DateTimeFormat(getDisplayLocale(), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(iso));
 }

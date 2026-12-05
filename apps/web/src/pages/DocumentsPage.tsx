@@ -6,6 +6,7 @@ import {
   FileInput,
   Group,
   Modal,
+  Progress,
   Select,
   Stack,
   Table,
@@ -54,6 +55,19 @@ function checkFile(file: File | null): string | null {
   return null;
 }
 
+/** Bar shown while the bytes go to storage; the last step (verify) shows as 100 %. */
+function UploadProgress({ percent }: { percent: number | null }) {
+  if (percent === null) return null;
+  return (
+    <Stack gap={4}>
+      <Progress value={percent} animated={percent < 100} aria-label="Upload progress" />
+      <Text size="xs" c="dimmed">
+        {percent < 100 ? `Uploading… ${percent} %` : 'Verifying upload…'}
+      </Text>
+    </Stack>
+  );
+}
+
 function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const upload = useUploadDocument();
   const sites = useSites();
@@ -64,6 +78,7 @@ function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void
   const [description, setDescription] = useState('');
   const [siteId, setSiteId] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   useEffect(() => {
     if (opened) {
       setTitle('');
@@ -71,6 +86,7 @@ function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void
       setDescription('');
       setSiteId(session.siteId || null);
       setFile(null);
+      setProgress(null);
     }
   }, [opened, session.siteId]);
 
@@ -82,9 +98,11 @@ function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void
   const submit = async () => {
     const problem = checkFile(file);
     if (problem) return notifyError(problem);
+    setProgress(0);
     try {
       await upload.mutateAsync({
         file: file!,
+        onProgress: setProgress,
         metadata: {
           title: title || file!.name,
           document_type: type,
@@ -96,11 +114,18 @@ function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void
       onClose();
     } catch (error) {
       notifyError(describeError(error));
+    } finally {
+      setProgress(null);
     }
   };
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Upload document" centered>
+    <Modal
+      opened={opened}
+      onClose={() => !upload.isPending && onClose()}
+      title="Upload document"
+      centered
+    >
       <Stack>
         <FileInput
           label="File"
@@ -141,8 +166,9 @@ function UploadModal({ opened, onClose }: { opened: boolean; onClose: () => void
           value={description}
           onChange={(e) => setDescription(e.currentTarget.value)}
         />
+        <UploadProgress percent={progress} />
         <Group justify="flex-end">
-          <Button variant="default" onClick={onClose}>
+          <Button variant="default" onClick={onClose} disabled={upload.isPending}>
             Cancel
           </Button>
           <Button
@@ -164,18 +190,22 @@ function DocumentDrawer({ id, onClose }: { id: string | null; onClose: () => voi
   const upload = useUploadDocument();
   const action = useDocumentAction();
   const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const doc = document.data;
   const canUpload = doc ? access.can('organization.document.upload', doc.site_id) : false;
 
   const addVersion = async () => {
     const problem = checkFile(file);
     if (problem || !doc) return notifyError(problem ?? 'No document');
+    setProgress(0);
     try {
-      await upload.mutateAsync({ file: file!, documentId: doc.id });
+      await upload.mutateAsync({ file: file!, documentId: doc.id, onProgress: setProgress });
       setFile(null);
       notifySuccess('New version uploaded');
     } catch (error) {
       notifyError(describeError(error));
+    } finally {
+      setProgress(null);
     }
   };
 
@@ -266,6 +296,7 @@ function DocumentDrawer({ id, onClose }: { id: string | null; onClose: () => voi
                 </Button>
               </Group>
             )}
+            <UploadProgress percent={progress} />
           </Stack>
         )}
       </QueryState>

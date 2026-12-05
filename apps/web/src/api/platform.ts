@@ -144,14 +144,33 @@ export function useMarkNotificationsRead() {
   });
 }
 
-/** PUT a file to a signed upload URL (Supabase Storage). */
-export async function uploadFile(ticket: UploadTicket, file: File): Promise<void> {
-  const response = await fetch(ticket.url, {
-    method: 'PUT',
-    headers: { 'content-type': file.type || 'application/octet-stream', 'x-upsert': 'false' },
-    body: file,
+/**
+ * PUT a file to a signed upload URL (Supabase Storage). Uses XMLHttpRequest
+ * because fetch cannot report upload progress; `onProgress` gets 0–100.
+ */
+export function uploadFile(
+  ticket: UploadTicket,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', ticket.url);
+    xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    xhr.onload = () =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new Error(`Upload failed (HTTP ${xhr.status})`));
+    xhr.onerror = () => reject(new Error('Upload failed (network error)'));
+    xhr.onabort = () => reject(new Error('Upload cancelled'));
+    xhr.send(file);
   });
-  if (!response.ok) throw new Error(`Upload failed (HTTP ${response.status})`);
 }
 
 export function useImageUpload(target: 'avatar' | 'logo') {
@@ -471,6 +490,7 @@ export function useUploadDocument() {
       file: File;
       documentId?: string;
       metadata?: Omit<CreateDocumentBody, 'file'>;
+      onProgress?: (percent: number) => void;
     }) => {
       const file = {
         name: input.file.name,
@@ -490,7 +510,7 @@ export function useUploadDocument() {
             schema: DocumentUpload,
             command: true,
           });
-      await uploadFile(registered.upload, input.file);
+      await uploadFile(registered.upload, input.file, input.onProgress);
       return api(
         `/api/v1/documents/${registered.document.id}/versions/${registered.version_id}/complete`,
         { method: 'POST', schema: Document, command: true },

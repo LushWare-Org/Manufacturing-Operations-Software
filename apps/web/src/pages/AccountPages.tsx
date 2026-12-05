@@ -6,6 +6,7 @@ import {
   Code,
   Group,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -28,6 +29,12 @@ import { ImagePicker, MAX_IMAGE_BYTES } from '../components/FormParts';
 import { QueryState } from '../components/QueryState';
 import { notifyError, notifySuccess } from '../lib/forms';
 import { formatDateTime } from '../lib/labels';
+import {
+  LOCALES,
+  colorSchemeOf,
+  localeLabel,
+  type ColorSchemePreference,
+} from '../lib/preferences';
 
 export function ProfilePage() {
   const profile = useProfile();
@@ -36,16 +43,33 @@ export function ProfilePage() {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [timeZone, setTimeZone] = useState<string | null>(null);
+  const [locale, setLocale] = useState('en');
+  const [colorScheme, setColorScheme] = useState<ColorSchemePreference>('auto');
   useEffect(() => {
     if (!profile.data) return;
     setFullName(profile.data.full_name);
     setPhone(profile.data.phone ?? '');
     setTimeZone(profile.data.time_zone);
+    setLocale(profile.data.locale);
+    setColorScheme(colorSchemeOf(profile.data));
   }, [profile.data]);
+
+  const localeOptions = (LOCALES.includes(locale) ? LOCALES : [locale, ...LOCALES]).map((code) => ({
+    value: code,
+    label: `${localeLabel(code)} (${code})`,
+  }));
 
   const save = async () => {
     try {
-      await update.mutateAsync({ full_name: fullName, phone: phone || null, time_zone: timeZone });
+      await update.mutateAsync({
+        // A name can't be cleared once set, but a missing one must not block other settings.
+        ...(fullName.trim() ? { full_name: fullName.trim() } : {}),
+        phone: phone || null,
+        time_zone: timeZone,
+        locale,
+        // Keep preference keys this screen doesn't edit.
+        preferences: { ...profile.data?.preferences, color_scheme: colorScheme },
+      });
       notifySuccess('Profile saved');
     } catch (error) {
       notifyError(describeError(error));
@@ -84,6 +108,9 @@ export function ProfilePage() {
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <TextInput
                 label="Full name"
+                description={
+                  fullName.trim() ? undefined : 'Add your name so colleagues recognise you'
+                }
                 value={fullName}
                 onChange={(e) => setFullName(e.currentTarget.value)}
               />
@@ -100,13 +127,33 @@ export function ProfilePage() {
                 value={timeZone}
                 onChange={setTimeZone}
               />
+              <Select
+                label="Language and formats"
+                description="Used for dates and numbers"
+                data={localeOptions}
+                searchable
+                allowDeselect={false}
+                value={locale}
+                onChange={(v) => v && setLocale(v)}
+              />
             </SimpleGrid>
+            <Stack gap={4}>
+              <Text size="sm" fw={500}>
+                Appearance
+              </Text>
+              <SegmentedControl
+                w="fit-content"
+                value={colorScheme}
+                onChange={(v) => setColorScheme(v as ColorSchemePreference)}
+                data={[
+                  { value: 'auto', label: 'System' },
+                  { value: 'light', label: 'Light' },
+                  { value: 'dark', label: 'Dark' },
+                ]}
+              />
+            </Stack>
             <Group justify="flex-end">
-              <Button
-                onClick={() => void save()}
-                loading={update.isPending}
-                disabled={!fullName.trim()}
-              >
+              <Button onClick={() => void save()} loading={update.isPending}>
                 Save
               </Button>
             </Group>

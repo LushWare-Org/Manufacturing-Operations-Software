@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   ActionIcon,
   AppShell,
@@ -20,8 +20,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useAccess } from '../api/access';
 import { useSites } from '../api/hooks';
-import { useMyOrganizations, useNotifications, useProfile } from '../api/platform';
+import {
+  useMyOrganizations,
+  useNotifications,
+  useProfile,
+  useUpdateProfile,
+} from '../api/platform';
 import { setSession, signOut, useSession } from '../api/session';
+import { colorSchemeOf, setDisplayLocale } from '../lib/preferences';
 import { useChooseOrganization } from '../pages/OrganizationsPage';
 
 /** Navigation; an entry shows when the user holds its permission somewhere. */
@@ -102,6 +108,17 @@ const NAV = [
     permission: 'organization.org.read',
   },
 ] as const;
+
+/** Applies the profile's saved colour scheme when it loads or changes. */
+function ProfileColorScheme() {
+  const profile = useProfile();
+  const { setColorScheme } = useMantineColorScheme();
+  const scheme = profile.data ? colorSchemeOf(profile.data) : null;
+  useEffect(() => {
+    if (scheme) setColorScheme(scheme);
+  }, [scheme, setColorScheme]);
+  return null;
+}
 
 function OrganizationSwitcher() {
   const session = useSession();
@@ -214,6 +231,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const access = useAccess();
   const { setColorScheme } = useMantineColorScheme();
   const scheme = useComputedColorScheme('light');
+  // The profile language drives date/number formats. Set it before the page renders,
+  // and remount the page when it changes so already-rendered values update.
+  const profile = useProfile();
+  const updateProfile = useUpdateProfile();
+  const locale = profile.data?.locale;
+  setDisplayLocale(locale);
   const nav = session.organizationId ? NAV.filter((item) => access.canAny(item.permission)) : [];
 
   return (
@@ -222,6 +245,7 @@ export function Shell({ children }: { children: ReactNode }) {
       navbar={{ width: 220, breakpoint: 'sm', collapsed: { mobile: !opened } }}
       padding="md"
     >
+      <ProfileColorScheme />
       <AppShell.Header>
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
@@ -235,7 +259,16 @@ export function Shell({ children }: { children: ReactNode }) {
             <ActionIcon
               variant="default"
               aria-label="Toggle colour scheme"
-              onClick={() => setColorScheme(scheme === 'light' ? 'dark' : 'light')}
+              onClick={() => {
+                const next = scheme === 'light' ? 'dark' : 'light';
+                setColorScheme(next);
+                // Remember it on the profile so it follows the user (best effort).
+                if (profile.data) {
+                  updateProfile.mutate({
+                    preferences: { ...profile.data.preferences, color_scheme: next },
+                  });
+                }
+              }}
             >
               {scheme === 'light' ? '☾' : '☀'}
             </ActionIcon>
@@ -266,7 +299,7 @@ export function Shell({ children }: { children: ReactNode }) {
           }}
         />
       </AppShell.Navbar>
-      <AppShell.Main>{children}</AppShell.Main>
+      <AppShell.Main key={locale ?? 'default'}>{children}</AppShell.Main>
     </AppShell>
   );
 }

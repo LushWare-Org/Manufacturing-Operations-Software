@@ -416,6 +416,12 @@ importers:
       '@mom/product-definition-service':
         specifier: workspace:*
         version: link:../../services/product-definition
+      '@mom/production-service':
+        specifier: workspace:*
+        version: link:../../services/production
+      '@mom/resources-service':
+        specifier: workspace:*
+        version: link:../../services/resources
       '@mom/service-kit':
         specifier: workspace:*
         version: link:../../packages/service-kit

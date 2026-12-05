@@ -12,6 +12,8 @@
     "@mom/kernel": "workspace:*",
     "@mom/organization-service": "workspace:*",
     "@mom/product-definition-service": "workspace:*",
+    "@mom/production-service": "workspace:*",
+    "@mom/resources-service": "workspace:*",
     "@mom/service-kit": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1"
