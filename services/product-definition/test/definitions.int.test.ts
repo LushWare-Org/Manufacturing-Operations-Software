@@ -395,6 +395,111 @@ describe('BOMs', () => {
   });
 });
 
+describe('BOM editing (the edit screens)', () => {
+  it('edits the header, line alternatives, then duplicates and shows history', async () => {
+    const kit = await item('KIT', 'finished');
+    const base = await item('SEAL-A', 'raw');
+    const altB = await item('SEAL-B', 'raw');
+    const altC = await item('SEAL-C', 'raw');
+    const other = await item('KIT-2', 'finished');
+    const created = await bom({
+      item_id: kit,
+      bom_number: 'BOM-KIT',
+      name: 'Kit',
+      lines: [{ component_item_id: base, quantity: 1 }],
+    });
+
+    const header = await ctx.client.patch(
+      `/api/v1/boms/${created.id}`,
+      {
+        name: 'Seal kit',
+        description: 'Service kit',
+        base_quantity: '2',
+        bom_type: 'phantom',
+        effective_from: '2026-01-01',
+        effective_to: '2026-12-31',
+      },
+      ifMatch(created.version),
+    );
+    expect(header.status, JSON.stringify(header.body)).toBe(200);
+    expect(header.body).toMatchObject({
+      name: 'Seal kit',
+      description: 'Service kit',
+      base_quantity: '2',
+      bom_type: 'phantom',
+    });
+    expect(header.body.effective_from).toMatch(/^2026-01-01/);
+    expect(header.body.effective_to).toMatch(/^2026-12-31/);
+
+    const lineId = header.body.lines[0].id;
+    const withAlts = await ctx.client.patch(
+      `/api/v1/boms/${created.id}/lines/${lineId}`,
+      {
+        line_no: 20,
+        notes: 'Either seal fits',
+        alternatives: [
+          { item_id: altB, quantity: '1.5', priority: 1 },
+          { item_id: altC, quantity: '1', priority: 2 },
+        ],
+      },
+      ifMatch(header.body.version),
+    );
+    expect(withAlts.status, JSON.stringify(withAlts.body)).toBe(200);
+    const line = withAlts.body.lines[0];
+    expect(line).toMatchObject({ line_no: 20, notes: 'Either seal fits' });
+    expect(line.alternatives.map((x: any) => [x.item.code, x.quantity, x.priority])).toEqual([
+      ['SEAL-B', '1.5', 1],
+      ['SEAL-C', '1', 2],
+    ]);
+
+    // An alternative may not be the line's own component or the product itself.
+    const self = await ctx.client.patch(
+      `/api/v1/boms/${created.id}/lines/${lineId}`,
+      { alternatives: [{ item_id: kit, quantity: '1' }] },
+      ifMatch(withAlts.body.version),
+    );
+    expect(self.status).toBeGreaterThanOrEqual(400);
+    expect(self.status).toBeLessThan(500);
+
+    const cleared = await ctx.client.patch(
+      `/api/v1/boms/${created.id}/lines/${lineId}`,
+      { alternatives: [] },
+      ifMatch(withAlts.body.version),
+    );
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect(cleared.body.lines[0].alternatives).toEqual([]);
+
+    const active = await release('boms', cleared.body);
+    const frozen = await ctx.client.patch(
+      `/api/v1/boms/${created.id}`,
+      { name: 'Too late' },
+      ifMatch(active.version),
+    );
+    expect(frozen.status).toBe(409);
+
+    const history = await ctx.client.get(`/api/v1/boms/${created.id}/history`, auth(ctx.tenantA));
+    expect(history.status).toBe(200);
+    expect(history.body.map((t: any) => t.action)).toEqual(
+      expect.arrayContaining(['submit', 'approve', 'activate']),
+    );
+
+    const copy = await ctx.client.post(
+      `/api/v1/boms/${created.id}/duplicate`,
+      { bom_number: 'BOM-KIT-2', item_id: other, name: 'Kit 2' },
+      h(),
+    );
+    expect(copy.status, JSON.stringify(copy.body)).toBe(201);
+    expect(copy.body).toMatchObject({
+      bom_number: 'BOM-KIT-2',
+      revision: 1,
+      status: 'draft',
+      name: 'Kit 2',
+      line_count: 1,
+    });
+    expect(copy.body.item.id).toBe(other);
+  });
+});
+
 describe('routings', () => {
   async function resources(siteId = uuid7()) {
     const wc = uuid7();
@@ -568,6 +673,92 @@ describe('routings', () => {
       copy.body.operations.find((o: any) => o.operation_code === 'FINAL').predecessor_ids,
     ).toHaveLength(1);
     expect(copy.body.operations.map((o: any) => o.id)).not.toContain(cut);
+  });
+
+  it('edits the header and operations (the edit screens)', async () => {
+    const gear = await item('GEAR', 'semi_finished');
+    const { wc, other, ws } = await resources();
+    const created = await ctx.client.post(
+      '/api/v1/routings',
+      {
+        item_id: gear,
+        routing_number: 'RT-GEAR',
+        name: 'Gear',
+        operations: [
+          { operation_code: '0010', sequence: 10, name: 'Turn', work_center_id: other },
+          { operation_code: '0020', sequence: 20, name: 'Hob', work_center_id: wc },
+        ],
+      },
+      h(),
+    );
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const [turn, hob] = created.body.operations.map((o: any) => o.id);
+
+    const header = await ctx.client.patch(
+      `/api/v1/routings/${created.body.id}`,
+      { name: 'Spur gear', description: 'Module 2', sequencing: 'network' },
+      ifMatch(created.body.version),
+    );
+    expect(header.status, JSON.stringify(header.body)).toBe(200);
+    expect(header.body).toMatchObject({
+      name: 'Spur gear',
+      description: 'Module 2',
+      sequencing: 'network',
+    });
+
+    const op = await ctx.client.patch(
+      `/api/v1/routings/${created.body.id}/operations/${turn}`,
+      {
+        name: 'Turn blank',
+        work_center_id: wc,
+        workstation_id: ws,
+        setup_minutes: '15',
+        run_minutes_per_unit: '2.5',
+        instructions: 'Hold ±0.02',
+        is_mandatory: false,
+      },
+      ifMatch(header.body.version),
+    );
+    expect(op.status, JSON.stringify(op.body)).toBe(200);
+    expect(op.body.operations.find((o: any) => o.id === turn)).toMatchObject({
+      name: 'Turn blank',
+      work_center: { id: wc },
+      workstation: { id: ws },
+      setup_minutes: '15',
+      run_minutes_per_unit: '2.5',
+      instructions: 'Hold ±0.02',
+      is_mandatory: false,
+    });
+
+    const deps = await ctx.client.put(
+      `/api/v1/routings/${created.body.id}/dependencies`,
+      { dependencies: [{ predecessor_id: turn, successor_id: hob }] },
+      ifMatch(op.body.version),
+    );
+    expect(deps.status, JSON.stringify(deps.body)).toBe(200);
+
+    // Back to sequential drops the declared graph: the sequence numbers order the operations.
+    const back = await ctx.client.patch(
+      `/api/v1/routings/${created.body.id}`,
+      { sequencing: 'sequential' },
+      ifMatch(deps.body.version),
+    );
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body.sequencing).toBe('sequential');
+    // Effective chain by sequence: HOB (20) after TURN (10).
+    expect(back.body.operations.find((o: any) => o.id === hob).predecessor_ids).toEqual([turn]);
+    const reNetwork = await ctx.client.patch(
+      `/api/v1/routings/${created.body.id}`,
+      { sequencing: 'network' },
+      ifMatch(back.body.version),
+    );
+    expect(reNetwork.body.operations.every((o: any) => o.predecessor_ids.length === 0)).toBe(true);
+
+    const history = await ctx.client.get(
+      `/api/v1/routings/${created.body.id}/history`,
+      auth(ctx.tenantA),
+    );
+    expect(history.status).toBe(200);
   });
 
   it('rejects inactive work centers and plant mismatches at submit', async () => {

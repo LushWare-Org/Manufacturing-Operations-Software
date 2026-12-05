@@ -4,7 +4,7 @@ import { Select, type SelectProps } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import type { Item } from '@mom/contracts';
 import { useItems, useSites } from '../api/hooks';
-import { useWorkCenters, useWorkstations } from '../api/production';
+import { useProductionLines, useWorkCenters, useWorkstations } from '../api/production';
 
 type PickerProps = Omit<SelectProps, 'data' | 'value' | 'onChange'> & {
   value: string | null;
@@ -87,6 +87,24 @@ export function WorkstationPicker({
           value: s.id,
           label: `${s.code} · ${s.name}${s.availability === 'available' ? '' : ` (${s.availability})`}`,
         }))}
+    />
+  );
+}
+
+export function ProductionLinePicker({
+  siteId,
+  ...props
+}: PickerProps & { siteId?: string | null }) {
+  const lines = useProductionLines(siteId);
+  return (
+    <Select
+      placeholder="No production line"
+      clearable
+      searchable
+      {...props}
+      data={(lines.data ?? [])
+        .filter((l) => l.status === 'active' || l.id === props.value)
+        .map((l) => ({ value: l.id, label: `${l.code} · ${l.name}` }))}
     />
   );
 }

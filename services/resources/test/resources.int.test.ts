@@ -228,6 +228,104 @@ describe('work centers and workstations', () => {
     );
     expect(edit.status).toBe(409);
   });
+
+  it('edits lines, work centers and workstations (the edit screens)', async () => {
+    const ifMatch = (v: number) => cmdHeaders(tenant, { 'if-match': `"${v}"` });
+    const line = await client.post(
+      '/api/v1/production-lines',
+      { site_id: plantA, code: 'L1', name: 'Line 1' },
+      cmdHeaders(tenant),
+    );
+    const renamed = await client.patch(
+      `/api/v1/production-lines/${line.body.id}`,
+      { name: 'Pump line', description: 'Final assembly' },
+      ifMatch(line.body.version),
+    );
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'Pump line', description: 'Final assembly' });
+    expect(renamed.body.version).toBe(line.body.version + 1);
+    // A stale version is refused.
+    const stale = await client.patch(
+      `/api/v1/production-lines/${line.body.id}`,
+      { name: 'x' },
+      ifMatch(line.body.version),
+    );
+    expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+    const off = await client.post(
+      `/api/v1/production-lines/${line.body.id}/deactivate`,
+      { reason: 'Rebuild' },
+      ifMatch(renamed.body.version),
+    );
+    expect(off.body).toMatchObject({ status: 'inactive', allowed_actions: ['activate'] });
+    const lines = await client.get(`/api/v1/production-lines?site_id=${plantA}`, auth(tenant));
+    expect(lines.body.items).toHaveLength(1);
+
+    const wc = await workCenter(plantA, 'MACH');
+    const wc2 = await workCenter(plantA, 'WELD');
+    const edited = await client.patch(
+      `/api/v1/work-centers/${wc.id}`,
+      {
+        name: 'Machining',
+        description: 'Lathes and mills',
+        work_center_type: 'machining',
+        capacity_units: 3,
+        efficiency_pct: '85.5',
+      },
+      ifMatch(wc.version),
+    );
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body).toMatchObject({
+      name: 'Machining',
+      work_center_type: 'machining',
+      capacity_units: 3,
+      efficiency_pct: '85.5',
+    });
+
+    const line2 = await client.post(
+      '/api/v1/production-lines',
+      { site_id: plantA, code: 'L2', name: 'Line 2' },
+      cmdHeaders(tenant),
+    );
+    const ws = await client.post(
+      '/api/v1/workstations',
+      {
+        site_id: plantA,
+        work_center_id: wc.id,
+        production_line_id: line2.body.id,
+        code: 'W1',
+        name: 'Station 1',
+      },
+      cmdHeaders(tenant),
+    );
+    const moved = await client.patch(
+      `/api/v1/workstations/${ws.body.id}`,
+      {
+        name: 'Welder 1',
+        workstation_type: 'welding',
+        capacity_units: 2,
+        work_center_id: wc2.id,
+        production_line_id: null,
+      },
+      ifMatch(ws.body.version),
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({
+      name: 'Welder 1',
+      workstation_type: 'welding',
+      capacity_units: 2,
+      work_center_id: wc2.id,
+      production_line_id: null,
+    });
+
+    // A work center of another plant cannot be chosen.
+    const wcB = await workCenter(plantB, 'BWC');
+    const wrong = await client.patch(
+      `/api/v1/workstations/${ws.body.id}`,
+      { work_center_id: wcB.id },
+      ifMatch(moved.body.version),
+    );
+    expect(wrong.status).toBe(422);
+  });
 });
 
 describe('plant scope', () => {

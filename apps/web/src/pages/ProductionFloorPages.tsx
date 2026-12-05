@@ -14,11 +14,12 @@ import {
   Title,
 } from '@mantine/core';
 import { useNavigate } from '@tanstack/react-router';
-import type { WipGroupBy, WipRow } from '@mom/contracts';
+import type { WipGroupBy } from '@mom/contracts';
 import { useProductionDashboard, useWip, useWorkOrders } from '../api/production';
 import { useSession } from '../api/session';
 import { WorkCenterPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
+import { WipTable } from '../components/ProductionParts';
 import { StatusBadge } from '../components/StatusBadge';
 import { ORDER_STATUS_LABELS, qty } from '../lib/labels';
 import { WorkOrdersTable } from './ProductionOrderDetailPage';
@@ -33,53 +34,6 @@ function Stat({ label, value, color }: { label: string; value: string | number; 
         {value}
       </Text>
     </Card>
-  );
-}
-
-function WipTable({ rows, groupBy }: { rows: WipRow[]; groupBy: WipGroupBy | 'work_center' }) {
-  if (rows.length === 0) return <Text c="dimmed">Nothing in process.</Text>;
-  const stations = groupBy === 'workstation';
-  return (
-    <Table.ScrollContainer minWidth={760}>
-      <Table verticalSpacing="xs">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>{groupBy.replace('_', ' ')}</Table.Th>
-            <Table.Th ta="right">Waiting</Table.Th>
-            <Table.Th ta="right">In rework</Table.Th>
-            <Table.Th ta="right">In process</Table.Th>
-            <Table.Th ta="right">Not started</Table.Th>
-            {stations && <Table.Th ta="right">Assigned open</Table.Th>}
-            <Table.Th ta="right">Running WOs</Table.Th>
-            <Table.Th ta="right">Orders</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows.map((r) => (
-            <Table.Tr key={`${r.key}-${r.context ?? ''}`}>
-              <Table.Td>
-                <Text size="sm" ff="monospace">
-                  {r.code}
-                </Text>
-                <Text size="xs" c="dimmed">
-                  {r.name}
-                  {r.context && ` · ${r.context}`}
-                </Text>
-              </Table.Td>
-              <Table.Td ta="right">{qty(r.awaiting_quantity)}</Table.Td>
-              <Table.Td ta="right">{qty(r.rework_quantity)}</Table.Td>
-              <Table.Td ta="right" fw={600}>
-                {qty(r.in_process_quantity)} {r.uom ?? ''}
-              </Table.Td>
-              <Table.Td ta="right">{qty(r.not_started_quantity)}</Table.Td>
-              {stations && <Table.Td ta="right">{qty(r.assigned_open_quantity)}</Table.Td>}
-              <Table.Td ta="right">{r.running_work_orders}</Table.Td>
-              <Table.Td ta="right">{r.orders}</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </Table.ScrollContainer>
   );
 }
 

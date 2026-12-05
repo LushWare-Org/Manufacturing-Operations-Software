@@ -13,11 +13,18 @@ import {
   SegmentedControl,
   SimpleGrid,
   Stack,
+  Table,
   Text,
   TextInput,
   Textarea,
 } from '@mantine/core';
-import type { ProductionRecord, WorkOrder, WorkOrderAction } from '@mom/contracts';
+import type {
+  ProductionRecord,
+  WipGroupBy,
+  WipRow,
+  WorkOrder,
+  WorkOrderAction,
+} from '@mom/contracts';
 import { newIdempotencyKey } from '../api/client';
 import { useAccess } from '../api/access';
 import { useRecordProduction, useReverseRecord, useWorkOrderAction } from '../api/production';
@@ -264,5 +271,59 @@ export function ReverseDialog({
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+/** Work in progress rows grouped one way (operation, workstation, order, product, plant). */
+export function WipTable({
+  rows,
+  groupBy,
+}: {
+  rows: WipRow[];
+  groupBy: WipGroupBy | 'work_center';
+}) {
+  if (rows.length === 0) return <Text c="dimmed">Nothing in process.</Text>;
+  const stations = groupBy === 'workstation';
+  return (
+    <Table.ScrollContainer minWidth={760}>
+      <Table verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{groupBy.replace('_', ' ')}</Table.Th>
+            <Table.Th ta="right">Waiting</Table.Th>
+            <Table.Th ta="right">In rework</Table.Th>
+            <Table.Th ta="right">In process</Table.Th>
+            <Table.Th ta="right">Not started</Table.Th>
+            {stations && <Table.Th ta="right">Assigned open</Table.Th>}
+            <Table.Th ta="right">Running WOs</Table.Th>
+            <Table.Th ta="right">Orders</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((r) => (
+            <Table.Tr key={`${r.key}-${r.context ?? ''}`}>
+              <Table.Td>
+                <Text size="sm" ff="monospace">
+                  {r.code}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {r.name}
+                  {r.context && ` · ${r.context}`}
+                </Text>
+              </Table.Td>
+              <Table.Td ta="right">{qty(r.awaiting_quantity)}</Table.Td>
+              <Table.Td ta="right">{qty(r.rework_quantity)}</Table.Td>
+              <Table.Td ta="right" fw={600}>
+                {qty(r.in_process_quantity)} {r.uom ?? ''}
+              </Table.Td>
+              <Table.Td ta="right">{qty(r.not_started_quantity)}</Table.Td>
+              {stations && <Table.Td ta="right">{qty(r.assigned_open_quantity)}</Table.Td>}
+              <Table.Td ta="right">{r.running_work_orders}</Table.Td>
+              <Table.Td ta="right">{r.orders}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 }

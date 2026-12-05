@@ -15,6 +15,7 @@ import {
   OrderOperation,
   OrderProgress,
   ProductionDashboard,
+  ProductionLine,
   ProductionOrder,
   ProductionRecord,
   RecordResult,
@@ -29,6 +30,7 @@ import {
   page,
   type BomLineInput,
   type CreateBomBody,
+  type CreateProductionLineBody,
   type CreateProductionOrderBody,
   type CreateRoutingBody,
   type CreateWorkCenterBody,
@@ -36,12 +38,22 @@ import {
   type CreateWorkstationBody,
   type DefinitionAction,
   type DefinitionStatus,
+  type DuplicateBomBody,
+  type DuplicateRoutingBody,
   type OperationAction,
   type OrderAction,
   type RecordProductionBody,
   type ResourceAction,
   type RoutingOperationInput,
+  type SetDependenciesBody,
+  type UpdateBomBody,
+  type UpdateBomLineBody,
+  type UpdateProductionLineBody,
   type UpdateProductionOrderBody,
+  type UpdateRoutingBody,
+  type UpdateRoutingOperationBody,
+  type UpdateWorkCenterBody,
+  type UpdateWorkstationBody,
   type UpdateWorkOrderBody,
   type WipGroupBy,
   type WorkOrderAction,
@@ -104,17 +116,109 @@ export function useWorkCenters(siteId?: string | null) {
 }
 
 export function useWorkstations(
-  filters: { siteId?: string | null; workCenterId?: string | null } = {},
+  filters: {
+    siteId?: string | null;
+    workCenterId?: string | null;
+    productionLineId?: string | null;
+  } = {},
 ) {
   return useTenantQuery(
     ['workstations', filters],
     async () =>
       (
         await api(
-          `/api/v1/workstations${query({ site_id: filters.siteId, work_center_id: filters.workCenterId, limit: 500 })}`,
+          `/api/v1/workstations${query({ site_id: filters.siteId, work_center_id: filters.workCenterId, production_line_id: filters.productionLineId, limit: 500 })}`,
           { schema: page(Workstation) },
         )
       ).items,
+  );
+}
+
+export function useProductionLines(siteId?: string | null) {
+  return useTenantQuery(
+    ['production-lines', siteId],
+    async () =>
+      (
+        await api(`/api/v1/production-lines${query({ site_id: siteId, limit: 500 })}`, {
+          schema: page(ProductionLine),
+        })
+      ).items,
+  );
+}
+
+/** Create a production line, or update one when `line` is given. */
+export function useSaveProductionLine() {
+  return useInvalidatingMutation(
+    (
+      input:
+        | { create: CreateProductionLineBody }
+        | { line: ProductionLine; changes: UpdateProductionLineBody },
+    ) =>
+      'create' in input
+        ? api('/api/v1/production-lines', {
+            method: 'POST',
+            body: input.create,
+            schema: ProductionLine,
+            command: true,
+          })
+        : api(`/api/v1/production-lines/${input.line.id}`, {
+            method: 'PATCH',
+            body: input.changes,
+            schema: ProductionLine,
+            command: true,
+            version: input.line.version,
+          }),
+    ['production-lines'],
+  );
+}
+
+export function useProductionLineAction() {
+  return useInvalidatingMutation(
+    (input: { line: ProductionLine; action: ResourceAction; reason?: string }) =>
+      api(`/api/v1/production-lines/${input.line.id}/${input.action}`, {
+        method: 'POST',
+        body: { reason: input.reason || null },
+        schema: ProductionLine,
+        command: true,
+        version: input.line.version,
+      }),
+    ['production-lines'],
+  );
+}
+
+export function useUpdateWorkCenter() {
+  return useInvalidatingMutation(
+    (input: { center: WorkCenter; changes: UpdateWorkCenterBody }) =>
+      api(`/api/v1/work-centers/${input.center.id}`, {
+        method: 'PATCH',
+        body: input.changes,
+        schema: WorkCenter,
+        command: true,
+        version: input.center.version,
+      }),
+    ['work-centers'],
+  );
+}
+
+export function useUpdateWorkstation() {
+  return useInvalidatingMutation(
+    (input: { station: Workstation; changes: UpdateWorkstationBody }) =>
+      api(`/api/v1/workstations/${input.station.id}`, {
+        method: 'PATCH',
+        body: input.changes,
+        schema: Workstation,
+        command: true,
+        version: input.station.version,
+      }),
+    ['workstations', 'work-centers', 'workstation-history'],
+  );
+}
+
+export function useWorkstationHistory(id: string | null) {
+  return useTenantQuery(
+    ['workstation-history', id],
+    () => api(`/api/v1/workstations/${id}/history`, { schema: z.array(StateTransition) }),
+    Boolean(id),
   );
 }
 
@@ -158,7 +262,7 @@ export function useWorkstationAction() {
         command: true,
         version: input.station.version,
       }),
-    ['workstations'],
+    ['workstations', 'workstation-history'],
   );
 }
 
@@ -172,7 +276,7 @@ export function useSetAvailability() {
         command: true,
         version: input.station.version,
       }),
-    ['workstations'],
+    ['workstations', 'workstation-history'],
   );
 }
 
@@ -236,7 +340,13 @@ export function useCreateBom() {
 
 export function useBomLine() {
   return useInvalidatingMutation(
-    (input: { bom: Bom } & ({ add: BomLineInput } | { removeLineId: string })) =>
+    (
+      input: { bom: Bom } & (
+        | { add: BomLineInput }
+        | { updateLineId: string; changes: UpdateBomLineBody }
+        | { removeLineId: string }
+      ),
+    ) =>
       'add' in input
         ? api(`/api/v1/boms/${input.bom.id}/lines`, {
             method: 'POST',
@@ -245,12 +355,20 @@ export function useBomLine() {
             command: true,
             version: input.bom.version,
           })
-        : api(`/api/v1/boms/${input.bom.id}/lines/${input.removeLineId}`, {
-            method: 'DELETE',
-            schema: Bom,
-            command: true,
-            version: input.bom.version,
-          }),
+        : 'updateLineId' in input
+          ? api(`/api/v1/boms/${input.bom.id}/lines/${input.updateLineId}`, {
+              method: 'PATCH',
+              body: input.changes,
+              schema: Bom,
+              command: true,
+              version: input.bom.version,
+            })
+          : api(`/api/v1/boms/${input.bom.id}/lines/${input.removeLineId}`, {
+              method: 'DELETE',
+              schema: Bom,
+              command: true,
+              version: input.bom.version,
+            }),
     BOM_KEYS,
   );
 }
@@ -266,6 +384,39 @@ export function useBomAction() {
         version: input.bom.version,
       }),
     BOM_KEYS,
+  );
+}
+
+export function useUpdateBom() {
+  return useInvalidatingMutation(
+    (input: { bom: Bom; changes: UpdateBomBody }) =>
+      api(`/api/v1/boms/${input.bom.id}`, {
+        method: 'PATCH',
+        body: input.changes,
+        schema: Bom,
+        command: true,
+        version: input.bom.version,
+      }),
+    BOM_KEYS,
+  );
+}
+
+export function useDuplicateBom() {
+  return useInvalidatingMutation(
+    (input: { bom: Bom; body: DuplicateBomBody }) =>
+      api(`/api/v1/boms/${input.bom.id}/duplicate`, {
+        method: 'POST',
+        body: input.body,
+        schema: Bom,
+        command: true,
+      }),
+    BOM_KEYS,
+  );
+}
+
+export function useBomHistory(id: string) {
+  return useTenantQuery(['bom', id, 'history'], () =>
+    api(`/api/v1/boms/${id}/history`, { schema: z.array(StateTransition) }),
   );
 }
 
@@ -295,6 +446,12 @@ export function useRouting(id: string) {
   return useTenantQuery(['routing', id], () => api(`/api/v1/routings/${id}`, { schema: Routing }));
 }
 
+export function useRoutingRevisions(id: string) {
+  return useTenantQuery(['routing', id, 'revisions'], () =>
+    api(`/api/v1/routings/${id}/revisions`, { schema: z.array(Routing) }),
+  );
+}
+
 export function useRoutingValidation(id: string, enabled: boolean) {
   return useTenantQuery(
     ['routing', id, 'validate'],
@@ -317,7 +474,9 @@ export function useRoutingOperation() {
   return useInvalidatingMutation(
     (
       input: { routing: Routing } & (
-        { add: RoutingOperationInput } | { removeOperationId: string }
+        | { add: RoutingOperationInput }
+        | { updateOperationId: string; changes: UpdateRoutingOperationBody }
+        | { removeOperationId: string }
       ),
     ) =>
       'add' in input
@@ -328,12 +487,20 @@ export function useRoutingOperation() {
             command: true,
             version: input.routing.version,
           })
-        : api(`/api/v1/routings/${input.routing.id}/operations/${input.removeOperationId}`, {
-            method: 'DELETE',
-            schema: Routing,
-            command: true,
-            version: input.routing.version,
-          }),
+        : 'updateOperationId' in input
+          ? api(`/api/v1/routings/${input.routing.id}/operations/${input.updateOperationId}`, {
+              method: 'PATCH',
+              body: input.changes,
+              schema: Routing,
+              command: true,
+              version: input.routing.version,
+            })
+          : api(`/api/v1/routings/${input.routing.id}/operations/${input.removeOperationId}`, {
+              method: 'DELETE',
+              schema: Routing,
+              command: true,
+              version: input.routing.version,
+            }),
     ROUTING_KEYS,
   );
 }
@@ -349,6 +516,54 @@ export function useRoutingAction() {
         version: input.routing.version,
       }),
     ROUTING_KEYS,
+  );
+}
+
+export function useUpdateRouting() {
+  return useInvalidatingMutation(
+    (input: { routing: Routing; changes: UpdateRoutingBody }) =>
+      api(`/api/v1/routings/${input.routing.id}`, {
+        method: 'PATCH',
+        body: input.changes,
+        schema: Routing,
+        command: true,
+        version: input.routing.version,
+      }),
+    ROUTING_KEYS,
+  );
+}
+
+/** Replace the whole dependency graph of a network routing. */
+export function useSetRoutingDependencies() {
+  return useInvalidatingMutation(
+    (input: { routing: Routing; body: SetDependenciesBody }) =>
+      api(`/api/v1/routings/${input.routing.id}/dependencies`, {
+        method: 'PUT',
+        body: input.body,
+        schema: Routing,
+        command: true,
+        version: input.routing.version,
+      }),
+    ROUTING_KEYS,
+  );
+}
+
+export function useDuplicateRouting() {
+  return useInvalidatingMutation(
+    (input: { routing: Routing; body: DuplicateRoutingBody }) =>
+      api(`/api/v1/routings/${input.routing.id}/duplicate`, {
+        method: 'POST',
+        body: input.body,
+        schema: Routing,
+        command: true,
+      }),
+    ROUTING_KEYS,
+  );
+}
+
+export function useRoutingHistory(id: string) {
+  return useTenantQuery(['routing', id, 'history'], () =>
+    api(`/api/v1/routings/${id}/history`, { schema: z.array(StateTransition) }),
   );
 }
 

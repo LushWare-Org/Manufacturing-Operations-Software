@@ -36,6 +36,7 @@ import {
   useOrderOperations,
   useOrderProgress,
   useOrderRecords,
+  useOrderWip,
   useOrderWorkOrders,
   useProductionOrder,
   useUpdateProductionOrder,
@@ -43,7 +44,13 @@ import {
 } from '../api/production';
 import { LifecycleActions } from '../components/LifecycleActions';
 import { WorkstationPicker } from '../components/Pickers';
-import { RecordDialog, ReverseDialog, WorkOrderActions } from '../components/ProductionParts';
+import { HistoryTable } from '../components/HistoryTable';
+import {
+  RecordDialog,
+  ReverseDialog,
+  WipTable,
+  WorkOrderActions,
+} from '../components/ProductionParts';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
@@ -656,6 +663,21 @@ function RecordsTab({ order }: { order: ProductionOrder }) {
   );
 }
 
+function WipTab({ order }: { order: ProductionOrder }) {
+  const wip = useOrderWip(order.id);
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Units of this order between operations or in rework, per operation. Released units that no
+        first operation has processed yet are shown as not started.
+      </Text>
+      <QueryState isLoading={wip.isLoading} error={wip.error}>
+        <WipTable rows={wip.data ?? []} groupBy="operation" />
+      </QueryState>
+    </Stack>
+  );
+}
+
 function HistoryTab({ order }: { order: ProductionOrder }) {
   const history = useOrderHistory(order.id);
   const operations = useOrderOperations(order.id);
@@ -664,32 +686,12 @@ function HistoryTab({ order }: { order: ProductionOrder }) {
   for (const o of operations.data ?? []) names.set(o.id, `Operation ${o.operation_code}`);
   for (const w of workOrders.data ?? []) names.set(w.id, w.work_order_number);
   return (
-    <QueryState isLoading={history.isLoading} error={history.error}>
-      <Table verticalSpacing="xs">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>When</Table.Th>
-            <Table.Th>What</Table.Th>
-            <Table.Th>Action</Table.Th>
-            <Table.Th>From → to</Table.Th>
-            <Table.Th>Reason</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {(history.data ?? []).map((t) => (
-            <Table.Tr key={t.id}>
-              <Table.Td>{formatDateTime(t.occurred_at)}</Table.Td>
-              <Table.Td>{names.get(t.entity_id) ?? t.entity_type}</Table.Td>
-              <Table.Td>{t.action}</Table.Td>
-              <Table.Td>
-                {t.from_state ?? '–'} → {t.to_state}
-              </Table.Td>
-              <Table.Td>{t.reason ?? ''}</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </QueryState>
+    <HistoryTable
+      transitions={history.data}
+      isLoading={history.isLoading}
+      error={history.error}
+      names={names}
+    />
   );
 }
 
@@ -819,6 +821,7 @@ export function ProductionOrderDetailPage() {
               <Tabs.Tab value="operations">Operations</Tabs.Tab>
               <Tabs.Tab value="work-orders">Work orders</Tabs.Tab>
               <Tabs.Tab value="materials">Materials</Tabs.Tab>
+              <Tabs.Tab value="wip">Work in progress</Tabs.Tab>
               <Tabs.Tab value="records">Records</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
@@ -830,6 +833,9 @@ export function ProductionOrderDetailPage() {
             </Tabs.Panel>
             <Tabs.Panel value="materials" pt="md">
               <MaterialsTab order={o} />
+            </Tabs.Panel>
+            <Tabs.Panel value="wip" pt="md">
+              <WipTab order={o} />
             </Tabs.Panel>
             <Tabs.Panel value="records" pt="md">
               <RecordsTab order={o} />

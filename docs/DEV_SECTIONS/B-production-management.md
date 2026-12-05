@@ -716,8 +716,8 @@ run and passed against a real PostgreSQL 16.16 (embedded, port 5433). Gaps are s
 | `pnpm format:check` (Prettier) | pass |
 | `turbo run typecheck` (9 packages, TypeScript strict) | pass |
 | production-service integration (`production.int.test.ts`) | 10/10 |
-| product-definition-service (unit + integration, incl. 12 BOM/routing tests) | 44/44 |
-| resources-service integration | 6/6 |
+| product-definition-service (unit + integration, incl. 14 BOM/routing tests) | 46/46 |
+| resources-service integration | 7/7 |
 | organization-service (unit + integration, now with migration 0003) | 37/37 |
 | service-kit, kernel, web unit tests | 28/28, 16/16, 8/8 |
 | web production build (Vite) | pass, production screens in separate chunks |
@@ -753,6 +753,13 @@ What the production integration tests prove:
    inconsistent rows.
 7. **Drift**: migrations match the Drizzle model (`verifySchema`).
 
+The editing screens added after the first report (§8.6) are backed by three more integration
+tests. They cover editing production lines, work centers and workstations (including moving a
+workstation to another work center or line, and refusing a work center from another plant). They
+also cover editing BOM headers and line alternatives, editing routing headers and operations, and
+switching a routing between network and sequential. Duplicating a BOM and reading BOM and routing
+history are covered too.
+
 ### 8.4 How to run
 
 ```bash
@@ -778,14 +785,29 @@ migrations.
 - **No separate unit tests for the production domain.** The quantity model, state machines and
   progress maths are covered by the HTTP integration tests above, not by isolated unit tests as §7
   planned. BOM explosion and cycle checks are covered by the product-definition tests.
-- **UI scope is smaller than §6 in places:**
-  - Production lines have no screen (API only).
-  - Work centers and workstations can be created, activated or deactivated and have their
-    availability set, but cannot be edited.
-  - BOM line alternatives are shown but cannot be edited in the UI.
-  - Network-routing dependencies cannot be edited in the UI (`PUT /routings/{id}/dependencies`
-    exists), and there is no flow visualisation.
-  - The order detail has no WIP tab (the `/wip` page and the `production-orders/{id}/wip` API
-    cover it).
+- **UI scope:** every Module B API now has a screen (see §8.6). Still missing: a graphical
+  flow diagram for network routings (dependencies are edited as predecessor lists), and editing an
+  alternative's unit or notes (the API accepts them; the screen edits component, quantity and
+  priority).
 - **Not in scope, by design:** inventory issue and consumption (materials are requirements only),
   scheduling and capacity planning, labour and machine time capture, quality inspections.
+
+### 8.6 UI completion (added 2026-12-05)
+
+The screens that were missing from the first report are now built. Every one calls an API
+covered by an integration test.
+
+| Screen | What it does |
+|---|---|
+| Work centers → **Production lines** tab | List, create, edit (name, description), activate and deactivate lines; count of workstations on each line |
+| Work centers → **Edit** work center | Name, type, capacity units, efficiency %, description (the plant and code are fixed) |
+| Work centers → **Edit** workstation | Name, type, capacity, work center, production line, description; **History** shows status and availability changes |
+| BOM → **Edit** (draft) | Name, description, plant, base quantity, phantom, effective dates |
+| BOM → line **Edit** (draft) | Line number, quantity, scrap %, consume-at operation, backflush, optional, notes, and the **alternatives** editor (substitute component, quantity, priority; at most 10) |
+| BOM and routing → **Duplicate** | Copies any revision into a new number as revision 1, optionally for another product |
+| BOM and routing → **History** tab | Lifecycle transitions with who-what-why |
+| Routing → **Edit** (draft) | Name, description, plant, effective dates, sequential or network (switching to sequential drops the declared dependencies) |
+| Routing → operation **Edit** (draft) | Code, sequence, name, work center, default workstation, setup and run minutes, mandatory, description, work instructions |
+| Routing → **Edit dependencies** (draft, network) | Predecessors for each operation, saved as one graph; the server rejects cycles |
+| Routing → **Revisions** tab | Every revision of the routing number |
+| Production order → **Work in progress** tab | WIP of this order per operation |
