@@ -12,7 +12,6 @@ import {
   Button,
   Card,
   Checkbox,
-  FileButton,
   Group,
   Menu,
   Modal,
@@ -30,12 +29,10 @@ import {
 import { useNavigate, useParams } from '@tanstack/react-router';
 import {
   AssignmentType,
-  DOCUMENT_TYPES,
   OPERATIONAL_STATUSES,
   ReadingType,
   type AvailabilityPeriod,
   type Criticality,
-  type DocumentType,
   type MachineCapability,
   type MachineDetail,
   type MachineEvent,
@@ -77,7 +74,6 @@ import {
   useStatusHistory,
   useUpdateMachine,
 } from '../api/machines';
-import { downloadDocument, useDocuments, useUploadDocument } from '../api/platform';
 import { HistoryTable } from '../components/HistoryTable';
 import { LifecycleActions } from '../components/LifecycleActions';
 import {
@@ -104,7 +100,7 @@ import {
 } from '../components/MachineParts';
 import { ProductionLinePicker, WorkCenterPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
-import { StatusBadge } from '../components/StatusBadge';
+import { AttachedDocuments } from '../components/AttachedDocuments';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { formatDateTime, formatOptionalDateTime, options, qty } from '../lib/labels';
 import {
@@ -1603,122 +1599,14 @@ function HistoryTab({ machine }: { machine: MachineDetail }) {
 
 // -- documents ---------------------------------------------------------------------------------------
 function DocumentsTab({ machine }: { machine: MachineDetail }) {
-  const access = useAccess();
-  const documents = useDocuments({ entityType: 'machine', entityId: machine.id });
-  const upload = useUploadDocument();
-  const [title, setTitle] = useState('');
-  const [type, setType] = useState<DocumentType>('manual');
-  const [progress, setProgress] = useState<number | null>(null);
-  const rows = documents.data?.pages.flatMap((p) => p.items) ?? [];
-  const canUpload = access.can('organization.document.create', machine.site_id);
-  const send = async (file: File) => {
-    try {
-      setProgress(0);
-      await upload.mutateAsync({
-        file,
-        metadata: {
-          title: title.trim() || file.name,
-          document_type: type,
-          site_id: machine.site_id,
-          entity_type: 'machine',
-          entity_id: machine.id,
-          metadata: { machine_code: machine.machine_code },
-        },
-        onProgress: setProgress,
-      });
-      notifySuccess('Document uploaded');
-      setTitle('');
-    } catch (error) {
-      notifyError(describeError(error));
-    } finally {
-      setProgress(null);
-    }
-  };
   return (
-    <Stack>
-      <Text size="sm" c="dimmed">
-        Manuals, drawings, certificates and reports for this machine. They also appear under
-        Documents.
-      </Text>
-      {canUpload && (
-        <Group align="flex-end">
-          <TextInput
-            label="Title"
-            placeholder="Defaults to the file name"
-            value={title}
-            onChange={(e) => setTitle(e.currentTarget.value)}
-            w={280}
-          />
-          <Select
-            label="Type"
-            data={Object.entries(DOCUMENT_TYPES).map(([value, label]) => ({ value, label }))}
-            value={type}
-            onChange={(v) => setType((v as DocumentType) ?? 'manual')}
-            w={180}
-          />
-          <FileButton onChange={(f) => f && void send(f)}>
-            {(props) => (
-              <Button {...props} loading={upload.isPending}>
-                {progress !== null ? `Uploading ${progress}%` : 'Upload file'}
-              </Button>
-            )}
-          </FileButton>
-        </Group>
-      )}
-      <QueryState isLoading={documents.isLoading} error={documents.error}>
-        {rows.length === 0 ? (
-          <Text c="dimmed">No documents attached.</Text>
-        ) : (
-          <Table verticalSpacing={4}>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Title</Table.Th>
-                <Table.Th>Type</Table.Th>
-                <Table.Th>File</Table.Th>
-                <Table.Th>Version</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {rows.map((d) => (
-                <Table.Tr key={d.id}>
-                  <Table.Td>{d.title}</Table.Td>
-                  <Table.Td>{DOCUMENT_TYPES[d.document_type]}</Table.Td>
-                  <Table.Td>{d.current_version?.original_file_name ?? '–'}</Table.Td>
-                  <Table.Td>
-                    {d.current_version ? `v${d.current_version.version_no}` : '–'}
-                  </Table.Td>
-                  <Table.Td>
-                    <StatusBadge status={d.status} />
-                  </Table.Td>
-                  <Table.Td>
-                    {d.current_version && (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        onClick={() =>
-                          void downloadDocument(d).catch((e: unknown) =>
-                            notifyError(describeError(e)),
-                          )
-                        }
-                      >
-                        Download
-                      </Button>
-                    )}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        )}
-        {documents.hasNextPage && (
-          <Button variant="default" onClick={() => void documents.fetchNextPage()}>
-            Load more
-          </Button>
-        )}
-      </QueryState>
-    </Stack>
+    <AttachedDocuments
+      entityType="machine"
+      entityId={machine.id}
+      siteId={machine.site_id}
+      metadata={{ machine_code: machine.machine_code }}
+      hint="Manuals, drawings, certificates and reports for this machine. They also appear under Documents."
+    />
   );
 }
 

@@ -16,6 +16,7 @@ import {
   AttendanceSyncLog,
   Employee,
   EmployeeAvailability,
+  EmployeeAvailabilityTimeline,
   EmployeeCertification,
   EmployeeIdentifier,
   EmployeePrivate,
@@ -198,6 +199,22 @@ export const useSkillMatrix = (f: {
     `/skill-matrix${qs({ site_id: f.siteId, department_id: f.departmentId, skill_category_id: f.skillCategoryId })}`,
     SkillMatrix,
   );
+export const useCertifications = (f: {
+  siteId?: string | null;
+  typeId?: string | null;
+  validity?: string | null;
+  history?: boolean;
+}) =>
+  useWf(
+    ['certifications-all', f],
+    `/certifications${qs({
+      site_id: f.siteId,
+      certification_type_id: f.typeId,
+      validity: f.validity,
+      include_history: f.history ? 'true' : null,
+    })}`,
+    z.array(EmployeeCertification),
+  );
 export const useExpiringCertifications = (days: number, siteId?: string | null) =>
   useWf(
     ['expiring', days, siteId],
@@ -338,11 +355,25 @@ export const useAvailabilityBoard = (f: {
   to?: string;
   departmentId?: string | null;
   shiftId?: string | null;
+  categoryKind?: string | null;
 }) =>
   useWf(
     ['availability', f],
-    `/availability${qs({ site_id: f.siteId, from: f.from, to: f.to, department_id: f.departmentId, shift_id: f.shiftId })}`,
+    `/availability${qs({
+      site_id: f.siteId,
+      from: f.from,
+      to: f.to,
+      department_id: f.departmentId,
+      shift_id: f.shiftId,
+      category_kind: f.categoryKind,
+    })}`,
     z.array(EmployeeAvailability),
+  );
+export const useEmployeeAvailability = (employeeId: string, from: string, to: string) =>
+  useWf(
+    ['employee-availability', employeeId, from, to],
+    `/employees/${employeeId}/availability${qs({ from, to })}`,
+    EmployeeAvailabilityTimeline,
   );
 export const usePeriods = (f: {
   siteId?: string | null;
@@ -382,6 +413,38 @@ export const useEmployeeTasks = (employeeId: string) =>
     `/employees/${employeeId}/task-assignments`,
     z.array(TaskAssignment),
   );
+export interface TaskFilters {
+  siteId?: string | null;
+  employeeId?: string | null;
+  status?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
+/** Plant-wide task assignments, newest first, paged by cursor. */
+export function useTasks(filters: TaskFilters) {
+  const { organizationId } = useSession();
+  return useInfiniteQuery({
+    queryKey: ['wf', organizationId, 'tasks', filters],
+    enabled: Boolean(organizationId),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api(
+        `${BASE}/task-assignments${qs({
+          limit: 100,
+          site_id: filters.siteId,
+          employee_id: filters.employeeId,
+          status: filters.status,
+          from: filters.from,
+          to: filters.to,
+          cursor: pageParam,
+        })}`,
+        { schema: page(TaskAssignment) },
+      ),
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
 export const useTimeLogs = (taskId: string | null) =>
   useWf(
     ['time-logs', taskId],

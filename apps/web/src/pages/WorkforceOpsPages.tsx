@@ -28,6 +28,8 @@ import {
   AssignmentRole,
   AttendanceDeviceType,
   AttendanceEventType,
+  CategoryKind,
+  type AttendanceDevice,
   type AttendanceEvent,
   type AttendanceIntegrationWithKey,
   type QualificationReport,
@@ -53,6 +55,7 @@ import {
   useShiftInstances,
   useShifts,
   useSyncLogs,
+  useTasks,
   useWorkOrderWorkforce,
   useWorkingHours,
   useWorkingSummary,
@@ -62,11 +65,13 @@ import { PlantPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import {
   ActionBar,
+  DepartmentSelect,
   EmployeeLink,
   EmployeePicker,
   Empty,
   FormModal,
   PlantName,
+  ShiftPicker,
   Stat,
   WfBadge,
   dateTime,
@@ -384,6 +389,18 @@ const breaksText = (s: Shift) =>
 
 const SHIFT_FIELDS: FieldSpec[] = [
   { name: 'name', label: 'Name', kind: 'text', required: true },
+  {
+    name: 'department_id',
+    label: 'Department',
+    kind: 'custom',
+    render: (v, set) => (
+      <DepartmentSelect
+        value={(v as string) ?? null}
+        onChange={set}
+        placeholder="All departments"
+      />
+    ),
+  },
   { name: 'start_time', label: 'Starts', kind: 'time', required: true },
   {
     name: 'end_time',
@@ -509,6 +526,7 @@ function ShiftRegistry({ siteId, canManage }: { siteId: string; canManage: boole
                   start_time: editingShift.start_time,
                   end_time: editingShift.end_time,
                   color: editingShift.color ?? '',
+                  department_id: editingShift.department_id,
                   breaks_text: breaksText(editingShift),
                 }
               : {
@@ -523,6 +541,7 @@ function ShiftRegistry({ siteId, canManage }: { siteId: string; canManage: boole
               start_time: v.start_time,
               end_time: v.end_time,
               color: v.color,
+              department_id: v.department_id ?? null,
               breaks: parseBreaks(String(v.breaks_text ?? '')),
             };
             return editingShift
@@ -676,13 +695,7 @@ function PatternRegistry({ siteId, canManage }: { siteId: string; canManage: boo
               : { sequence: '' }
           }
           onSubmit={async (v) => {
-            let days;
-            try {
-              days = toDays(String(v.sequence ?? ''));
-            } catch (error) {
-              notifyError(describeError(error));
-              throw error;
-            }
+            const days = toDays(String(v.sequence ?? ''));
             const body = {
               name: v.name,
               description: v.description,
@@ -1070,10 +1083,20 @@ function EventsPanel({ siteId }: { siteId: string | null }) {
   );
 }
 
+const DEVICE_FIELDS: FieldSpec[] = [
+  { name: 'name', label: 'Name', kind: 'text', required: true },
+  { name: 'device_type', label: 'Type', kind: 'select', data: AttendanceDeviceType.options },
+  { name: 'manufacturer', label: 'Manufacturer', kind: 'text' },
+  { name: 'model', label: 'Model', kind: 'text' },
+  { name: 'serial_number', label: 'Serial number', kind: 'text' },
+  { name: 'location_description', label: 'Location', kind: 'text' },
+];
+
 function DevicesPanel({ siteId }: { siteId: string | null }) {
   const devices = useDevices(siteId);
   const { submit } = useRun();
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<AttendanceDevice | null>(null);
   return (
     <Stack>
       <Group>
@@ -1116,19 +1139,26 @@ function DevicesPanel({ siteId }: { siteId: string | null }) {
                   <WfBadge value={d.status} />
                 </Table.Td>
                 <Table.Td>
-                  <ActionBar
-                    actions={d.allowed_actions}
-                    onAction={(action, reason) =>
-                      submit(
-                        {
-                          path: `/attendance/devices/${d.id}/${action}`,
-                          body: { reason },
-                          version: d.version,
-                        },
-                        `Device ${label(action)}d`,
-                      )
-                    }
-                  />
+                  <Group gap="xs" wrap="nowrap">
+                    {d.status !== 'retired' && (
+                      <Button size="xs" variant="default" onClick={() => setEditing(d)}>
+                        Edit
+                      </Button>
+                    )}
+                    <ActionBar
+                      actions={d.allowed_actions}
+                      onAction={(action, reason) =>
+                        submit(
+                          {
+                            path: `/attendance/devices/${d.id}/${action}`,
+                            body: { reason },
+                            version: d.version,
+                          },
+                          `Device ${label(action)}d`,
+                        )
+                      }
+                    />
+                  </Group>
                 </Table.Td>
               </Table.Tr>
             ))}
@@ -1136,6 +1166,32 @@ function DevicesPanel({ siteId }: { siteId: string | null }) {
         </Table>
         {(devices.data ?? []).length === 0 && <Empty>No attendance devices registered.</Empty>}
       </QueryState>
+      {editing && (
+        <FormModal
+          title={`Edit ${editing.device_code}`}
+          fields={DEVICE_FIELDS}
+          initial={{
+            name: editing.name,
+            device_type: editing.device_type,
+            manufacturer: editing.manufacturer ?? '',
+            model: editing.model ?? '',
+            serial_number: editing.serial_number ?? '',
+            location_description: editing.location_description ?? '',
+          }}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/attendance/devices/${editing.id}`,
+                method: 'PATCH',
+                body: v,
+                version: editing.version,
+              },
+              'Device saved',
+            )
+          }
+          onClose={() => setEditing(null)}
+        />
+      )}
       {creating && (
         <FormModal
           title="Register attendance device"
@@ -1340,11 +1396,34 @@ function IntegrationsPanel() {
               kind: 'select',
               data: ['rest_api', 'webhook', 'file_import', 'device_gateway', 'hr_system'],
             },
+            {
+              name: 'configuration_text',
+              label: 'Configuration (JSON)',
+              kind: 'textarea',
+              description:
+                'Non-secret settings only, e.g. {"timezone": "Asia/Colombo", "field_map": {"badge": "card_no"}}. Passwords and tokens are refused.',
+            },
           ]}
-          initial={{ integration_type: 'rest_api' }}
+          initial={{ integration_type: 'rest_api', configuration_text: '{}' }}
           onSubmit={async (v) => {
+            const { configuration_text, ...rest } = v;
+            let configuration: unknown;
+            try {
+              configuration = JSON.parse(String(configuration_text ?? '{}') || '{}');
+              if (
+                typeof configuration !== 'object' ||
+                configuration === null ||
+                Array.isArray(configuration)
+              )
+                throw new Error('Configuration must be a JSON object');
+            } catch (error) {
+              throw new Error(
+                `Configuration: ${error instanceof Error ? error.message : 'invalid JSON'}`,
+                { cause: error },
+              );
+            }
             const created = await submit(
-              { path: '/attendance/integrations', body: v },
+              { path: '/attendance/integrations', body: { ...rest, configuration } },
               'Integration created',
             );
             setKey(created as AttendanceIntegrationWithKey);
@@ -1671,8 +1750,14 @@ export function AvailabilityPage() {
     to: toLocalInput(new Date(Date.now() + 8 * 3600_000)),
   });
   const [status, setStatus] = useState<string | null>(null);
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [shiftId, setShiftId] = useState<string | null>(null);
+  const [categoryKind, setCategoryKind] = useState<string | null>(null);
   const board = useAvailabilityBoard({
     siteId,
+    departmentId,
+    shiftId,
+    categoryKind,
     ...(mode === 'window'
       ? { from: fromLocalInput(win.from) ?? undefined, to: fromLocalInput(win.to) ?? undefined }
       : {}),
@@ -1727,6 +1812,22 @@ export function AvailabilityPage() {
                   />
                 </>
               )}
+              <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
+              <ShiftPicker
+                label="Shift"
+                placeholder="All shifts"
+                siteId={siteId}
+                value={shiftId}
+                onChange={setShiftId}
+              />
+              <Select
+                label="Category"
+                clearable
+                placeholder="All"
+                data={CategoryKind.options.map((c) => ({ value: c, label: label(c) }))}
+                value={categoryKind}
+                onChange={setCategoryKind}
+              />
             </Group>
             <Group gap="xs">
               <Badge
@@ -1826,6 +1927,7 @@ export function AvailabilityPage() {
                 rows={periods.data ?? []}
                 showEmployee
                 canDecide={access.canAny(P.availabilityApprove)}
+                canEdit={access.canAny('workforce.availability.manage')}
                 onAction={(p, action, reason) =>
                   submit(
                     {
@@ -2274,5 +2376,89 @@ function AssignWorkOrderModal({
         </Alert>
       )}
     </FormModal>
+  );
+}
+
+// ================================================================================================
+// Tasks (plant-wide)
+// ================================================================================================
+const TASK_STATUS_SETS = [
+  { value: 'planned,in_progress,paused', label: 'Open' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'paused', label: 'Paused' },
+  { value: 'planned', label: 'Planned' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+export function TasksPage() {
+  const access = useAccess();
+  const [siteId, setSiteId] = usePlant();
+  const [employeeId, setEmployeeId] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>('planned,in_progress,paused');
+  const [range, setRange] = useState({ from: isoDay(-1), to: isoDay(1) });
+  const tasks = useTasks({
+    siteId,
+    employeeId,
+    status,
+    from: fromLocalInput(`${range.from}T00:00`),
+    to: fromLocalInput(`${isoDay(1, new Date(`${range.to}T00:00:00`))}T00:00`),
+  });
+  const rows = tasks.data?.pages.flatMap((p) => p.items) ?? [];
+  const count = (s: string) => rows.filter((t) => t.status === s).length;
+  return (
+    <Stack>
+      <Title order={2}>Tasks</Title>
+      <Group align="flex-end">
+        <PlantPicker
+          label="Plant"
+          placeholder="All plants"
+          clearable
+          value={siteId}
+          onChange={setSiteId}
+        />
+        <EmployeePicker
+          label="Employee"
+          siteId={siteId}
+          value={employeeId}
+          onChange={setEmployeeId}
+        />
+        <Select
+          label="Status"
+          clearable
+          placeholder="Any"
+          data={TASK_STATUS_SETS}
+          value={status}
+          onChange={setStatus}
+        />
+        <DateRange
+          from={range.from}
+          to={range.to}
+          onChange={(from, to) => setRange({ from, to })}
+        />
+      </Group>
+      <SimpleGrid cols={{ base: 2, md: 4 }}>
+        <Stat label="In progress" value={count('in_progress')} color="violet" />
+        <Stat label="Paused" value={count('paused')} color="yellow.8" />
+        <Stat label="Planned" value={count('planned')} color="blue" />
+        <Stat
+          label="Worked"
+          value={hm(rows.reduce((a, t) => a + t.worked_minutes, 0))}
+          hint="shown tasks"
+        />
+      </SimpleGrid>
+      <QueryState isLoading={tasks.isLoading} error={tasks.error}>
+        <TaskTable rows={rows} can={access.can} showEmployee />
+        {tasks.hasNextPage && (
+          <Button
+            variant="default"
+            loading={tasks.isFetchingNextPage}
+            onClick={() => void tasks.fetchNextPage()}
+          >
+            Load more
+          </Button>
+        )}
+      </QueryState>
+    </Stack>
   );
 }

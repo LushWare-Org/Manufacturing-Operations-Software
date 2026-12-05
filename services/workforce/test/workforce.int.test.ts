@@ -17,6 +17,7 @@ import {
   AttendanceSyncLog,
   Employee,
   EmployeeAvailability,
+  EmployeeAvailabilityTimeline,
   EmployeeCertification,
   EmployeeIdentifier,
   EmployeePrivate,
@@ -818,6 +819,24 @@ describe('task assignments and labour time', () => {
   });
 });
 
+describe('concurrent assignment of one operator', () => {
+  it('lets exactly one of two simultaneous overlapping assignments through', async () => {
+    const e = await employee();
+    const orders = await Promise.all(Array.from({ length: 4 }, () => workOrder()));
+    // Four overlapping work orders, assigned to the same operator at the same moment.
+    const results = await Promise.all(
+      orders.map((wo) => post(`/work-orders/${wo}/assignments`, { employee_id: e.id })),
+    );
+    const created = results.filter((r) => r.status === 201);
+    expect(created).toHaveLength(1);
+    for (const r of results.filter((x) => x.status !== 201)) {
+      expect(r.body.code, JSON.stringify(r.body)).toBe('ASSIGNMENT_CONFLICT');
+    }
+    const tasks = ok(await get(`/employees/${e.id}/task-assignments`));
+    expect(tasks.filter((t: { status: string }) => t.status === 'planned')).toHaveLength(1);
+  });
+});
+
 describe('attendance ingestion', () => {
   it('authenticates API keys, deduplicates, matches identifiers and logs the sync', async () => {
     const e = await employee();
@@ -1267,6 +1286,15 @@ describe('contract conformance', () => {
       ['/attendance/devices', z.array(AttendanceDevice)],
       ['/attendance/integrations', z.array(AttendanceIntegration)],
       ['/attendance/sync-logs', z.array(AttendanceSyncLog)],
+      [
+        `/task-assignments?site_id=${w.plantA}&status=planned,in_progress,paused`,
+        page(TaskAssignment),
+      ],
+      [
+        `/employees/${e.id}/availability?from=2026-12-01T00:00:00Z&to=2026-12-15T00:00:00Z`,
+        EmployeeAvailabilityTimeline,
+      ],
+      [`/certifications?site_id=${w.plantA}&include_history=true`, z.array(EmployeeCertification)],
       [`/dashboard?site_id=${w.plantA}`, WorkforceDashboard],
     ];
     const problems: string[] = [];
@@ -1302,5 +1330,131 @@ describe('contract conformance', () => {
         `/me: ${mine.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`,
       );
     expect(problems).toEqual([]);
+  });
+});
+
+describe('edits used by the web', () => {
+  it('changes tasks, leave, requirements, devices, shifts, integrations and the photo reference', async () => {
+    const c = await catalogs();
+    const e = await employee();
+    const wo = await workOrder();
+    const task = ok(await post(`/work-orders/${wo}/assignments`, { employee_id: e.id }), 201);
+    const moved = ok(
+      await client.patch(
+        url(`/task-assignments/${task.id}`),
+        {
+          assignment_role: 'setup_technician',
+          responsibility: 'Set up the fixture',
+          planned_start_at: '2026-12-01T07:00:00Z',
+          planned_end_at: '2026-12-01T09:00:00Z',
+        },
+        ifMatch(task.version),
+      ),
+    );
+    expect(moved).toMatchObject({
+      assignment_role: 'setup_technician',
+      planned_start_at: '2026-12-01T07:00:00.000Z',
+    });
+
+    const leave = ok(
+      await post(`/employees/${e.id}/availability-periods`, {
+        availability_type: 'leave',
+        start_at: '2026-12-10T00:00:00Z',
+        end_at: '2026-12-12T00:00:00Z',
+      }),
+      201,
+    );
+    const changed = ok(
+      await client.patch(
+        url(`/availability-periods/${leave.id}`),
+        {
+          start_at: '2026-12-11T00:00:00Z',
+          end_at: '2026-12-13T00:00:00Z',
+          reason: 'Moved',
+        },
+        ifMatch(leave.version),
+      ),
+    );
+    expect(changed).toMatchObject({ start_at: '2026-12-11T00:00:00.000Z', reason: 'Moved' });
+
+    const req = ok(
+      await post('/requirements', {
+        site_id: w.plantA,
+        target_type: 'workstation',
+        target_id: w.ws,
+        requirement_type: 'skill',
+        skill_id: c.skill.id,
+        min_level_rank: 2,
+      }),
+      201,
+    );
+    const req2 = ok(
+      await client.patch(
+        url(`/requirements/${req.id}`),
+        { min_level_rank: 3, is_mandatory: false, notes: 'Advisory for now' },
+        ifMatch(req.version),
+      ),
+    );
+    expect(req2).toMatchObject({ min_level_rank: 3, is_mandatory: false });
+
+    const device = ok(
+      await post('/attendance/devices', {
+        site_id: w.plantA,
+        device_code: 'G1',
+        name: 'Gate',
+        device_type: 'rfid_reader',
+      }),
+      201,
+    );
+    const device2 = ok(
+      await client.patch(
+        url(`/attendance/devices/${device.id}`),
+        { name: 'North gate', location_description: 'Gate 1' },
+        ifMatch(device.version),
+      ),
+    );
+    expect(device2).toMatchObject({ name: 'North gate', location_description: 'Gate 1' });
+
+    const shift = ok(
+      await post('/shifts', {
+        site_id: w.plantA,
+        code: 'N',
+        name: 'Night',
+        start_time: '22:00',
+        end_time: '06:00',
+        department_id: w.dept,
+      }),
+      201,
+    );
+    expect(shift).toMatchObject({ department_id: w.dept, crosses_midnight: true });
+    const shift2 = ok(
+      await client.patch(
+        url(`/shifts/${shift.id}`),
+        { department_id: null },
+        ifMatch(shift.version),
+      ),
+    );
+    expect(shift2.department_id).toBeNull();
+
+    const integration = ok(
+      await post('/attendance/integrations', {
+        site_id: w.plantA,
+        code: 'hr',
+        name: 'HR',
+        configuration: { timezone: 'UTC', field_map: { badge: 'card_no' } },
+      }),
+      201,
+    );
+    expect(integration.configuration).toEqual({ timezone: 'UTC', field_map: { badge: 'card_no' } });
+
+    const photo = `document:${uuid7()}`;
+    const withPhoto = ok(
+      await client.patch(
+        url(`/employees/${e.id}`),
+        { profile_photo_path: photo },
+        ifMatch(e.version),
+      ),
+    );
+    expect(withPhoto.profile_photo_path).toBe(photo);
   });
 });

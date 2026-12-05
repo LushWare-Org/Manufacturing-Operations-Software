@@ -1,6 +1,7 @@
 /** Tables shared by the employee page and the workforce operations screens. */
 import { useState, type ReactNode } from 'react';
-import { Button, Group, Table, Text } from '@mantine/core';
+import { AssignmentRole } from '@mom/contracts';
+import { Button, Group, Modal, Table, Text } from '@mantine/core';
 import type {
   AttendanceRecord,
   TaskAssignment,
@@ -17,8 +18,10 @@ import {
   hm,
   label,
   time,
+  toLocalInput,
   useRun,
 } from './WorkforceParts';
+import { useTimeLogs } from '../api/workforce';
 
 const TASK_UPDATE = 'workforce.task_assignment.update';
 const TASK_CANCEL = 'workforce.task_assignment.cancel';
@@ -86,11 +89,14 @@ export function WorkingHoursTable({
 export function PeriodsTable({
   rows,
   canDecide,
+  canEdit = false,
   showEmployee = false,
   onAction,
 }: {
   rows: WorkforceAvailabilityPeriod[];
   canDecide: boolean;
+  /** workforce.availability.manage: change dates / reason of requested or approved periods. */
+  canEdit?: boolean;
   showEmployee?: boolean;
   onAction: (
     p: WorkforceAvailabilityPeriod,
@@ -98,43 +104,83 @@ export function PeriodsTable({
     reason: string | null,
   ) => Promise<unknown>;
 }) {
+  const { submit } = useRun();
+  const [editing, setEditing] = useState<WorkforceAvailabilityPeriod | null>(null);
   if (rows.length === 0) return <Empty>No availability periods.</Empty>;
   return (
-    <Table striped>
-      <Table.Thead>
-        <Table.Tr>
-          {showEmployee && <Table.Th>Employee</Table.Th>}
-          <Table.Th>Type</Table.Th>
-          <Table.Th>From</Table.Th>
-          <Table.Th>Until</Table.Th>
-          <Table.Th>Reason</Table.Th>
-          <Table.Th>Source</Table.Th>
-          <Table.Th>Approval</Table.Th>
-          <Table.Th />
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {rows.map((p) => (
-          <Table.Tr key={p.id}>
-            {showEmployee && <Table.Td>{p.employee.display_name}</Table.Td>}
-            <Table.Td>{label(p.availability_type)}</Table.Td>
-            <Table.Td>{dateTime(p.start_at)}</Table.Td>
-            <Table.Td>{dateTime(p.end_at)}</Table.Td>
-            <Table.Td>{p.reason ?? '–'}</Table.Td>
-            <Table.Td>{label(p.source_type)}</Table.Td>
-            <Table.Td>
-              <WfBadge value={p.approval_status} />
-            </Table.Td>
-            <Table.Td>
-              <ActionBar
-                actions={p.allowed_actions.filter((a) => a === 'cancel' || canDecide)}
-                onAction={(action, reason) => onAction(p, action, reason)}
-              />
-            </Table.Td>
+    <>
+      <Table striped>
+        <Table.Thead>
+          <Table.Tr>
+            {showEmployee && <Table.Th>Employee</Table.Th>}
+            <Table.Th>Type</Table.Th>
+            <Table.Th>From</Table.Th>
+            <Table.Th>Until</Table.Th>
+            <Table.Th>Reason</Table.Th>
+            <Table.Th>Source</Table.Th>
+            <Table.Th>Approval</Table.Th>
+            <Table.Th />
           </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((p) => (
+            <Table.Tr key={p.id}>
+              {showEmployee && <Table.Td>{p.employee.display_name}</Table.Td>}
+              <Table.Td>{label(p.availability_type)}</Table.Td>
+              <Table.Td>{dateTime(p.start_at)}</Table.Td>
+              <Table.Td>{dateTime(p.end_at)}</Table.Td>
+              <Table.Td>{p.reason ?? '–'}</Table.Td>
+              <Table.Td>{label(p.source_type)}</Table.Td>
+              <Table.Td>
+                <WfBadge value={p.approval_status} />
+              </Table.Td>
+              <Table.Td>
+                <Group gap={4} wrap="nowrap">
+                  {canEdit && ['requested', 'approved'].includes(p.approval_status) && (
+                    <Button size="xs" variant="default" onClick={() => setEditing(p)}>
+                      Edit
+                    </Button>
+                  )}
+                  <ActionBar
+                    actions={p.allowed_actions.filter((a) => a === 'cancel' || canDecide)}
+                    onAction={(action, reason) => onAction(p, action, reason)}
+                  />
+                </Group>
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {editing && (
+        <FormModal
+          title={`Change ${label(editing.availability_type)}`}
+          fields={[
+            { name: 'start_at', label: 'From', kind: 'datetime', required: true },
+            { name: 'end_at', label: 'Until', kind: 'datetime', required: true },
+            { name: 'reason', label: 'Reason', kind: 'text' },
+            { name: 'is_planned', label: 'Planned (requested in advance)', kind: 'switch' },
+          ]}
+          initial={{
+            start_at: toLocalInput(editing.start_at),
+            end_at: toLocalInput(editing.end_at),
+            reason: editing.reason ?? '',
+            is_planned: editing.is_planned,
+          }}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/availability-periods/${editing.id}`,
+                method: 'PATCH',
+                body: v,
+                version: editing.version,
+              },
+              'Period changed',
+            )
+          }
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </>
   );
 }
 
@@ -150,6 +196,8 @@ export function TaskTable({
 }) {
   const { submit } = useRun();
   const [reassigning, setReassigning] = useState<TaskAssignment | null>(null);
+  const [editing, setEditing] = useState<TaskAssignment | null>(null);
+  const [logOf, setLogOf] = useState<TaskAssignment | null>(null);
   if (rows.length === 0) return <Empty>No task assignments.</Empty>;
   return (
     <>
@@ -229,6 +277,16 @@ export function TaskTable({
                           Reassign
                         </Button>
                       )}
+                      {can(TASK_UPDATE, t.site_id) && ['planned', 'paused'].includes(t.status) && (
+                        <Button size="xs" variant="default" onClick={() => setEditing(t)}>
+                          Edit
+                        </Button>
+                      )}
+                      {(t.actual_start_at || t.worked_minutes > 0) && (
+                        <Button size="xs" variant="subtle" onClick={() => setLogOf(t)}>
+                          Time log
+                        </Button>
+                      )}
                     </Group>
                   </Table.Td>
                 </Table.Tr>
@@ -271,7 +329,93 @@ export function TaskTable({
           onClose={() => setReassigning(null)}
         />
       )}
+      {editing && (
+        <FormModal
+          title="Change task assignment"
+          fields={[
+            {
+              name: 'assignment_role',
+              label: 'Role',
+              kind: 'select',
+              data: AssignmentRole.options,
+            },
+            { name: 'responsibility', label: 'Responsibility', kind: 'text' },
+            { name: 'planned_start_at', label: 'Planned start', kind: 'datetime', required: true },
+            { name: 'planned_end_at', label: 'Planned end', kind: 'datetime', required: true },
+          ]}
+          initial={{
+            assignment_role: editing.assignment_role,
+            responsibility: editing.responsibility ?? '',
+            planned_start_at: toLocalInput(editing.planned_start_at),
+            planned_end_at: toLocalInput(editing.planned_end_at),
+          }}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/task-assignments/${editing.id}`,
+                method: 'PATCH',
+                body: v,
+                version: editing.version,
+              },
+              'Task changed',
+            )
+          }
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {logOf && <TimeLogModal task={logOf} onClose={() => setLogOf(null)} />}
     </>
+  );
+}
+
+/** Start/pause segments behind a task's worked minutes. */
+function TimeLogModal({ task, onClose }: { task: TaskAssignment; onClose: () => void }) {
+  const logs = useTimeLogs(task.id);
+  const rows = logs.data ?? [];
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      centered
+      size="lg"
+      title={`Time log · ${task.work_order?.work_order_number ?? task.external_reference ?? label(task.task_source)} · ${task.employee.display_name}`}
+    >
+      {logs.isLoading ? (
+        <Text size="sm">Loading…</Text>
+      ) : rows.length === 0 ? (
+        <Empty>No labour time recorded.</Empty>
+      ) : (
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Started</Table.Th>
+              <Table.Th>Ended</Table.Th>
+              <Table.Th>Minutes</Table.Th>
+              <Table.Th>Source</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {rows.map((l) => (
+              <Table.Tr key={l.id}>
+                <Table.Td>{dateTime(l.started_at)}</Table.Td>
+                <Table.Td>
+                  {l.ended_at ? time(l.ended_at) : <WfBadge value="in_progress" size="xs" />}
+                </Table.Td>
+                <Table.Td>{hm(l.minutes)}</Table.Td>
+                <Table.Td>{label(l.source)}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+          <Table.Tfoot>
+            <Table.Tr>
+              <Table.Th colSpan={2}>Total</Table.Th>
+              <Table.Th>{hm(task.worked_minutes)}</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Tfoot>
+        </Table>
+      )}
+    </Modal>
   );
 }
 

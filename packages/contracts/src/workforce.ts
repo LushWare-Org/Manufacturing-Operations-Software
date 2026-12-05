@@ -1163,6 +1163,15 @@ export const EmployeeAvailability = z.object({
   segments: z.array(AvailabilitySegment),
 });
 export type EmployeeAvailability = z.infer<typeof EmployeeAvailability>;
+/** One employee's availability over a window (default: the next 7 days). */
+export const EmployeeAvailabilityTimeline = EmployeeAvailability.omit({
+  employee: true,
+  site_id: true,
+  department_id: true,
+  category_kind: true,
+}).extend({ employee_id: Uuid, from: z.string(), to: z.string() });
+export type EmployeeAvailabilityTimeline = z.infer<typeof EmployeeAvailabilityTimeline>;
+
 export const WorkforceAvailabilityQuery = z.object({
   site_id: Uuid.optional(),
   department_id: Uuid.optional(),

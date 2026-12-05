@@ -266,6 +266,7 @@ const workforceRoutes = [
     () => import('./pages/WorkforcePages'),
     'WorkforceSettingsPage',
   ),
+  machinePage('/workforce/tasks', () => import('./pages/WorkforceOpsPages'), 'TasksPage'),
   machinePage('/workforce/me', () => import('./pages/WorkforcePages'), 'MyWorkPage'),
 ] as const;
 

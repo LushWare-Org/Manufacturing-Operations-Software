@@ -723,7 +723,7 @@ Status as of 2026-12-06. Nothing is committed yet; all changes are in the workin
 | Production | Work orders publish compacted state. The workforce consumer closes open task assignments when a work order completes or is cancelled. |
 | Platform Core | Migration `0005-workforce-permissions` adds 35 permissions and role grants. Role templates gain workforce access, and there is a new `shift_supervisor` template. Attendance ingest is granted to no role, only to integration keys. |
 | Infrastructure | Postgres init, Supabase bootstrap, Kong route, Vite proxy, docker-compose (migrate, api, relay, consumers, maintenance), CI image matrix, ESLint service boundaries and the e2e shared-database test. |
-| Web | The pages are listed in §9.1.1. Navigation has ten Workforce entries, each gated by permission. Routes are lazy-loaded. |
+| Web | The pages are listed in §9.1.1. Navigation has eleven Workforce entries, each gated by permission. Routes are lazy-loaded. |
 
 #### 9.1.1 Web pages
 
@@ -731,13 +731,14 @@ Status as of 2026-12-06. Nothing is committed yet; all changes are in the workin
 |---|---|
 | `/workforce` | Dashboard |
 | `/workforce/employees` | Registry, with a register dialog |
-| `/workforce/employees/$employeeId` | Employee detail: overview, employment, skills, certifications, shifts, hours, availability, workstations, tasks, attendance, history |
-| `/workforce/qualifications` | Skill matrix, certificate expiry, requirements |
+| `/workforce/employees/$employeeId` | Employee detail: overview, employment, skills, certifications, shifts, hours, availability, workstations, tasks, attendance, documents, history |
+| `/workforce/qualifications` | Skill matrix, all certificates (type, validity, history filters), certificate expiry, requirements (create, edit, activate) |
 | `/workforce/shifts` | Week roster, shifts with breaks, rotation patterns, instance generation |
 | `/workforce/attendance` | Daily records, clock events with manual entry and correction (add, void, match), devices, integrations (key shown once), sync logs |
 | `/workforce/working-hours` | Records, approval, a request for a four-eyes adjustment, day/week/month summary, adjustment queue |
-| `/workforce/availability` | Board for now or a time window, leave approvals |
+| `/workforce/availability` | Board for now or a time window, filtered by department, shift and category; leave approvals and edits |
 | `/workforce/assignments` | Work-order workforce (requirements, coverage, a qualification check of candidates, assign) and workstation assignments |
+| `/workforce/tasks` | Plant-wide task assignments: status, employee and date filters, edit, reassign, time log |
 | `/workforce/settings` | Catalogs, proficiency scales, working-time policies |
 | `/workforce/me` | Operator view: today's shift, clock in/out (when the policy allows), tasks with Start/Pause/Complete, recent attendance, hours this week |
 
@@ -748,13 +749,14 @@ Typecheck passes (10 of 10 turbo tasks). ESLint is clean across the workspace. `
 | Suite | Result |
 |---|---|
 | workforce unit (`domain.test.ts`) | 16 passed |
-| workforce integration (`workforce.int.test.ts`, real PostgreSQL) | 14 passed |
+| workforce integration (`workforce.int.test.ts`, real PostgreSQL) | 16 passed |
 | organization | 39 passed (includes the new workforce permission test) |
 | production | 10 passed |
 | service-kit | 28 passed |
-| e2e (shared database, schemas, cross-schema denial) | 6 passed |
+| e2e (shared database, schemas, cross-schema denial, Kafka reference and production flows) | 6 passed |
 | web unit | 8 passed |
-| resources, product-definition | **Not re-run at the end.** Docker Desktop stopped (Postgres :5433 refused connections) before these suites ran. Neither service's code was changed in this module. |
+| resources | 35 passed |
+| product-definition | 46 passed |
 
 The integration tests cover:
 - schema drift;
@@ -767,13 +769,14 @@ The integration tests cover:
 - working time: overtime and the four-eyes adjustment (self-approval refused);
 - availability: approved leave blocks assignment, overlapping leave is refused;
 - task assignments: start/pause/complete, one running log per employee, overlapping assignments refused, work-order completion closes assignments, outbox events;
+- **concurrent assignment of one operator:** four overlapping work-order assignments sent in parallel; exactly one is created and the rest get `ASSIGNMENT_CONFLICT` (stable over repeated runs);
 - ingestion: API key, deduplication, unmatched and invalid events, wrong key or tenant refused, revocation;
 - self-service and the policy gate on self clock-in;
 - the dashboard;
 - idempotent replay;
 - maintenance: certificate expiry published once, skill lapse.
 
-A **contract-conformance test** parses every response the web reads (41 endpoints plus `/qualified-employees` and `/me`) with its `@mom/contracts` schema. It also fails if a fixture leaves an endpoint returning nothing, so every endpoint is checked with real data.
+A **contract-conformance test** parses every response the web reads (44 endpoints plus `/qualified-employees` and `/me`) with its `@mom/contracts` schema. It also fails if a fixture leaves an endpoint returning nothing, so every endpoint is checked with real data.
 
 ### 9.3 Defects found and fixed during testing
 
@@ -787,9 +790,38 @@ Other fixes:
 - **Approving working time and adjustments:** these records have no version column, so their approval no longer requires If-Match. They are guarded by status under a row lock instead.
 - **Schema drift check:** the service-kit check now normalises `time without time zone`.
 
-### 9.4 Known gaps and follow-ups
+### 9.4 Follow-up changes
 
-- **Concurrent assignment:** two simultaneous assignments of one operator are not tested as a real race. Sequential overlaps are tested. The database exclusion and locking that guard the race are in place, but no test runs two transactions in parallel.
-- **Documents tab:** the planned Documents tab on the employee page is not built. Certificates already store a `document_id`, but the UI does not yet attach documents.
-- **Browser testing:** the web screens are checked by the typecheck, the build and the conformance test. Nobody has clicked through them in a browser yet.
-- **Requirement targets:** for machine, machine category, operation and work-order targets, the form takes a typed id. Only workstations and work centers have pickers.
+- **Documents tab** on the employee page. It uses a new shared `components/AttachedDocuments.tsx`, extracted from the machine page, which now uses the same component. Documents attach to `entity_type = employee`. The tab warns that anyone with document access in the plant can open them, so private HR papers should not be stored there.
+- **Requirement targets:** every target type now has a picker. Machines and machine categories come from the resources service. Work orders and operations come from the plant's open work orders.
+
+### 9.5 Completion pass
+
+Every workforce feature the server offers now has a screen:
+
+| Gap | Now |
+|---|---|
+| Edit a task assignment | Edit dialog on planned or paused tasks (role, responsibility, planned window) |
+| Plant-wide task list | `/workforce/tasks`, with paging and counts |
+| Task time logs | "Time log" dialog listing the start/pause segments and the total |
+| Edit leave or absence | Edit on requested or approved periods (employee page and availability page) |
+| Edit a requirement | Minimum level, quantity, role, mandatory flag, notes |
+| Edit an attendance device | Name, type, manufacturer, model, serial number, location |
+| Shift department | A field on the shift dialog |
+| Integration configuration | A JSON field on create. It must be an object; the server refuses secrets. |
+| Employee photo | Uploaded to the document store (type `image`, attached to the employee). The employee keeps `profile_photo_path = document:<id>`, and the avatar is shown through a signed link (`components/EmployeePhoto.tsx`). |
+| Availability board filters | Department, shift and category |
+| Personal availability timeline | A 7-day bar plus segment list on the employee's Availability tab. It is served by `GET /employees/:id/availability`, which has a new `EmployeeAvailabilityTimeline` contract. |
+| Certificate list | An "All certificates" tab on Qualifications |
+| Certificate scan | The record and renew dialogs pick a document attached to the employee; the certificates table links to it |
+
+The conformance test now also covers the task list, the employee timeline and the certificate list. A new integration test, "edits used by the web", runs every edit these dialogs send:
+- task, leave period, requirement and device changes;
+- shift department set and cleared;
+- integration configuration;
+- the photo reference.
+
+### 9.6 Known gaps
+
+- **Browser testing:** the web screens are checked by the typecheck, the build and the conformance and edit tests. Nobody has clicked through them in a browser yet.
+- **Photo visibility:** employee photos are documents, so the avatar only shows for users with document read access. Others see initials.

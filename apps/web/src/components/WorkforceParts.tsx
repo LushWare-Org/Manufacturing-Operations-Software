@@ -21,6 +21,7 @@ import { useNavigate } from '@tanstack/react-router';
 import type { EmployeeSummary, WorkforceCatalogKind } from '@mom/contracts';
 import { describeError } from '../api/client';
 import { useSites } from '../api/hooks';
+import { useDepartments } from '../api/platform';
 import {
   useCatalog,
   useEmployees,
@@ -89,6 +90,8 @@ const COLORS: Record<string, string> = {
 };
 
 export const label = (value: string) => value.replaceAll('_', ' ');
+/** Mantine colour of a workforce status (same as its badge). */
+export const statusColor = (value: string) => COLORS[value] ?? 'gray';
 
 export function WfBadge({
   value,
@@ -542,6 +545,33 @@ export function PatternPicker({ siteId, ...props }: PickerProps & { siteId?: str
           value: p.id,
           label: `${p.code} · ${p.name} (${p.cycle_length_days} days)`,
         }))}
+    />
+  );
+}
+
+export function DepartmentSelect({
+  value,
+  onChange,
+  label: title = 'Department',
+  placeholder = 'All departments',
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  label?: string;
+  placeholder?: string;
+}) {
+  const departments = useDepartments();
+  return (
+    <Select
+      label={title}
+      placeholder={placeholder}
+      clearable
+      searchable
+      data={(departments.data ?? [])
+        .filter((d) => d.status === 'active')
+        .map((d) => ({ value: d.id, label: `${d.code} · ${d.name}` }))}
+      value={value}
+      onChange={onChange}
     />
   );
 }

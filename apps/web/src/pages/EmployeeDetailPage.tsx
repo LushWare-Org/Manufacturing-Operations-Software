@@ -16,6 +16,7 @@ import {
   Tabs,
   Text,
   Title,
+  Tooltip,
 } from '@mantine/core';
 import {
   AssessmentMethod,
@@ -35,6 +36,7 @@ import {
   useAssessments,
   useAttendance,
   useEmployee,
+  useEmployeeAvailability,
   useEmployeeCertifications,
   useEmployeeHistory,
   useEmployeePrivate,
@@ -49,6 +51,12 @@ import {
   useShiftAssignments,
   useWorkingHours,
 } from '../api/workforce';
+import {
+  AttachedDocumentPicker,
+  AttachedDocuments,
+  DocumentLink,
+} from '../components/AttachedDocuments';
+import { EmployeeAvatar, EmployeePhotoUpload } from '../components/EmployeePhoto';
 import { HistoryTable } from '../components/HistoryTable';
 import { PlantPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
@@ -67,6 +75,7 @@ import {
   hm,
   isoDay,
   label,
+  statusColor,
   time,
   toLocalInput,
   useRun,
@@ -96,6 +105,7 @@ const P = {
   taskCancel: 'workforce.task_assignment.cancel',
   attendance: 'workforce.attendance.read',
   workingTime: 'workforce.working_time.read',
+  documents: 'organization.document.read',
 } as const;
 
 type Modal =
@@ -133,20 +143,27 @@ function EmployeeView({ employee: e }: { employee: Employee }) {
   return (
     <Stack>
       <Group justify="space-between" align="flex-start">
-        <div>
-          <Group gap="sm">
-            <Title order={2}>{e.display_name}</Title>
-            <WfBadge value={e.employment_status} size="lg" />
-          </Group>
-          <Text c="dimmed">
-            <Text span ff="monospace">
-              {e.employee_number}
+        <Group align="flex-start">
+          {can(P.update) && access.can('organization.document.create', e.primary_site_id) ? (
+            <EmployeePhotoUpload employee={e} />
+          ) : (
+            <EmployeeAvatar employee={e} />
+          )}
+          <div>
+            <Group gap="sm">
+              <Title order={2}>{e.display_name}</Title>
+              <WfBadge value={e.employment_status} size="lg" />
+            </Group>
+            <Text c="dimmed">
+              <Text span ff="monospace">
+                {e.employee_number}
+              </Text>
+              {e.job_title && ` · ${e.job_title.name}`}
+              {e.department && ` · ${e.department.name}`}
+              {` · ${label(e.employment_type)}`}
             </Text>
-            {e.job_title && ` · ${e.job_title.name}`}
-            {e.department && ` · ${e.department.name}`}
-            {` · ${label(e.employment_type)}`}
-          </Text>
-        </div>
+          </div>
+        </Group>
         <Group>
           {can(P.update) && (
             <Button variant="default" onClick={() => setModal('edit')}>
@@ -180,6 +197,7 @@ function EmployeeView({ employee: e }: { employee: Employee }) {
           <Tabs.Tab value="workstations">Workstations</Tabs.Tab>
           <Tabs.Tab value="tasks">Tasks</Tabs.Tab>
           {can(P.attendance) && <Tabs.Tab value="attendance">Attendance</Tabs.Tab>}
+          {can(P.documents) && <Tabs.Tab value="documents">Documents</Tabs.Tab>}
           {can(P.history) && <Tabs.Tab value="history">History</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="overview" pt="md">
@@ -214,6 +232,16 @@ function EmployeeView({ employee: e }: { employee: Employee }) {
         </Tabs.Panel>
         <Tabs.Panel value="attendance" pt="md">
           <AttendanceTab employee={e} />
+        </Tabs.Panel>
+        <Tabs.Panel value="documents" pt="md">
+          <AttachedDocuments
+            entityType="employee"
+            entityId={e.id}
+            siteId={e.primary_site_id}
+            metadata={{ employee_number: e.employee_number }}
+            defaultType="certificate"
+            hint="Certificates, training records and work instructions for this employee. Everyone with document access in the plant can open them: keep private HR papers out of here."
+          />
         </Tabs.Panel>
         <Tabs.Panel value="history" pt="md">
           <HistoryTab employee={e} />
@@ -362,7 +390,7 @@ function EmployeeView({ employee: e }: { employee: Employee }) {
                 />
               ),
             },
-            ...CERTIFICATE_FIELDS,
+            ...certificateFields(e.id),
           ]}
           initial={{ issued_on: isoDay() }}
           onSubmit={(v) =>
@@ -511,7 +539,7 @@ function EmployeeView({ employee: e }: { employee: Employee }) {
   );
 }
 
-const CERTIFICATE_FIELDS: FieldSpec[] = [
+const certificateFields = (employeeId: string): FieldSpec[] => [
   { name: 'certificate_number', label: 'Certificate number', kind: 'text' },
   { name: 'issued_by', label: 'Issued by', kind: 'text' },
   { name: 'issued_on', label: 'Issued on', kind: 'date', required: true },
@@ -520,6 +548,22 @@ const CERTIFICATE_FIELDS: FieldSpec[] = [
     label: 'Expires on',
     kind: 'date',
     description: "Default: the type's validity",
+  },
+  {
+    name: 'document_id',
+    label: 'Scanned certificate',
+    kind: 'custom',
+    render: (v, set, error) => (
+      <AttachedDocumentPicker
+        label="Scanned certificate"
+        description="A document attached to this employee (Documents tab)"
+        entityType="employee"
+        entityId={employeeId}
+        value={(v as string) ?? null}
+        onChange={set}
+        error={error}
+      />
+    ),
   },
   { name: 'notes', label: 'Notes', kind: 'textarea' },
 ];
@@ -1176,7 +1220,14 @@ function CertificationsTab({
               {(certs.data ?? []).map((c) => (
                 <Table.Tr key={c.id}>
                   <Table.Td>{c.certification_type.name}</Table.Td>
-                  <Table.Td>{c.certificate_number ?? '–'}</Table.Td>
+                  <Table.Td>
+                    {c.certificate_number ?? '–'}
+                    {c.document_id && (
+                      <Text size="xs">
+                        <DocumentLink documentId={c.document_id}>Scan</DocumentLink>
+                      </Text>
+                    )}
+                  </Table.Td>
                   <Table.Td>
                     {c.issued_on}
                     {c.issued_by && (
@@ -1224,7 +1275,7 @@ function CertificationsTab({
       {renewing && (
         <FormModal
           title={`Renew ${renewing.certification_type.name}`}
-          fields={CERTIFICATE_FIELDS}
+          fields={certificateFields(e.id)}
           initial={{ issued_on: isoDay(), issued_by: renewing.issued_by ?? '' }}
           onSubmit={(v) =>
             submit(
@@ -1505,32 +1556,114 @@ function AvailabilityTab({
   const periods = usePeriods({ employeeId: e.id });
   const { submit } = useRun();
   return (
-    <Card withBorder>
-      <SectionHeader
-        title="Leave, absence, training and restrictions"
-        action={
-          can(P.availabilityManage) && (
-            <Button size="xs" onClick={() => open('period')}>
-              Add period
-            </Button>
-          )
-        }
-      />
-      <QueryState isLoading={periods.isLoading} error={periods.error}>
-        <PeriodsTable
-          rows={periods.data ?? []}
-          canDecide={can(P.availabilityApprove)}
-          onAction={(p, action, reason) =>
-            submit(
-              {
-                path: `/availability-periods/${p.id}/${action}`,
-                body: { reason },
-                version: p.version,
-              },
-              `Period: ${label(action)}`,
+    <Stack>
+      <AvailabilityTimeline employee={e} />
+      <Card withBorder>
+        <SectionHeader
+          title="Leave, absence, training and restrictions"
+          action={
+            can(P.availabilityManage) && (
+              <Button size="xs" onClick={() => open('period')}>
+                Add period
+              </Button>
             )
           }
         />
+        <QueryState isLoading={periods.isLoading} error={periods.error}>
+          <PeriodsTable
+            rows={periods.data ?? []}
+            canDecide={can(P.availabilityApprove)}
+            canEdit={can(P.availabilityManage)}
+            onAction={(p, action, reason) =>
+              submit(
+                {
+                  path: `/availability-periods/${p.id}/${action}`,
+                  body: { reason },
+                  version: p.version,
+                },
+                `Period: ${label(action)}`,
+              )
+            }
+          />
+        </QueryState>
+      </Card>
+    </Stack>
+  );
+}
+
+/** The next 7 days for one employee: shifts, leave, tasks and free time as one bar. */
+function AvailabilityTimeline({ employee: e }: { employee: Employee }) {
+  const [from] = useState(() => new Date().toISOString());
+  const [to] = useState(() => new Date(Date.now() + 7 * 86_400_000).toISOString());
+  const timeline = useEmployeeAvailability(e.id, from, to);
+  const t = timeline.data;
+  const start = new Date(from).getTime();
+  const span = new Date(to).getTime() - start;
+  return (
+    <Card withBorder>
+      <SectionHeader title="Next 7 days" />
+      <QueryState isLoading={timeline.isLoading} error={timeline.error}>
+        {t && (
+          <Stack gap="xs">
+            <Group gap="md">
+              <Text size="sm">
+                Now: <WfBadge value={t.status} />
+              </Text>
+              {t.current_shift && (
+                <Text size="sm">
+                  Shift {t.current_shift.shift_code} {time(t.current_shift.starts_at)}–
+                  {time(t.current_shift.ends_at)}
+                </Text>
+              )}
+              <Text size="sm">Available {hm(t.available_minutes)} in this window</Text>
+            </Group>
+            <div style={{ display: 'flex', height: 18, borderRadius: 4, overflow: 'hidden' }}>
+              {t.segments.map((s, i) => {
+                const width =
+                  ((new Date(s.end_at).getTime() - new Date(s.start_at).getTime()) / span) * 100;
+                return (
+                  <Tooltip
+                    key={i}
+                    label={`${label(s.status)} · ${dateTime(s.start_at)} – ${dateTime(s.end_at)}${s.reference ? ` · ${s.reference}` : ''}`}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.max(width, 0.3)}%`,
+                        background: `var(--mantine-color-${statusColor(s.status)}-${s.status === 'off_shift' ? 2 : 5})`,
+                      }}
+                    />
+                  </Tooltip>
+                );
+              })}
+            </div>
+            <Group justify="space-between">
+              {Array.from({ length: 8 }, (_, d) => (
+                <Text key={d} size="xs" c="dimmed">
+                  {new Date(start + d * 86_400_000).toLocaleDateString(undefined, {
+                    weekday: 'short',
+                  })}
+                </Text>
+              ))}
+            </Group>
+            <Table>
+              <Table.Tbody>
+                {t.segments
+                  .filter((s) => s.status !== 'off_shift')
+                  .map((s, i) => (
+                    <Table.Tr key={i}>
+                      <Table.Td>
+                        <WfBadge value={s.status} size="xs" />
+                      </Table.Td>
+                      <Table.Td>
+                        {dateTime(s.start_at)} – {dateTime(s.end_at)}
+                      </Table.Td>
+                      <Table.Td>{s.reference ?? ''}</Table.Td>
+                    </Table.Tr>
+                  ))}
+              </Table.Tbody>
+            </Table>
+          </Stack>
+        )}
       </QueryState>
     </Card>
   );

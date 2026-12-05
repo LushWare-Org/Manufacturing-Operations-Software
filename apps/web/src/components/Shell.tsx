@@ -167,6 +167,12 @@ const NAV = [
     permission: 'workforce.task_assignment.read',
   },
   {
+    to: '/workforce/tasks',
+    label: 'Tasks',
+    hint: 'Who works on what',
+    permission: 'workforce.task_assignment.read',
+  },
+  {
     to: '/workforce/settings',
     label: 'Workforce settings',
     hint: 'Catalogs, policies',

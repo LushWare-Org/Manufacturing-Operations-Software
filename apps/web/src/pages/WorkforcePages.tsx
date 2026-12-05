@@ -14,6 +14,7 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Table,
   Tabs,
   Text,
@@ -24,6 +25,7 @@ import {
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   CategoryKind,
+  CertificationValidity,
   EmploymentStatus,
   EmploymentType,
   OvertimeBasis,
@@ -34,14 +36,17 @@ import {
   type TaskAssignment,
   type WorkforceCatalogEntry,
   type WorkforceCatalogKind,
+  type WorkforceRequirement,
   type WorkingTimePolicy,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
-import { useDepartments } from '../api/platform';
+import { useMachineCategories, useMachines } from '../api/machines';
+import { useWorkOrders } from '../api/production';
 import { useSession } from '../api/session';
 import {
   CATALOG_PATHS,
   useCatalog,
+  useCertifications,
   useEmployees,
   useExpiringCertifications,
   useMyWork,
@@ -56,6 +61,7 @@ import {
   ActionBar,
   CatalogPicker,
   EmployeeLink,
+  DepartmentSelect,
   Empty,
   FormModal,
   PlantName,
@@ -81,33 +87,6 @@ const P = {
 function usePlantFilter() {
   const session = useSession();
   return useState<string | null>(session.siteId || null);
-}
-
-function DepartmentSelect({
-  value,
-  onChange,
-  label: title = 'Department',
-  placeholder = 'All departments',
-}: {
-  value: string | null;
-  onChange: (v: string | null) => void;
-  label?: string;
-  placeholder?: string;
-}) {
-  const departments = useDepartments();
-  return (
-    <Select
-      label={title}
-      placeholder={placeholder}
-      clearable
-      searchable
-      data={(departments.data ?? [])
-        .filter((d) => d.status === 'active')
-        .map((d) => ({ value: d.id, label: `${d.code} · ${d.name}` }))}
-      value={value}
-      onChange={onChange}
-    />
-  );
 }
 
 // -- dashboard -----------------------------------------------------------------------------------
@@ -517,11 +496,15 @@ export function QualificationsPage() {
       <Tabs defaultValue="matrix" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="matrix">Skill matrix</Tabs.Tab>
+          <Tabs.Tab value="certificates">All certificates</Tabs.Tab>
           <Tabs.Tab value="expiry">Certificate expiry</Tabs.Tab>
           <Tabs.Tab value="requirements">Requirements</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="matrix" pt="md">
           <SkillMatrixPanel />
+        </Tabs.Panel>
+        <Tabs.Panel value="certificates" pt="md">
+          <CertificatesPanel />
         </Tabs.Panel>
         <Tabs.Panel value="expiry" pt="md">
           <ExpiryPanel />
@@ -620,6 +603,92 @@ function SkillMatrixPanel() {
           </Table.ScrollContainer>
         ) : (
           <Empty>No employees or skills for these filters.</Empty>
+        )}
+      </QueryState>
+    </Stack>
+  );
+}
+
+function CertificatesPanel() {
+  const [siteId, setSiteId] = usePlantFilter();
+  const [typeId, setTypeId] = useState<string | null>(null);
+  const [validity, setValidity] = useState<string | null>(null);
+  const [history, setHistory] = useState(false);
+  const certs = useCertifications({ siteId, typeId, validity, history });
+  const rows = certs.data ?? [];
+  return (
+    <Stack>
+      <Group align="flex-end">
+        <PlantPicker
+          label="Plant"
+          placeholder="All plants"
+          clearable
+          value={siteId}
+          onChange={setSiteId}
+        />
+        <CatalogPicker
+          kind="certification_type"
+          label="Certificate type"
+          placeholder="All types"
+          value={typeId}
+          onChange={setTypeId}
+        />
+        <Select
+          label="Validity"
+          clearable
+          placeholder="Any"
+          data={CertificationValidity.options.map((v) => ({ value: v, label: label(v) }))}
+          value={validity}
+          onChange={setValidity}
+        />
+        <Switch
+          label="Include renewed / revoked"
+          checked={history}
+          onChange={(e) => setHistory(e.currentTarget.checked)}
+        />
+      </Group>
+      <QueryState isLoading={certs.isLoading} error={certs.error}>
+        {rows.length === 0 ? (
+          <Empty>No certificates match the filters.</Empty>
+        ) : (
+          <Table.ScrollContainer minWidth={800}>
+            <Table striped>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Employee</Table.Th>
+                  <Table.Th>Certificate</Table.Th>
+                  <Table.Th>Number</Table.Th>
+                  <Table.Th>Issued</Table.Th>
+                  <Table.Th>Expires</Table.Th>
+                  <Table.Th>Verification</Table.Th>
+                  <Table.Th>Validity</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {rows.map((c) => (
+                  <Table.Tr key={c.id}>
+                    <Table.Td>
+                      <EmployeeLink employee={c.employee} />
+                    </Table.Td>
+                    <Table.Td>{c.certification_type.name}</Table.Td>
+                    <Table.Td>{c.certificate_number ?? '–'}</Table.Td>
+                    <Table.Td>{c.issued_on}</Table.Td>
+                    <Table.Td>{c.expires_on ?? 'no expiry'}</Table.Td>
+                    <Table.Td>
+                      <WfBadge
+                        value={
+                          c.verification_status === 'verified' ? 'valid' : c.verification_status
+                        }
+                      />
+                    </Table.Td>
+                    <Table.Td>
+                      <WfBadge value={c.validity} />
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
         )}
       </QueryState>
     </Stack>
@@ -730,13 +799,83 @@ export function TargetPicker({
         error={error}
       />
     );
+  const props = { siteId, value, onChange, error };
+  if (targetType === 'machine') return <MachineTarget {...props} />;
+  if (targetType === 'machine_category') return <MachineCategoryTarget {...props} />;
+  if (targetType === 'work_order') return <WorkOrderTarget {...props} />;
+  if (targetType === 'production_operation') return <OperationTarget {...props} />;
+  return null;
+}
+
+interface TargetProps {
+  siteId: string | null;
+  value: string | null;
+  onChange: (v: string | null) => void;
+  error?: string;
+}
+
+function MachineTarget({ siteId, ...props }: TargetProps) {
+  const machines = useMachines({ siteId });
   return (
-    <TextInput
-      label="Target id"
-      description="Id of the machine, machine category, operation or work order"
-      value={value ?? ''}
-      onChange={(e) => onChange(e.currentTarget.value || null)}
-      error={error}
+    <Select
+      label="Machine"
+      searchable
+      {...props}
+      data={(machines.data ?? []).map((m) => ({
+        value: m.id,
+        label: `${m.machine_code} · ${m.name}`,
+      }))}
+    />
+  );
+}
+
+function MachineCategoryTarget({ siteId: _siteId, ...props }: TargetProps) {
+  const categories = useMachineCategories('active');
+  return (
+    <Select
+      label="Machine category"
+      searchable
+      {...props}
+      data={(categories.data ?? []).map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))}
+    />
+  );
+}
+
+/** Open work orders of the plant; operations are taken from them (each carries its operation). */
+function useOpenWorkOrders(siteId: string | null) {
+  const orders = useWorkOrders({ siteId });
+  return (orders.data?.items ?? []).filter(
+    (w) => !['completed', 'cancelled', 'closed'].includes(w.status),
+  );
+}
+
+function WorkOrderTarget({ siteId, ...props }: TargetProps) {
+  const open = useOpenWorkOrders(siteId);
+  return (
+    <Select
+      label="Work order"
+      searchable
+      {...props}
+      data={open.map((w) => ({
+        value: w.id,
+        label: `${w.work_order_number} · ${w.operation_name} · ${w.item.code}`,
+      }))}
+    />
+  );
+}
+
+function OperationTarget({ siteId, ...props }: TargetProps) {
+  const open = useOpenWorkOrders(siteId);
+  const operations = new Map<string, string>();
+  for (const w of open)
+    operations.set(w.operation_id, `${w.order_number} · ${w.operation_code} ${w.operation_name}`);
+  return (
+    <Select
+      label="Production operation"
+      description="Operations of open work orders in this plant"
+      searchable
+      {...props}
+      data={[...operations].map(([value, label]) => ({ value, label }))}
     />
   );
 }
@@ -746,6 +885,7 @@ function RequirementsPanel() {
   const [siteId, setSiteId] = usePlantFilter();
   const [targetType, setTargetType] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<WorkforceRequirement | null>(null);
   const requirements = useRequirements({ siteId, targetType });
   const { submit } = useRun();
   const canManage = access.canAny(P.requirement);
@@ -806,19 +946,24 @@ function RequirementsPanel() {
                 </Table.Td>
                 <Table.Td>
                   {canManage && (
-                    <ActionBar
-                      actions={[r.status === 'active' ? 'deactivate' : 'activate']}
-                      onAction={(action, reason) =>
-                        submit(
-                          {
-                            path: `/requirements/${r.id}/${action}`,
-                            body: { reason },
-                            version: r.version,
-                          },
-                          'Requirement updated',
-                        )
-                      }
-                    />
+                    <Group gap="xs" justify="flex-end" wrap="nowrap">
+                      <Button size="xs" variant="default" onClick={() => setEditing(r)}>
+                        Edit
+                      </Button>
+                      <ActionBar
+                        actions={[r.status === 'active' ? 'deactivate' : 'activate']}
+                        onAction={(action, reason) =>
+                          submit(
+                            {
+                              path: `/requirements/${r.id}/${action}`,
+                              body: { reason },
+                              version: r.version,
+                            },
+                            'Requirement updated',
+                          )
+                        }
+                      />
+                    </Group>
                   )}
                 </Table.Td>
               </Table.Tr>
@@ -828,6 +973,64 @@ function RequirementsPanel() {
         {(requirements.data ?? []).length === 0 && <Empty>No requirements defined.</Empty>}
       </QueryState>
       {creating && <RequirementModal onClose={() => setCreating(false)} />}
+      {editing && (
+        <FormModal
+          title={`Edit requirement · ${editing.target_label}`}
+          fields={[
+            ...(editing.requirement_type === 'skill'
+              ? ([
+                  {
+                    name: 'min_level_rank',
+                    label: 'Minimum level (rank)',
+                    kind: 'number',
+                    min: 1,
+                    max: 20,
+                  },
+                ] satisfies FieldSpec[])
+              : []),
+            ...(editing.requirement_type === 'headcount'
+              ? ([
+                  { name: 'quantity', label: 'People needed', kind: 'number', min: 1, max: 100 },
+                ] satisfies FieldSpec[])
+              : []),
+            {
+              name: 'assignment_role',
+              label: 'Applies to role',
+              kind: 'select',
+              data: AssignmentRole.options,
+              clearable: true,
+            },
+            {
+              name: 'is_mandatory',
+              label: 'Mandatory (blocks unqualified assignments)',
+              kind: 'switch',
+            },
+            { name: 'notes', label: 'Notes', kind: 'textarea' },
+          ]}
+          initial={{
+            min_level_rank: editing.min_level_rank ?? undefined,
+            quantity: editing.quantity ?? undefined,
+            assignment_role: editing.assignment_role,
+            is_mandatory: editing.is_mandatory,
+            notes: editing.notes ?? '',
+          }}
+          onSubmit={(v) => {
+            const body = { ...v };
+            if (editing.requirement_type !== 'skill') delete body.min_level_rank;
+            if (editing.requirement_type !== 'headcount') delete body.quantity;
+            return submit(
+              {
+                path: `/requirements/${editing.id}`,
+                method: 'PATCH',
+                body,
+                version: editing.version,
+              },
+              'Requirement saved',
+            );
+          }}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </Stack>
   );
 }
