@@ -69,6 +69,14 @@ services:
         paths: ['/api/v1/workforce']
         strip_path: false
 
+  - name: inventory
+    url: http://inventory-api:8000
+    routes:
+      - name: inventory-api
+        # Inventory & Materials Management: stock ledger, warehouses, lots, reservations, consumption.
+        paths: ['/api/v1/inventory']
+        strip_path: false
+
 plugins:
   - name: correlation-id
     config: { header_name: X-Request-Id, generator: uuid, echo_downstream: true }

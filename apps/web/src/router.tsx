@@ -270,6 +270,30 @@ const workforceRoutes = [
   machinePage('/workforce/me', () => import('./pages/WorkforcePages'), 'MyWorkPage'),
 ] as const;
 
+// -- Inventory & Materials Management (docs/DEV_SECTIONS/E), loaded on first visit --------------
+const inv = () => import('./pages/InventoryPages');
+const invOps = () => import('./pages/InventoryOpsPages');
+const inventoryRoutes = [
+  machinePage('/inventory', inv, 'InventoryDashboardPage'),
+  machinePage('/inventory/items', inv, 'InventoryItemsPage'),
+  machinePage('/inventory/items/$itemId', inv, 'InventoryItemPage'),
+  machinePage('/inventory/stock', inv, 'StockPage'),
+  machinePage('/inventory/warehouses', inv, 'WarehousesPage'),
+  machinePage('/inventory/warehouses/$warehouseId', inv, 'WarehouseDetailPage'),
+  machinePage('/inventory/movements', invOps, 'MovementsPage'),
+  machinePage('/inventory/movements/$movementId', invOps, 'MovementDetailPage'),
+  machinePage('/inventory/reservations', invOps, 'ReservationsPage'),
+  machinePage('/inventory/reservations/$reservationId', invOps, 'ReservationDetailPage'),
+  machinePage('/inventory/lots', invOps, 'LotsPage'),
+  machinePage('/inventory/lots/$lotId', invOps, 'LotDetailPage'),
+  machinePage('/inventory/consumption', invOps, 'ConsumptionPage'),
+  machinePage('/inventory/consumption/$recordId', invOps, 'ConsumptionDetailPage'),
+  machinePage('/inventory/adjustments', invOps, 'AdjustmentsPage'),
+  machinePage('/inventory/adjustments/$adjustmentId', invOps, 'AdjustmentDetailPage'),
+  machinePage('/inventory/reports', inv, 'InventoryReportsPage'),
+  machinePage('/inventory/settings', inv, 'InventorySettingsPage'),
+] as const;
+
 const index = createRoute({
   getParentRoute: () => app,
   path: '/',
@@ -313,6 +337,7 @@ export const router = createRouter({
       ...productionRoutes,
       ...machineRoutes,
       ...workforceRoutes,
+      ...inventoryRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

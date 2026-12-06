@@ -30,6 +30,11 @@ packages/
 services/
   organization/         tenants, sites (ISA-95 root)                          → :8101
   product-definition/   item master (BOM/routing next); consumes site state    → :8102
+  resources/            work centers, workstations, machines and assets         → :8103
+  production/           production orders, work orders, WIP                     → :8104
+  workforce/            employees, skills, shifts, attendance, assignments      → :8105
+  inventory/            stock ledger, warehouses, lots, reservations,           → :8106
+                        consumption, adjustments (docs/DEV_SECTIONS/E-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -70,6 +75,9 @@ pnpm --filter @mom/organization-service relay         # outbox → Kafka
 pnpm --filter @mom/product-definition-service dev     # API :8102
 pnpm --filter @mom/product-definition-service relay
 pnpm --filter @mom/product-definition-service consumers
+pnpm --filter @mom/inventory-service migrate          # likewise for the other services
+pnpm --filter @mom/inventory-service dev              # API :8106
+pnpm --filter @mom/inventory-service maintain         # expiry, reservation expiry, reconciliation
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 

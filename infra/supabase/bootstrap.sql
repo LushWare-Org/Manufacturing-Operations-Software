@@ -51,7 +51,8 @@ BEGIN
                            'product_definition', 'product_definition_platform',
                            'resources', 'resources_platform',
                            'production', 'production_platform',
-                           'workforce', 'workforce_platform'] LOOP
+                           'workforce', 'workforce_platform',
+                           'inventory', 'inventory_platform'] LOOP
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s) THEN
       EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated', s);
       EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated', s);
@@ -66,6 +67,7 @@ WHERE table_schema IN ('organization', 'organization_platform',
                        'product_definition', 'product_definition_platform',
                        'resources', 'resources_platform',
                        'production', 'production_platform',
-                       'workforce', 'workforce_platform')
+                       'workforce', 'workforce_platform',
+                       'inventory', 'inventory_platform')
 GROUP BY 1, 2
 ORDER BY 1, 2;

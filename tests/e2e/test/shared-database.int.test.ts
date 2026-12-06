@@ -36,12 +36,16 @@ import * as prod from '@mom/production-service/settings';
 import { WORKFORCE_TABLES } from '@mom/workforce-service/tables';
 import { MIGRATIONS as WF_MIGRATIONS } from '@mom/workforce-service/migrations';
 import * as wf from '@mom/workforce-service/settings';
+import { INVENTORY_TABLES } from '@mom/inventory-service/tables';
+import { MIGRATIONS as INV_MIGRATIONS } from '@mom/inventory-service/migrations';
+import * as inv from '@mom/inventory-service/settings';
 
-/** Module B–D services, migrated after organization and product-definition. */
+/** Module B–E services, migrated after organization and product-definition. */
 const MODULE_B = [
   { settings: res, schema: 'resources_platform', migrations: RES_MIGRATIONS },
   { settings: prod, schema: 'production_platform', migrations: PROD_MIGRATIONS },
   { settings: wf, schema: 'workforce_platform', migrations: WF_MIGRATIONS },
+  { settings: inv, schema: 'inventory_platform', migrations: INV_MIGRATIONS },
 ] as const;
 
 const DB = 'mom_shared_test';
@@ -156,6 +160,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         ...RESOURCES_TABLES,
         ...PRODUCTION_TABLES,
         ...WORKFORCE_TABLES,
+        ...INVENTORY_TABLES,
         ...moduleB,
       ]),
     ).toEqual([]);
@@ -166,6 +171,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       )
     ).map((r) => r.nspname);
     expect(schemas).toEqual([
+      'inventory_platform',
       'organization_platform',
       'product_definition_platform',
       'production_platform',
@@ -179,6 +185,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       )
     ).map((r) => r.tablename);
     expect(history).toEqual([
+      'mom_schema_migrations_inventory',
       'mom_schema_migrations_organization',
       'mom_schema_migrations_product_definition',
       'mom_schema_migrations_production',
@@ -260,6 +267,12 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       ['production_app', 'workforce.employee'],
       ['resources_app', 'workforce.employee_private'],
       ['organization_app', 'workforce.attendance_event'],
+      ['inventory_app', 'production.production_order'],
+      ['inventory_app', 'product_definition.item'],
+      ['inventory_system', 'workforce_platform.outbox_event'],
+      ['production_app', 'inventory.inventory_balance'],
+      ['resources_app', 'inventory.stock_movement'],
+      ['workforce_app', 'inventory.inventory_ledger_entry'],
     ];
     for (const [role, table] of denied) {
       await expect(
@@ -273,5 +286,8 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     );
     expect(await query(url('resources_app'), 'SELECT 1 FROM resources.work_center')).toEqual([]);
     expect(await query(url('workforce_app'), 'SELECT 1 FROM workforce.employee')).toEqual([]);
+    expect(await query(url('inventory_app'), 'SELECT 1 FROM inventory.inventory_balance')).toEqual(
+      [],
+    );
   });
 });

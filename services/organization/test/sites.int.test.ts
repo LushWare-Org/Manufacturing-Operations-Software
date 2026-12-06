@@ -25,6 +25,7 @@ import {
 import { createOrganizationApp } from '../src/app';
 import { InMemoryStorage } from '../src/infrastructure/storage';
 import { ORGANIZATION_TABLES } from '../src/infrastructure/tables';
+import { SYSTEM_ROLES } from '../src/domain/rbac';
 import { MIGRATIONS } from '../src/migrations';
 import { provisionTenant, setOrganizationStatus } from '../src/provisioning';
 import { DATABASE, ROLE_PREFIX, SCHEMAS, SERVICE, organizationSettings } from '../src/settings';
@@ -196,7 +197,7 @@ describe('organizations and access', () => {
       'SELECT count(*) AS n FROM organization.role WHERE tenant_id = $1 AND is_system',
       [first.tenant.id],
     );
-    expect(Number(roles[0]!.n)).toBe(7);
+    expect(Number(roles[0]!.n)).toBe(SYSTEM_ROLES.length);
   });
 });
 

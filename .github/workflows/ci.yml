@@ -87,6 +87,8 @@ jobs:
             args: --build-arg SERVICE=production .
           - name: workforce
             args: --build-arg SERVICE=workforce .
+          - name: inventory
+            args: --build-arg SERVICE=inventory .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

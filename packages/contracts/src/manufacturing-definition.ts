@@ -370,6 +370,8 @@ export const ItemStateData = z.object({
   tracking: TrackingMode,
   procurement: ProcurementType,
   status: ItemStatus,
+  /** Published since Module A; optional for older snapshots. */
+  shelf_life_days: z.number().int().nullable().optional(),
 });
 export type ItemStateData = z.infer<typeof ItemStateData>;
 

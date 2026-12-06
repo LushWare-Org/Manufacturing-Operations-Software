@@ -23,6 +23,10 @@ import {
   WORKFORCE_PERMISSIONS,
   WORKFORCE_ROLE_GRANTS,
 } from '../src/migrations/0005-workforce-permissions';
+import {
+  INVENTORY_PERMISSIONS,
+  INVENTORY_ROLE_GRANTS,
+} from '../src/migrations/0006-inventory-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -86,6 +90,9 @@ describe('RBAC guard rails', () => {
       'supervisor',
       'employee',
       'read_only',
+      'inventory_manager',
+      'inventory_controller',
+      'warehouse_operator',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -132,6 +139,28 @@ describe('workforce permissions', () => {
     const supervisor = SYSTEM_ROLES.find((r) => r.code === 'supervisor')!;
     expect(supervisor.permissions).toContain('workforce.attendance.correct');
     expect(supervisor.permissions).not.toContain('workforce.task_assignment.override');
+  });
+  it('grants inventory permissions that exist, with separation of duties', () => {
+    const catalog = new Set(INVENTORY_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(INVENTORY_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    // The controller counts and posts, but cannot approve their own counts.
+    expect(role('inventory_controller')).toContain('inventory.adjustment.create');
+    expect(role('inventory_controller')).not.toContain('inventory.adjustment.approve');
+    // Operators move stock but never reverse, approve or see values.
+    expect(role('warehouse_operator')).toContain('inventory.movement.post');
+    expect(role('warehouse_operator')).not.toContain('inventory.movement.reverse');
+    expect(role('warehouse_operator')).not.toContain('inventory.valuation.read');
+    expect(role('employee')).not.toContain('inventory.movement.create');
+    expect(role('factory_manager')).not.toContain('inventory.movement.reverse');
+    expect(role('inventory_manager')).toContain('inventory.movement.reverse');
   });
 });
 

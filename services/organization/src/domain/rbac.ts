@@ -11,6 +11,11 @@ import { Conflict, PermissionDenied } from '@mom/kernel';
 import { PRODUCTION_ROLE_GRANTS } from '../migrations/0003-production-permissions';
 import { MACHINE_ROLE_GRANTS } from '../migrations/0004-machine-permissions';
 import { WORKFORCE_ROLE_GRANTS } from '../migrations/0005-workforce-permissions';
+import {
+  INVENTORY_ROLE_BASE,
+  INVENTORY_ROLE_GRANTS,
+  INVENTORY_ROLES,
+} from '../migrations/0006-inventory-permissions';
 
 export const OWNER_ROLE = 'owner';
 
@@ -58,12 +63,13 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-/** Module B, C and D grants (migrations 0003–0005 give existing organizations the same). */
+/** Module B–E grants (migrations 0003–0006 give existing organizations the same). */
 const withProduction = (code: string, permissions: readonly string[]): string[] => [
   ...permissions,
   ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
   ...(MACHINE_ROLE_GRANTS[code] ?? []),
   ...(WORKFORCE_ROLE_GRANTS[code] ?? []),
+  ...(INVENTORY_ROLE_GRANTS[code] ?? []),
 ];
 
 const BASE_ROLES: readonly SystemRoleDefinition[] = [
@@ -141,6 +147,14 @@ const BASE_ROLES: readonly SystemRoleDefinition[] = [
       'product_definition.audit.read',
     ],
   },
+  // Module E (migration 0006 creates them in existing organizations).
+  ...INVENTORY_ROLES.map((r) => ({
+    code: r.code,
+    name: r.name,
+    description: r.description,
+    allPermissions: false,
+    permissions: INVENTORY_ROLE_BASE,
+  })),
 ];
 
 export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = BASE_ROLES.map((role) => ({

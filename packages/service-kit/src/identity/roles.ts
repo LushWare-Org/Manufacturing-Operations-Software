@@ -18,6 +18,9 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'workforce.*.read',
     'workforce.task_assignment.create',
     'workforce.task_assignment.update',
+    'inventory.*.read',
+    'inventory.reservation.create',
+    'inventory.reservation.release',
   ],
   shift_supervisor: [
     'organization.site.read',
@@ -35,6 +38,11 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'workforce.task_assignment.cancel',
     'workforce.attendance.record',
     'workforce.attendance.correct',
+    'inventory.*.read',
+    'inventory.movement.create',
+    'inventory.movement.post',
+    'inventory.reservation.issue',
+    'inventory.consumption.record',
   ],
   storekeeper: ['product_definition.*.read', 'organization.site.read', 'inventory.*'],
   operator: [
@@ -50,6 +58,9 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'workforce.skill.read',
     'workforce.certification.read',
     'workforce.task_assignment.read',
+    'inventory.item.read',
+    'inventory.stock.read',
+    'inventory.warehouse.read',
   ],
   viewer: ['*.read'],
   // Integration principals get explicit grants; no wildcard by default.

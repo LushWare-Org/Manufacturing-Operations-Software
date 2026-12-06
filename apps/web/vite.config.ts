@@ -11,6 +11,7 @@ const productDefinition = process.env.MOM_PRODUCT_DEFINITION_URL ?? 'http://loca
 const resources = process.env.MOM_RESOURCES_URL ?? 'http://localhost:8103';
 const production = process.env.MOM_PRODUCTION_URL ?? 'http://localhost:8104';
 const workforce = process.env.MOM_WORKFORCE_URL ?? 'http://localhost:8105';
+const inventory = process.env.MOM_INVENTORY_URL ?? 'http://localhost:8106';
 
 export default defineConfig({
   plugins: [react()],
@@ -52,6 +53,8 @@ export default defineConfig({
       '/api/v1/wip': production,
       // Workforce Management (Module D): every route lives under /api/v1/workforce.
       '/api/v1/workforce': workforce,
+      // Inventory & Materials Management (Module E): every route lives under /api/v1/inventory.
+      '/api/v1/inventory': inventory,
     },
   },
   // Back-office app: ~250 KB gzipped, mostly Mantine. Split routes when modules grow.
