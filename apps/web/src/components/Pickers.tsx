@@ -4,7 +4,12 @@ import { Select, type SelectProps } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import type { Item } from '@mom/contracts';
 import { useItems, useSites } from '../api/hooks';
-import { useProductionLines, useWorkCenters, useWorkstations } from '../api/production';
+import {
+  useProductionLines,
+  useProductionOrders,
+  useWorkCenters,
+  useWorkstations,
+} from '../api/production';
 
 type PickerProps = Omit<SelectProps, 'data' | 'value' | 'onChange'> & {
   value: string | null;
@@ -51,6 +56,48 @@ export function PlantPicker(props: PickerProps) {
       data={(sites.data ?? [])
         .filter((s) => s.status === 'active')
         .map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+    />
+  );
+}
+
+/** Orders that can still take material (not closed, cancelled or rejected). */
+const OPEN_ORDER_STATUSES = [
+  'draft',
+  'confirmed',
+  'planned',
+  'released',
+  'in_progress',
+  'on_hold',
+  'completed',
+];
+
+/** Production orders of a plant that are still open, searched by number on the server. */
+export function ProductionOrderPicker({
+  siteId,
+  ...props
+}: PickerProps & { siteId?: string | null }) {
+  const [search, setSearch] = useState('');
+  const [q] = useDebouncedValue(search, 250);
+  // After a pick the search box shows the option label: don't search for that.
+  const orders = useProductionOrders({
+    siteId,
+    statuses: OPEN_ORDER_STATUSES,
+    q: q.includes(' · ') ? '' : q,
+  });
+  return (
+    <Select
+      searchable
+      clearable
+      placeholder="Search order number"
+      nothingFoundMessage={orders.isLoading ? 'Loading…' : 'No open order matches'}
+      {...props}
+      data={(orders.data?.items ?? []).map((o) => ({
+        value: o.id,
+        label: `${o.order_number} · ${o.item.code} · ${o.status.replaceAll('_', ' ')}`,
+      }))}
+      searchValue={search}
+      onSearchChange={setSearch}
+      filter={({ options }) => options}
     />
   );
 }

@@ -38,6 +38,18 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'production_system') THEN
     CREATE ROLE production_system LOGIN PASSWORD '<production-system-password>';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'workforce_app') THEN
+    CREATE ROLE workforce_app LOGIN PASSWORD '<workforce-app-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'workforce_system') THEN
+    CREATE ROLE workforce_system LOGIN PASSWORD '<workforce-system-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'inventory_app') THEN
+    CREATE ROLE inventory_app LOGIN PASSWORD '<inventory-app-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'inventory_system') THEN
+    CREATE ROLE inventory_system LOGIN PASSWORD '<inventory-system-password>';
+  END IF;
 END $$;
 
 -- Service roles must not inherit Supabase's API privileges, and the Supabase API

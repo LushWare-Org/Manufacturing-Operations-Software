@@ -819,7 +819,7 @@ database e2e suite migrates the new service as a non-superuser alongside the oth
 
 ## 10. Report 9 — Implementation and testing report
 
-Status as of 2026-12-06. Nothing is committed yet; all changes are in the working tree.
+Status as of 2026-12-07 (implementation 2026-12-06, browser testing and follow-up fixes 2026-12-07). Nothing is committed yet; all changes are in the working tree.
 
 ### 10.1 What was built
 
@@ -834,7 +834,7 @@ Status as of 2026-12-06. Nothing is committed yet; all changes are in the workin
 | Reports | Dashboard plus nine reports: stock summary, valuation (needs `inventory.valuation.read`), movements, material consumption, expiry, aging, turnover, reorder and variance. |
 | Integrations | Consumers project items, sites, machines and production orders. When an order is cancelled, rejected or closed, its open reservations are cancelled; partially issued ones are released. A closed order also closes its open consumption record. Events go through the outbox to `mom.inventory.<entity>.events.v1`. |
 | Platform Core | Organization migration `0006-inventory-permissions` adds 28 permissions and three system roles: `inventory_manager`, `inventory_controller` and `warehouse_operator`. Grants follow §9.1. Existing roles gain inventory grants, and existing tenants are backfilled. The service-kit dev role templates gain inventory access. |
-| Infrastructure | Postgres init, Supabase bootstrap (REVOKE lists), Kong route, Vite proxy, docker-compose (migrate, api, relay, consumers, maintenance), CI image matrix, ESLint service boundaries, the e2e shared-database test, and the README. |
+| Infrastructure | Postgres init, Supabase bootstrap (login roles and REVOKE lists, including the missing workforce roles), Kong route, Vite proxy, docker-compose (migrate, api, relay, consumers, maintenance), CI image matrix, ESLint service boundaries, the e2e shared-database test, and the README. |
 | Web | The pages are listed in §10.1.1. Navigation has eleven Inventory entries, each gated by permission. Routes are lazy-loaded. |
 
 #### 10.1.1 Web pages
@@ -847,7 +847,7 @@ Status as of 2026-12-06. Nothing is committed yet; all changes are in the workin
 | `/inventory/stock` | Balances by location, lot and status, plus the ledger |
 | `/inventory/warehouses`, `/inventory/warehouses/$warehouseId` | Warehouses (create, activate, deactivate). Warehouse detail: the location hierarchy (create, block, activate, deactivate) and stock |
 | `/inventory/movements`, `/inventory/movements/$movementId` | Movement list. A new-movement dialog for each type. Movement detail: post or cancel a draft, reverse, and links between a movement and its reversal |
-| `/inventory/reservations`, `/inventory/reservations/$reservationId` | Reservations: create, submit, approve or reject, allocate, issue, release, cancel |
+| `/inventory/reservations`, `/inventory/reservations/$reservationId` | Reservations: create (production orders and machines chosen from pickers), submit, approve or reject, allocate, issue, release, cancel |
 | `/inventory/lots`, `/inventory/lots/$lotId` | Lots and serials. Lot detail: quality status and two-way traceability |
 | `/inventory/consumption`, `/inventory/consumption/$recordId` | Consumption records: plan, wastage, returns, variance, close and reopen |
 | `/inventory/adjustments`, `/inventory/adjustments/$adjustmentId` | Adjustments: create, edit counts, submit, approve or reject, post, cancel |
@@ -862,6 +862,25 @@ Status as of 2026-12-06. Nothing is committed yet; all changes are in the workin
 - **Web build:** `vite build` succeeds, with each inventory page set in its own lazy chunk.
 - **Service build:** `tsup` succeeds.
 - **Real processes:** the built `migrate`, `main` and `maintain --once` were run against the dev database. `/ready` responded, an authenticated request returned 200 and an unauthenticated one returned 401.
+- **Browser:** headless Chrome, driven by Playwright, ran against the dev stack: the organization, product-definition, resources, production and inventory APIs, the inventory relay and consumers, and the Vite app. It signed in with dev auth as the owner of the seeded HMFM demo organization. The consumers filled the projections from Kafka: 47 items, 24 plants and 13 production orders. Each run recorded console errors and every API response of 400 or above.
+  - **Page crawl:** all 11 inventory list pages loaded with no console errors and no failed requests.
+  - **Workflow** (14 steps, all passing on the final code):
+    1. create a warehouse and a location;
+    2. post a lot-tracked purchase receipt (500 kg at $1.25, ledger value $625.00);
+    3. see the balance on the stock page;
+    4. reserve 100 kg for a production order picked from the list;
+    5. issue 60 kg (the reservation becomes partially issued);
+    6. open the consumption record (planned against issued, with variance);
+    7. record wastage;
+    8. put the lot in quarantine with a reason;
+    9. create and submit a stock adjustment, then try to approve it as the requester, which is refused with `SELF_APPROVAL` and one clear message;
+    10. view the dashboard, the reports and every item-detail tab.
+  - **Further checks:**
+    - a consumption record created through the production-order picker;
+    - a reversal blocked when the dialog's reason is left blank;
+    - a reversal refused with `CANNOT_REVERSE` when the received stock was already issued or quarantined;
+    - a fresh receipt reversed successfully.
+  - **Figures:** the dashboard and the stock-summary report matched the postings (on hand 3,140 − reserved 240 − quarantine 1,500 = 1,400 available).
 
 | Suite | Result |
 |---|---|
@@ -926,6 +945,18 @@ The copy was then dropped.
   - an unneeded cast was removed;
   - unused helpers, a rule constant and a contract type were removed.
 
+Browser testing found these further problems in the web app, all now fixed:
+
+- **Reversing a movement always failed.** The server requires a reason, but the reverse button sent none, so every reversal returned 422. `reverse` now opens the reason dialog, and the reason is required there.
+- **Required fields:** `FormModal` (shared with workforce) now refuses blank fields marked required before it sends anything. Before, the server answered "expected string, received null".
+- **Raw ids:** reservations and consumption records asked for the production order and the machine as typed ids. They now use pickers. `ProductionOrderPicker` (new, in `components/Pickers.tsx`) lists the plant's orders that can still take material. The machine field uses the existing `MachinePicker`. `FormModal` custom fields now receive the whole form, so a picker can follow the chosen plant.
+- **Errors shown twice:** a refused action (for example `SELF_APPROVAL`) showed its error toast twice, because `ActionBar` and `useInvRun().run` both reported it. Inventory pages now pass `submit`, as the workforce pages do.
+- **Invalid HTML:** the movements list on the consumption detail page put a badge (`<div>`) inside a `<p>`, and React reported it.
+- **Smaller fixes:**
+  - success messages are in the past tense ("Movement reversed", not "Movement reverse");
+  - on the stock tables, unreserved quantity in quarantined, inspection, blocked or rejected stock is dimmed, with a hint that it cannot be used;
+  - the report column `site_id` is headed "plant".
+
 ### 10.4 Behaviour to note
 
 - **Spare-part compatibility:** an item with no compatibility entries fits any machine. Once an item lists a machine or machine category, an issue to any other machine is refused with `PART_NOT_COMPATIBLE`, unless a user with the override permission gives a reason.
@@ -937,9 +968,48 @@ The copy was then dropped.
   - `COUNT_INCOMPLETE`;
   - the platform codes (`VERSION_CONFLICT`, `INVALID_STATE_TRANSITION`).
 
-### 10.5 Known gaps
+### 10.5 UI completion pass (2026-12-07)
 
-- **Browser:** the web UI has not been tried in a browser. It has been checked through typecheck, the production build, and the API conformance test, which covers the same responses.
-- **Supabase bootstrap:** `infra/supabase/bootstrap.sql` creates no login roles for the inventory, workforce, resources or production services. This gap was already there before this work. Inventory was added only to the REVOKE lists.
-- **Dev database:** the local dev `mom_organization` database is still at migration 0003. Run the organization migrator before the inventory roles appear there. The local `mom_inventory` database is already migrated.
+A review of §3 and of every API route against the web app found screens the plan lists, and API features, with no UI. They are now built:
+
+| Area | Added |
+|---|---|
+| Item detail | Tabs **Lots & serials** (for tracked items), **Reservations** and **Documents** (the shared attached-documents component, `entity_type = item`) |
+| Warehouses | **Edit** a warehouse (name, type, address, description) and a location (name, storable, capacity, max weight, storage conditions, allowed item types) |
+| Reservations | **Fill lines from the production order's materials**; **availability check** before reserving; for maintenance reservations, the **spare parts that fit the machine**, with free stock, to add as lines; a unit per line |
+| Lots & serials | **Register a lot** ahead of its receipt; **edit lot details** (supplier data, dates, purchase order, notes); a new **serial number page** (`/inventory/serials/$serialId`) with its movement history; serial rows open it |
+| Settings | **Edit and deactivate/activate** units and conversions; the conversion item is chosen with the item picker, not a typed id; a **unit converter** tab |
+| Item suppliers | **Edit** a supplier (lead time, minimum order, purchase unit, price, currency, preferred) |
+| Code lookup | **Find by code** on the dashboard and the items page: an item code, barcode/SKU, lot or serial number opens its page; several matches are listed |
+| Confirmations | Posting a movement, approving a reservation, approving or posting an adjustment, and closing a consumption record now ask first (`ActionBar` `confirm` option) |
+| Separation of duties | Approve/Reject are hidden from the requester of a reservation and from the creator or submitter of an adjustment, matching the server rule; the requester sees a "waiting for someone else" note |
+| Polish | Action captions are capitalised in the shared `ActionBar` (workforce buttons too); `InventoryItemPicker` shows pre-filled items and no longer searches for a picked label |
+
+Browser testing of these parts (headless Chrome, signed in as the generic owner of the local SMOKE12410 organization) passed 11 steps:
+- edit a warehouse and a location (restricting a location to raw items then made a spare-part receipt fail with `LOCATION_ITEM_TYPE`, as it should);
+- create, edit, deactivate and activate a unit; create an item conversion with the picker, edit its factor; the converter gave 2 trays = 48 EA at factor 24;
+- add and edit an item supplier;
+- save a draft receipt, then post it through the confirmation dialog;
+- receive two serial numbers and open the serial page from the item's Lots & serials tab;
+- register a lot and edit its expiry and notes;
+- find by code: a serial number, a lot number and an item code each opened their page;
+- a reservation filled from an order's materials (MOTOR 10, BOLT 42), with the availability check reporting the MOTOR shortage;
+- the item's Reservations and Documents tabs;
+- an adjustment the user submitted shows no Approve button and the four-eyes note;
+- a crawl of all 11 list pages, an issue against the new reservation and the close confirmation on its consumption record. No console errors and no unexpected API errors.
+
+The test found one more defect, now fixed: **the issue dialog pre-filled each line with its remaining requirement**, so a reservation with a shortage line could not be issued at all (`ISSUE_EXCEEDS_RESERVATION`). It now offers only lines with reserved stock, pre-filled with the reserved quantity in the base unit, and explains why shortage lines are missing.
+
+Two test items were created in SMOKE12410 through the product-definition API for this test: `SP-TEST-SER` (serial-tracked spare) and `RM-TEST-LOT` (lot-tracked raw material).
+
+### 10.6 Known gaps
+
+Closed since the first report:
+- **Supabase bootstrap:** `infra/supabase/bootstrap.sql` now creates the `inventory_*` and `workforce_*` login roles. The earlier report was wrong to say resources and production were missing: they were already there.
+- **Dev database:** the local dev `mom_organization` database has been migrated through 0006. Grants per tenant match §9.1 (for example 28 inventory permissions for admin).
+- **Browser:** see §10.2.
+
+Still open:
+- **Browser test coverage:** the browser test is a script kept outside the repository, run once by hand. It is not in CI. It covered one user (the owner), so permission-gated hiding of buttons for the other roles was not checked in the browser; it is covered only by the API tests. Not covered in the browser: transfers, count-sheet adjustments, returns, lot traceability through production receipts, CSV export, document upload, and the compatible-parts panel (the local resources database has no machine tables, so no machines reach inventory; the API is covered by the integration tests).
+- **Test data in the dev database:** the browser runs left test data in the local HMFM and SMOKE12410 organizations (in SMOKE12410: warehouses `WS-…`, units `T…`, the two test items, receipts, serials, lots, reservations and an adjustment). In HMFM: warehouses `WH-T…`, receipts, reservations `RS-…`, adjustments, a quarantined lot and a consumption record. Postings are append-only, so remove it only by resetting the local database.
 - **M7:** the M7 items in §9.2 are not started: inter-plant transfers with in-transit stock, procurement on-order quantities, the maintenance and quality services, async exports, import jobs, label printing and scanning, cycle-count scheduling, and FIFO or landed costing.

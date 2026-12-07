@@ -286,6 +286,7 @@ const inventoryRoutes = [
   machinePage('/inventory/reservations/$reservationId', invOps, 'ReservationDetailPage'),
   machinePage('/inventory/lots', invOps, 'LotsPage'),
   machinePage('/inventory/lots/$lotId', invOps, 'LotDetailPage'),
+  machinePage('/inventory/serials/$serialId', invOps, 'SerialDetailPage'),
   machinePage('/inventory/consumption', invOps, 'ConsumptionPage'),
   machinePage('/inventory/consumption/$recordId', invOps, 'ConsumptionDetailPage'),
   machinePage('/inventory/adjustments', invOps, 'AdjustmentsPage'),

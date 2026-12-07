@@ -2,13 +2,14 @@
  * Shared parts of the inventory screens: status badges, quantity / money formatting, pickers
  * for inventory master data, a command runner and the movement line editor.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActionIcon,
   Anchor,
   Badge,
   Button,
   Group,
+  Popover,
   Select,
   Stack,
   Table,
@@ -24,6 +25,7 @@ import {
   useInvCommand,
   useInventoryItems,
   useLocations,
+  useLookup,
   useLots,
   useWarehouses,
   type InvCommand,
@@ -33,6 +35,17 @@ import { getDisplayLocale } from '../lib/preferences';
 import { label } from './WorkforceParts';
 
 export { label };
+
+const DONE: Record<string, string> = {
+  cancel: 'cancelled',
+  submit: 'submitted',
+  reject: 'rejected',
+  reopen: 'reopened',
+  allocate: 'allocated',
+};
+/** Past tense of a lifecycle action for success messages ("reverse" → "reversed"). */
+export const done = (action: string) =>
+  DONE[action] ?? (action.endsWith('e') ? `${action}d` : `${action}ed`);
 
 const COLORS: Record<string, string> = {
   // stock status
@@ -197,12 +210,21 @@ export function InventoryItemPicker({
   value,
   onChange,
   itemType,
+  selectedLabel,
   ...props
-}: PickerProps & { itemType?: string | null }) {
+}: PickerProps & {
+  itemType?: string | null;
+  /** Label for a value set from outside (e.g. pre-filled) that the search has not loaded. */
+  selectedLabel?: string;
+}) {
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
-  const items = useInventoryItems({ q: term, itemType });
+  // After a pick the search box shows the option label: don't search for that.
+  const items = useInventoryItems({ q: term.includes(' · ') ? '' : term, itemType });
   const rows = items.data?.pages.flatMap((p) => p.items) ?? [];
+  const data = rows.map((i) => ({ value: i.id, label: `${i.code} · ${i.name} (${i.base_uom})` }));
+  if (value && selectedLabel && !data.some((o) => o.value === value))
+    data.unshift({ value, label: selectedLabel });
   return (
     <Select
       searchable
@@ -210,7 +232,7 @@ export function InventoryItemPicker({
       placeholder="Search code or name"
       nothingFoundMessage={items.isLoading ? 'Loading…' : 'No item matches'}
       {...props}
-      data={rows.map((i) => ({ value: i.id, label: `${i.code} · ${i.name} (${i.base_uom})` }))}
+      data={data}
       value={value}
       searchValue={search}
       onSearchChange={setSearch}
@@ -507,5 +529,78 @@ export function LoadMore({
     >
       Load more
     </Button>
+  );
+}
+
+/**
+ * Scan or type a code (item code, barcode / SKU / supplier code, lot or serial number) and press
+ * Enter: one match opens it, several are listed to choose from.
+ */
+export function CodeLookup() {
+  const [text, setText] = useState('');
+  const [code, setCode] = useState('');
+  const result = useLookup(code);
+  const navigate = useNavigate();
+  const matches = result.data?.code === code ? result.data.matches : [];
+  type Match = (typeof matches)[number];
+  const open = (m: Match) => {
+    setText('');
+    setCode('');
+    if (m.serial_id)
+      void navigate({ to: '/inventory/serials/$serialId', params: { serialId: m.serial_id } });
+    else if (m.lot_id) void navigate({ to: '/inventory/lots/$lotId', params: { lotId: m.lot_id } });
+    else void navigate({ to: '/inventory/items/$itemId', params: { itemId: m.item.id } });
+  };
+  // One match: open it straight away (a scanned barcode lands on its page).
+  const only = matches.length === 1 ? matches[0] : undefined;
+  useEffect(() => {
+    if (only) open(only);
+  }, [only]);
+  return (
+    <Popover
+      opened={Boolean(code) && !result.isLoading && matches.length !== 1}
+      onChange={(o) => !o && setCode('')}
+      position="bottom-start"
+      width={360}
+    >
+      <Popover.Target>
+        <TextInput
+          label="Find by code"
+          placeholder="Scan or type, then Enter"
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') setCode(text.trim());
+            if (e.key === 'Escape') setCode('');
+          }}
+          w={240}
+        />
+      </Popover.Target>
+      <Popover.Dropdown p="xs">
+        {result.error ? (
+          <Text size="sm" c="red">
+            {describeError(result.error)}
+          </Text>
+        ) : matches.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            Nothing has the code “{code}”.
+          </Text>
+        ) : (
+          <Stack gap={4}>
+            {matches.map((m) => (
+              <Button
+                key={`${m.kind}-${m.serial_id ?? m.lot_id ?? m.item.id}`}
+                variant="subtle"
+                size="compact-sm"
+                justify="flex-start"
+                onClick={() => open(m)}
+              >
+                {label(m.kind)} · {m.label}
+              </Button>
+            ))}
+          </Stack>
+        )}
+      </Popover.Dropdown>
+    </Popover>
   );
 }

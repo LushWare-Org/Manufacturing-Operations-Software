@@ -10,6 +10,7 @@ import {
   Button,
   Card,
   Group,
+  MultiSelect,
   SegmentedControl,
   Select,
   SimpleGrid,
@@ -33,17 +34,25 @@ import {
   UomDimension,
   WarehouseType,
   type InventoryPolicy,
+  type ItemSupplier,
   type StorageLocation,
+  type Uom,
+  type UomConversion,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
+import { describeError } from '../api/client';
 import { useSession } from '../api/session';
 import {
   REPORTS,
   toCsv,
   useConversions,
+  useConvert,
   useInventoryDashboard,
   useInventoryItem,
   useInventoryItems,
+  useItemReservations,
+  useLots,
+  useSerials,
   useItemCompatibility,
   useItemSuppliers,
   useLedger,
@@ -56,18 +65,22 @@ import {
   type ReportName,
 } from '../api/inventory';
 import {
+  CodeLookup,
   Facts,
   InvBadge,
   ItemLink,
   LoadMore,
   LocationText,
+  InventoryItemPicker,
   LotText,
   day,
+  done,
   label,
   money,
   q,
   useInvRun,
 } from '../components/InventoryParts';
+import { AttachedDocuments } from '../components/AttachedDocuments';
 import { PlantPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import {
@@ -78,6 +91,7 @@ import {
   Stat,
   dateTime,
   type FieldSpec,
+  type FieldValues,
 } from '../components/WorkforceParts';
 
 const P = {
@@ -85,6 +99,7 @@ const P = {
   stockPolicy: 'inventory.stock_policy.manage',
   policy: 'inventory.policy.manage',
   warehouseManage: 'inventory.warehouse.manage',
+  reservationRead: 'inventory.reservation.read',
 } as const;
 
 function usePlantFilter() {
@@ -105,13 +120,16 @@ export function InventoryDashboardPage() {
     <Stack>
       <Group justify="space-between" align="flex-end">
         <Title order={2}>Inventory</Title>
-        <PlantPicker
-          label="Plant"
-          placeholder="All plants"
-          clearable
-          value={siteId}
-          onChange={setSiteId}
-        />
+        <Group align="flex-end">
+          <CodeLookup />
+          <PlantPicker
+            label="Plant"
+            placeholder="All plants"
+            clearable
+            value={siteId}
+            onChange={setSiteId}
+          />
+        </Group>
       </Group>
       <QueryState isLoading={dashboard.isLoading} error={dashboard.error}>
         {d && (
@@ -269,9 +287,12 @@ export function InventoryItemsPage() {
     <Stack>
       <Group justify="space-between" align="flex-end">
         <Title order={2}>Inventory items</Title>
-        <Button variant="light" onClick={() => void navigate({ to: '/items' })}>
-          Register item (item master)
-        </Button>
+        <Group align="flex-end">
+          <CodeLookup />
+          <Button variant="light" onClick={() => void navigate({ to: '/items' })}>
+            Register item (item master)
+          </Button>
+        </Group>
       </Group>
       <Group align="flex-end">
         <TextInput
@@ -433,15 +454,36 @@ export function InventoryItemPage() {
           <Tabs defaultValue="stock" keepMounted={false}>
             <Tabs.List>
               <Tabs.Tab value="stock">Stock</Tabs.Tab>
+              {i.tracking !== 'none' && <Tabs.Tab value="lots">Lots & serials</Tabs.Tab>}
               <Tabs.Tab value="settings">Settings</Tabs.Tab>
               <Tabs.Tab value="planning">Planning</Tabs.Tab>
               <Tabs.Tab value="movements">Movements</Tabs.Tab>
+              {access.canAny(P.reservationRead) && (
+                <Tabs.Tab value="reservations">Reservations</Tabs.Tab>
+              )}
               <Tabs.Tab value="suppliers">Suppliers</Tabs.Tab>
               <Tabs.Tab value="identifiers">Identifiers</Tabs.Tab>
               <Tabs.Tab value="compatibility">Compatibility</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="stock" pt="md">
               <BalanceTable itemId={itemId} />
+            </Tabs.Panel>
+            <Tabs.Panel value="lots" pt="md">
+              <ItemLotsTab itemId={itemId} serials={i.tracking === 'serial'} />
+            </Tabs.Panel>
+            <Tabs.Panel value="reservations" pt="md">
+              <ItemReservationsTab itemId={itemId} />
+            </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="item"
+                entityId={i.id}
+                siteId={null}
+                metadata={{ item_code: i.code }}
+                defaultType="specification"
+                hint="Specifications, safety data sheets, drawings and certificates for this item. They also appear under Documents."
+              />
             </Tabs.Panel>
             <Tabs.Panel value="settings" pt="md">
               <Stack>
@@ -674,10 +716,190 @@ export function InventoryItemPage() {
 const pick = (v: Record<string, unknown>, keys: string[]) =>
   Object.fromEntries(keys.map((k) => [k, v[k] ?? null]));
 
+/** Lots of one item (and its serial numbers when serial-tracked). */
+function ItemLotsTab({ itemId, serials }: { itemId: string; serials: boolean }) {
+  const lots = useLots({ itemId });
+  const units = useSerials({ itemId });
+  const navigate = useNavigate();
+  const lotRows = lots.data?.pages.flatMap((p) => p.items) ?? [];
+  const serialRows = units.data?.pages.flatMap((p) => p.items) ?? [];
+  return (
+    <Stack>
+      <QueryState isLoading={lots.isLoading} error={lots.error}>
+        {lotRows.length === 0 ? (
+          <Empty>No lots yet.</Empty>
+        ) : (
+          <Table fz="sm" striped highlightOnHover>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Lot</Table.Th>
+                <Table.Th>Origin</Table.Th>
+                <Table.Th>Supplier lot</Table.Th>
+                <Table.Th>Expires</Table.Th>
+                <Table.Th>Quality</Table.Th>
+                <Table.Th ta="right">On hand</Table.Th>
+                <Table.Th ta="right">Reserved</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {lotRows.map((l) => (
+                <Table.Tr
+                  key={l.id}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() =>
+                    void navigate({ to: '/inventory/lots/$lotId', params: { lotId: l.id } })
+                  }
+                >
+                  <Table.Td ff="monospace">{l.lot_number}</Table.Td>
+                  <Table.Td>{label(l.origin)}</Table.Td>
+                  <Table.Td>{l.supplier_lot_number ?? '–'}</Table.Td>
+                  <Table.Td>
+                    {l.expires_on ? day(l.expires_on) : '–'}{' '}
+                    {l.expiry_state !== 'ok' && l.expiry_state !== 'none' && (
+                      <InvBadge value={l.expiry_state} size="xs" />
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <InvBadge value={l.quality_status} />
+                  </Table.Td>
+                  <Table.Td ta="right">{q(l.on_hand, l.item.base_uom)}</Table.Td>
+                  <Table.Td ta="right">{q(l.reserved)}</Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+        <LoadMore query={lots} />
+      </QueryState>
+      {serials && (
+        <QueryState isLoading={units.isLoading} error={units.error}>
+          <Title order={5}>Serial numbers</Title>
+          {serialRows.length === 0 ? (
+            <Empty>No serial numbers yet.</Empty>
+          ) : (
+            <Table fz="sm" striped highlightOnHover>
+              <Table.Tbody>
+                {serialRows.map((s) => (
+                  <Table.Tr
+                    key={s.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() =>
+                      void navigate({
+                        to: '/inventory/serials/$serialId',
+                        params: { serialId: s.id },
+                      })
+                    }
+                  >
+                    <Table.Td ff="monospace">{s.serial_number}</Table.Td>
+                    <Table.Td>
+                      <InvBadge value={s.status} />
+                    </Table.Td>
+                    <Table.Td>
+                      <LocationText location={s.location} />
+                    </Table.Td>
+                    <Table.Td>
+                      {s.stock_status ? <InvBadge value={s.stock_status} /> : null}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )}
+          <LoadMore query={units} />
+        </QueryState>
+      )}
+    </Stack>
+  );
+}
+
+/** Reservations with a line for this item, newest first. */
+function ItemReservationsTab({ itemId }: { itemId: string }) {
+  const reservations = useItemReservations(itemId);
+  const navigate = useNavigate();
+  const rows = reservations.data?.pages.flatMap((p) => p.items) ?? [];
+  return (
+    <QueryState isLoading={reservations.isLoading} error={reservations.error}>
+      {rows.length === 0 ? (
+        <Empty>No reservations for this item.</Empty>
+      ) : (
+        <Table fz="sm" striped highlightOnHover>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Reservation</Table.Th>
+              <Table.Th>For</Table.Th>
+              <Table.Th>Plant</Table.Th>
+              <Table.Th>Required</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th>Allocation</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {rows.map((r) => (
+              <Table.Tr
+                key={r.id}
+                style={{ cursor: 'pointer' }}
+                onClick={() =>
+                  void navigate({
+                    to: '/inventory/reservations/$reservationId',
+                    params: { reservationId: r.id },
+                  })
+                }
+              >
+                <Table.Td ff="monospace">{r.reservation_number}</Table.Td>
+                <Table.Td>
+                  {label(r.reference_type)} {r.reference_number ?? ''}
+                </Table.Td>
+                <Table.Td>
+                  <PlantName siteId={r.site_id} />
+                </Table.Td>
+                <Table.Td>{r.required_date ? day(r.required_date) : '–'}</Table.Td>
+                <Table.Td>
+                  <InvBadge value={r.status} />
+                </Table.Td>
+                <Table.Td>
+                  <InvBadge value={r.allocation_status} />
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+      <LoadMore query={reservations} />
+    </QueryState>
+  );
+}
+
+const SUPPLIER_FIELDS: FieldSpec[] = [
+  { name: 'supplier_name', label: 'Supplier name', kind: 'text', required: true },
+  { name: 'supplier_item_code', label: 'Supplier item code', kind: 'text' },
+  { name: 'lead_time_days', label: 'Lead time (days)', kind: 'number', min: 0 },
+  { name: 'minimum_order_quantity', label: 'Minimum order quantity', kind: 'text' },
+  { name: 'purchase_uom', label: 'Purchase unit', kind: 'text' },
+  { name: 'last_unit_price', label: 'Last unit price', kind: 'text' },
+  { name: 'currency_code', label: 'Currency (e.g. USD)', kind: 'text' },
+  { name: 'is_preferred', label: 'Preferred supplier', kind: 'switch' },
+];
+
+/** Form values → supplier body (numbers, upper-case codes, boolean flag). */
+function supplierBody(v: FieldValues) {
+  const upper = (x: unknown) => (typeof x === 'string' && x ? x.toUpperCase() : null);
+  return {
+    ...v,
+    is_preferred: Boolean(v.is_preferred),
+    lead_time_days:
+      v.lead_time_days === null || v.lead_time_days === undefined || v.lead_time_days === ''
+        ? null
+        : Number(v.lead_time_days),
+    purchase_uom: upper(v.purchase_uom),
+    currency_code: upper(v.currency_code),
+  };
+}
+
 function SupplierTab({ itemId, canManage }: { itemId: string; canManage: boolean }) {
   const suppliers = useItemSuppliers(itemId);
-  const { submit, run } = useInvRun();
+  const { submit } = useInvRun();
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ItemSupplier | null>(null);
   return (
     <QueryState isLoading={suppliers.isLoading} error={suppliers.error}>
       <Stack>
@@ -691,29 +913,33 @@ function SupplierTab({ itemId, canManage }: { itemId: string; canManage: boolean
                 <Table.Td>{s.supplier_item_code ?? '–'}</Table.Td>
                 <Table.Td>{s.lead_time_days ?? '–'} d</Table.Td>
                 <Table.Td>
+                  {s.minimum_order_quantity
+                    ? `MOQ ${q(s.minimum_order_quantity, s.purchase_uom ?? '')}`
+                    : ''}
+                </Table.Td>
+                <Table.Td>
                   {s.last_unit_price ? money(s.last_unit_price, s.currency_code ?? 'USD') : '–'}
                 </Table.Td>
-                <Table.Td>{s.is_preferred ? <InvBadge value="active" /> : null}</Table.Td>
+                <Table.Td>{s.is_preferred ? <InvBadge value="preferred" /> : null}</Table.Td>
                 <Table.Td>
                   <InvBadge value={s.status} />
                 </Table.Td>
                 <Table.Td>
                   {canManage && (
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      onClick={() =>
-                        void run(
-                          {
-                            path: `/item-suppliers/${s.id}/${s.status === 'active' ? 'deactivate' : 'activate'}`,
-                            version: s.version,
-                          },
-                          'Updated',
-                        )
-                      }
-                    >
-                      {s.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </Button>
+                    <Group gap={4} justify="flex-end">
+                      <Button size="xs" variant="subtle" onClick={() => setEditing(s)}>
+                        Edit
+                      </Button>
+                      <ActionBar
+                        actions={[s.status === 'active' ? 'deactivate' : 'activate']}
+                        onAction={(a) =>
+                          submit(
+                            { path: `/item-suppliers/${s.id}/${a}`, version: s.version },
+                            `Supplier ${done(a)}`,
+                          )
+                        }
+                      />
+                    </Group>
                   )}
                 </Table.Td>
               </Table.Tr>
@@ -730,24 +956,41 @@ function SupplierTab({ itemId, canManage }: { itemId: string; canManage: boolean
             title="Add supplier"
             fields={[
               { name: 'supplier_code', label: 'Supplier code', kind: 'text', required: true },
-              { name: 'supplier_name', label: 'Supplier name', kind: 'text', required: true },
-              { name: 'supplier_item_code', label: 'Supplier item code', kind: 'text' },
-              { name: 'lead_time_days', label: 'Lead time (days)', kind: 'number', min: 0 },
-              { name: 'last_unit_price', label: 'Last unit price', kind: 'text' },
-              { name: 'is_preferred', label: 'Preferred supplier', kind: 'switch' },
+              ...SUPPLIER_FIELDS,
             ]}
             onClose={() => setAdding(false)}
             onSubmit={(v) =>
               submit(
-                {
-                  path: `/items/${itemId}/suppliers`,
-                  body: {
-                    ...v,
-                    is_preferred: Boolean(v.is_preferred),
-                    lead_time_days: v.lead_time_days ? Number(v.lead_time_days) : null,
-                  },
-                },
+                { path: `/items/${itemId}/suppliers`, body: supplierBody(v) },
                 'Supplier added',
+              )
+            }
+          />
+        )}
+        {editing && (
+          <FormModal
+            title={`Edit supplier ${editing.supplier_code}`}
+            initial={{
+              supplier_name: editing.supplier_name,
+              supplier_item_code: editing.supplier_item_code ?? '',
+              lead_time_days: editing.lead_time_days ?? '',
+              minimum_order_quantity: editing.minimum_order_quantity ?? '',
+              purchase_uom: editing.purchase_uom ?? '',
+              last_unit_price: editing.last_unit_price ?? '',
+              currency_code: editing.currency_code ?? '',
+              is_preferred: editing.is_preferred,
+            }}
+            fields={SUPPLIER_FIELDS}
+            onClose={() => setEditing(null)}
+            onSubmit={(v) =>
+              submit(
+                {
+                  path: `/item-suppliers/${editing.id}`,
+                  method: 'PATCH',
+                  body: supplierBody(v),
+                  version: editing.version,
+                },
+                'Supplier saved',
               )
             }
           />
@@ -876,7 +1119,18 @@ export function BalanceTable({
                   </Table.Td>
                   <Table.Td ta="right">{q(b.on_hand, b.item.base_uom)}</Table.Td>
                   <Table.Td ta="right">{q(b.reserved)}</Table.Td>
-                  <Table.Td ta="right">{q(b.free)}</Table.Td>
+                  {/* Unreserved, but only "available" stock can be issued or reserved. */}
+                  <Table.Td
+                    ta="right"
+                    c={b.stock_status === 'available' ? undefined : 'dimmed'}
+                    title={
+                      b.stock_status === 'available'
+                        ? undefined
+                        : `Not usable while ${label(b.stock_status)}`
+                    }
+                  >
+                    {q(b.free)}
+                  </Table.Td>
                   <Table.Td>{dateTime(b.last_movement_at)}</Table.Td>
                 </Table.Tr>
               ))}
@@ -1153,8 +1407,10 @@ export function WarehouseDetailPage() {
   const warehouses = useWarehouses();
   const locations = useLocations(warehouseId);
   const access = useAccess();
-  const { submit, run } = useInvRun();
+  const { submit } = useInvRun();
   const [creating, setCreating] = useState<{ parent: StorageLocation | null } | null>(null);
+  const [editingWarehouse, setEditingWarehouse] = useState(false);
+  const [editingLocation, setEditingLocation] = useState<StorageLocation | null>(null);
   const w = warehouses.data?.find((x) => x.id === warehouseId);
   const canManage = Boolean(w && access.can(P.warehouseManage, w.site_id));
   return (
@@ -1180,15 +1436,20 @@ export function WarehouseDetailPage() {
               </Group>
             </div>
             {canManage && (
-              <ActionBar
-                actions={[w.status === 'active' ? 'deactivate' : 'activate']}
-                onAction={(a, reason) =>
-                  run(
-                    { path: `/warehouses/${w.id}/${a}`, body: { reason }, version: w.version },
-                    'Warehouse updated',
-                  )
-                }
-              />
+              <Group gap="xs">
+                <Button size="xs" variant="light" onClick={() => setEditingWarehouse(true)}>
+                  Edit
+                </Button>
+                <ActionBar
+                  actions={[w.status === 'active' ? 'deactivate' : 'activate']}
+                  onAction={(a, reason) =>
+                    submit(
+                      { path: `/warehouses/${w.id}/${a}`, body: { reason }, version: w.version },
+                      'Warehouse updated',
+                    )
+                  }
+                />
+              </Group>
             )}
           </Group>
           <Tabs defaultValue="locations">
@@ -1230,12 +1491,19 @@ export function WarehouseDetailPage() {
                                   Add child
                                 </Button>
                               )}
+                              <Button
+                                size="xs"
+                                variant="subtle"
+                                onClick={() => setEditingLocation(l)}
+                              >
+                                Edit
+                              </Button>
                               <ActionBar
                                 actions={
                                   l.status === 'active' ? ['block', 'deactivate'] : ['activate']
                                 }
                                 onAction={(a, reason) =>
-                                  run(
+                                  submit(
                                     {
                                       path: `/locations/${l.id}/${a}`,
                                       body: { reason },
@@ -1285,6 +1553,89 @@ export function WarehouseDetailPage() {
                     body: { ...v, parent_id: creating.parent?.id ?? null, allowed_item_types: [] },
                   },
                   'Location created',
+                )
+              }
+            />
+          )}
+          {editingWarehouse && (
+            <FormModal
+              title={`Edit ${w.code}`}
+              initial={{
+                name: w.name,
+                warehouse_type: w.warehouse_type,
+                address: w.address ?? '',
+                description: w.description ?? '',
+              }}
+              fields={[
+                { name: 'name', label: 'Name', kind: 'text', required: true },
+                {
+                  name: 'warehouse_type',
+                  label: 'Type',
+                  kind: 'select',
+                  data: opts(WarehouseType.options),
+                  required: true,
+                },
+                { name: 'address', label: 'Address', kind: 'textarea' },
+                { name: 'description', label: 'Description', kind: 'textarea' },
+              ]}
+              onClose={() => setEditingWarehouse(false)}
+              onSubmit={(v) =>
+                submit(
+                  { path: `/warehouses/${w.id}`, method: 'PATCH', body: v, version: w.version },
+                  'Warehouse saved',
+                )
+              }
+            />
+          )}
+          {editingLocation && (
+            <FormModal
+              title={`Edit ${editingLocation.full_code}`}
+              initial={{
+                name: editingLocation.name,
+                is_storable: editingLocation.is_storable,
+                capacity_quantity: editingLocation.capacity_quantity ?? '',
+                capacity_uom: editingLocation.capacity_uom ?? '',
+                max_weight_kg: editingLocation.max_weight_kg ?? '',
+                storage_conditions: editingLocation.storage_conditions ?? '',
+                allowed_item_types: editingLocation.allowed_item_types,
+              }}
+              fields={[
+                { name: 'name', label: 'Name', kind: 'text' },
+                {
+                  name: 'is_storable',
+                  label: 'Storable (stock can be put here)',
+                  kind: 'switch',
+                },
+                { name: 'capacity_quantity', label: 'Capacity', kind: 'text' },
+                { name: 'capacity_uom', label: 'Capacity unit', kind: 'text' },
+                { name: 'max_weight_kg', label: 'Max weight (kg)', kind: 'text' },
+                { name: 'storage_conditions', label: 'Storage conditions', kind: 'text' },
+                {
+                  name: 'allowed_item_types',
+                  label: 'Allowed item types',
+                  kind: 'custom',
+                  render: (v, set) => (
+                    <MultiSelect
+                      label="Allowed item types"
+                      description="Empty: any item type"
+                      data={opts(ItemType.options)}
+                      value={(v as string[] | undefined) ?? []}
+                      onChange={set}
+                      clearable
+                    />
+                  ),
+                },
+              ]}
+              onClose={() => setEditingLocation(null)}
+              onSubmit={(v) =>
+                submit(
+                  {
+                    path: `/locations/${editingLocation.id}`,
+                    method: 'PATCH',
+                    body: { ...v, allowed_item_types: v.allowed_item_types ?? [] },
+                    version: editingLocation.version,
+                  },
+                  'Location saved',
                 )
               }
             />
@@ -1368,7 +1719,7 @@ export function InventoryReportsPage() {
               <Table.Thead>
                 <Table.Tr>
                   {columns.map((c) => (
-                    <Table.Th key={c}>{label(c)}</Table.Th>
+                    <Table.Th key={c}>{c === 'site_id' ? 'plant' : label(c)}</Table.Th>
                   ))}
                 </Table.Tr>
               </Table.Thead>
@@ -1399,7 +1750,10 @@ export function InventorySettingsPage() {
   const access = useAccess();
   const { submit, run } = useInvRun();
   const [editing, setEditing] = useState<string | null>(null);
+  const [editUom, setEditUom] = useState<Uom | null>(null);
+  const [editConversion, setEditConversion] = useState<UomConversion | null>(null);
   const canItems = access.can(P.itemManage);
+  const statusActions = (status: string) => [status === 'active' ? 'deactivate' : 'activate'];
   return (
     <Stack>
       <Title order={2}>Inventory settings</Title>
@@ -1408,6 +1762,7 @@ export function InventorySettingsPage() {
           <Tabs.Tab value="policy">Policy</Tabs.Tab>
           <Tabs.Tab value="uoms">Units</Tabs.Tab>
           <Tabs.Tab value="conversions">Conversions</Tabs.Tab>
+          <Tabs.Tab value="convert">Converter</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="policy" pt="md">
           <QueryState isLoading={policy.isLoading} error={policy.error}>
@@ -1465,6 +1820,24 @@ export function InventorySettingsPage() {
                       <Table.Td>
                         <InvBadge value={u.status} />
                       </Table.Td>
+                      <Table.Td>
+                        {canItems && (
+                          <Group gap={4} justify="flex-end">
+                            <Button size="xs" variant="subtle" onClick={() => setEditUom(u)}>
+                              Edit
+                            </Button>
+                            <ActionBar
+                              actions={statusActions(u.status)}
+                              onAction={(a) =>
+                                submit(
+                                  { path: `/uoms/${u.id}/${a}`, version: u.version },
+                                  `Unit ${done(a)}`,
+                                )
+                              }
+                            />
+                          </Group>
+                        )}
+                      </Table.Td>
                     </Table.Tr>
                   ))}
                 </Table.Tbody>
@@ -1491,6 +1864,24 @@ export function InventorySettingsPage() {
                       <Table.Td>
                         <InvBadge value={c.status} />
                       </Table.Td>
+                      <Table.Td>
+                        {canItems && (
+                          <Group gap={4} justify="flex-end">
+                            <Button size="xs" variant="subtle" onClick={() => setEditConversion(c)}>
+                              Edit factor
+                            </Button>
+                            <ActionBar
+                              actions={statusActions(c.status)}
+                              onAction={(a) =>
+                                submit(
+                                  { path: `/uom-conversions/${c.id}/${a}`, version: c.version },
+                                  `Conversion ${done(a)}`,
+                                )
+                              }
+                            />
+                          </Group>
+                        )}
+                      </Table.Td>
                     </Table.Tr>
                   ))}
                 </Table.Tbody>
@@ -1498,7 +1889,58 @@ export function InventorySettingsPage() {
             </Stack>
           </QueryState>
         </Tabs.Panel>
+        <Tabs.Panel value="convert" pt="md">
+          <UnitConverter />
+        </Tabs.Panel>
       </Tabs>
+      {editUom && (
+        <FormModal
+          title={`Edit unit ${editUom.code}`}
+          initial={{ name: editUom.name, dimension: editUom.dimension, decimals: editUom.decimals }}
+          fields={[
+            { name: 'name', label: 'Name', kind: 'text', required: true },
+            {
+              name: 'dimension',
+              label: 'Dimension',
+              kind: 'select',
+              data: opts(UomDimension.options),
+              required: true,
+            },
+            { name: 'decimals', label: 'Decimals', kind: 'number', min: 0, max: 6 },
+          ]}
+          onClose={() => setEditUom(null)}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/uoms/${editUom.id}`,
+                method: 'PATCH',
+                body: { ...v, decimals: Number(v.decimals ?? 0) },
+                version: editUom.version,
+              },
+              'Unit saved',
+            )
+          }
+        />
+      )}
+      {editConversion && (
+        <FormModal
+          title={`1 ${editConversion.from_uom} = ? ${editConversion.to_uom}`}
+          initial={{ factor: editConversion.factor }}
+          fields={[{ name: 'factor', label: 'Factor', kind: 'text', required: true }]}
+          onClose={() => setEditConversion(null)}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/uom-conversions/${editConversion.id}`,
+                method: 'PATCH',
+                body: { factor: String(v.factor) },
+                version: editConversion.version,
+              },
+              'Conversion saved',
+            )
+          }
+        />
+      )}
       {editing === 'policy' && policy.data && (
         <PolicyForm policy={policy.data} onClose={() => setEditing(null)} />
       )}
@@ -1546,7 +1988,20 @@ export function InventorySettingsPage() {
               kind: 'text',
               required: true,
             },
-            { name: 'item_id', label: 'Item id (empty: all items)', kind: 'text' },
+            {
+              name: 'item_id',
+              label: 'Item',
+              kind: 'custom',
+              render: (v, set, error) => (
+                <InventoryItemPicker
+                  label="Item"
+                  description="Empty: the conversion applies to all items"
+                  value={(v as string) ?? null}
+                  onChange={set}
+                  error={error}
+                />
+              ),
+            },
           ]}
           onClose={() => setEditing(null)}
           onSubmit={(v) =>
@@ -1563,6 +2018,56 @@ export function InventorySettingsPage() {
             )
           }
         />
+      )}
+    </Stack>
+  );
+}
+
+/** Converts a quantity of an item between units (item conversions first, then global ones). */
+function UnitConverter() {
+  const [itemId, setItemId] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState('1');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [args] = useDebouncedValue({ itemId, quantity, from, to }, 300);
+  const result = useConvert(args);
+  return (
+    <Stack maw={720}>
+      <Group grow align="flex-end">
+        <InventoryItemPicker label="Item" value={itemId} onChange={setItemId} />
+        <TextInput
+          label="Quantity"
+          value={quantity}
+          onChange={(e) => setQuantity(e.currentTarget.value)}
+        />
+        <TextInput
+          label="From unit"
+          value={from}
+          onChange={(e) => setFrom(e.currentTarget.value.toUpperCase())}
+        />
+        <TextInput
+          label="To unit"
+          placeholder="Base unit"
+          value={to}
+          onChange={(e) => setTo(e.currentTarget.value.toUpperCase())}
+        />
+      </Group>
+      {result.error ? (
+        <Alert color="orange">{describeError(result.error)}</Alert>
+      ) : result.data ? (
+        <Text size="lg">
+          {q(result.data.quantity)} {result.data.from} ={' '}
+          <b>
+            {q(result.data.result)} {result.data.to}
+          </b>{' '}
+          <Text span size="sm" c="dimmed">
+            (factor {result.data.factor})
+          </Text>
+        </Text>
+      ) : (
+        <Text size="sm" c="dimmed">
+          Choose an item, a quantity and the unit to convert from.
+        </Text>
       )}
     </Stack>
   );

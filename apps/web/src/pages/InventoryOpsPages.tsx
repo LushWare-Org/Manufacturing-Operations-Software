@@ -7,7 +7,9 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import {
+  ActionIcon,
   Alert,
+  Anchor,
   Button,
   Card,
   Group,
@@ -24,12 +26,15 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
+import { z } from 'zod';
 import {
   AdjustmentReason,
   ConsumptionReferenceType,
   ExpiryState,
+  LotOrigin,
   MOVEMENT_DIRECTION,
   MOVEMENT_ENDPOINT_TYPES,
+  OrderMaterial,
   ReservationReferenceType,
   SerialStatus,
   StockStatus,
@@ -37,10 +42,12 @@ import {
   type MovementEndpoint,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
-import { describeError } from '../api/client';
+import { api, describeError } from '../api/client';
 import {
   useAdjustment,
   useAdjustments,
+  useAvailabilityCheck,
+  useCompatibleParts,
   useConsumptionRecord,
   useConsumptionRecords,
   useLot,
@@ -49,6 +56,7 @@ import {
   useMovements,
   useReservation,
   useReservations,
+  useSerial,
   useSerials,
   useTraceability,
 } from '../api/inventory';
@@ -66,6 +74,7 @@ import {
   WarehousePicker,
   day,
   emptyLine,
+  done,
   label,
   lineBody,
   money,
@@ -73,9 +82,17 @@ import {
   useInvRun,
   type LineDraft,
 } from '../components/InventoryParts';
-import { PlantPicker } from '../components/Pickers';
+import { MachinePicker } from '../components/MachineParts';
+import { PlantPicker, ProductionOrderPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
-import { ActionBar, Empty, FormModal, PlantName, dateTime } from '../components/WorkforceParts';
+import {
+  ActionBar,
+  Empty,
+  FormModal,
+  PlantName,
+  dateTime,
+  type FieldSpec,
+} from '../components/WorkforceParts';
 import { fieldErrors } from '../lib/forms';
 import { BalanceTable, LedgerTable } from './InventoryPages';
 
@@ -101,6 +118,8 @@ const RESERVATION_PERMISSION: Record<string, string> = {
   release: 'inventory.reservation.release',
   issue: 'inventory.reservation.issue',
 };
+/** Decisions that separation of duties keeps from the requester. */
+const DECISIONS = new Set(['approve', 'reject']);
 const ADJUSTMENT_PERMISSION: Record<string, string> = {
   submit: 'inventory.adjustment.create',
   cancel: 'inventory.adjustment.create',
@@ -381,7 +400,7 @@ export function MovementDetailPage() {
   const { movementId } = useParams({ from: '/app/inventory/movements/$movementId' });
   const movement = useMovement(movementId);
   const access = useAccess();
-  const { run } = useInvRun();
+  const { submit } = useInvRun();
   const navigate = useNavigate();
   const m = movement.data;
   return (
@@ -404,14 +423,18 @@ export function MovementDetailPage() {
               actions={m.allowed_actions.filter((a) =>
                 access.can(ACTION_PERMISSION[a] ?? '', m.site_id),
               )}
+              reasonRequired={['reverse']}
+              confirm={{
+                post: 'Posting updates stock, lots and values now. Only a reversal can undo it.',
+              }}
               onAction={(a, reason) =>
-                run(
+                submit(
                   {
                     path: `/movements/${m.id}/${a}`,
                     body: a === 'post' ? {} : { reason },
                     version: m.version,
                   },
-                  `Movement ${label(a)}`,
+                  `Movement ${done(a)}`,
                 )
               }
             />
@@ -658,9 +681,19 @@ export function ReservationsPage() {
 interface ReservationLineDraft {
   key: number;
   item_id: string | null;
+  /** Picker label for items filled in from an order or a compatibility list. */
+  item_label?: string;
   quantity: string;
+  uom: string;
   override: string;
 }
+const emptyReservationLine = (): ReservationLineDraft => ({
+  key: Date.now() + Math.random(),
+  item_id: null,
+  quantity: '',
+  uom: '',
+  override: '',
+});
 
 function NewReservationModal({
   initialSite,
@@ -676,13 +709,69 @@ function NewReservationModal({
   const [machineId, setMachineId] = useState('');
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [requiredDate, setRequiredDate] = useState('');
-  const [lines, setLines] = useState<ReservationLineDraft[]>([
-    { key: 1, item_id: null, quantity: '', override: '' },
-  ]);
+  const [lines, setLinesState] = useState<ReservationLineDraft[]>([emptyReservationLine()]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [filling, setFilling] = useState(false);
   const { submit } = useInvRun();
   const navigate = useNavigate();
+  const check = useAvailabilityCheck();
+  const parts = useCompatibleParts(
+    referenceType === 'maintenance_work_order' ? machineId || null : null,
+  );
+  /** Any change to the lines makes an earlier availability result stale. */
+  const setLines = (next: ReservationLineDraft[]) => {
+    setLinesState(next);
+    check.reset();
+  };
+  const patch = (key: number, change: Partial<ReservationLineDraft>) =>
+    setLines(lines.map((x) => (x.key === key ? { ...x, ...change } : x)));
+  const filled = lines.filter((l) => l.item_id && Number(l.quantity) > 0);
+  /** Adds lines, replacing a still-empty first line. */
+  const addLines = (extra: ReservationLineDraft[]) =>
+    setLines([...lines.filter((l) => l.item_id || l.quantity), ...extra]);
+
+  const fillFromOrder = async () => {
+    setFilling(true);
+    setError(null);
+    try {
+      const materials = await api(`/api/v1/production-orders/${orderId}/materials`, {
+        schema: z.array(OrderMaterial),
+      });
+      const wanted = materials.filter((m) => !m.is_optional && Number(m.required_quantity) > 0);
+      if (wanted.length === 0) setError('The order has no required materials.');
+      else
+        setLines(
+          wanted.map((m) => ({
+            ...emptyReservationLine(),
+            item_id: m.item.id,
+            item_label: `${m.item.code} · ${m.item.name}`,
+            quantity: m.required_quantity,
+            uom: m.uom,
+          })),
+        );
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setFilling(false);
+    }
+  };
+
+  const runCheck = () => {
+    if (!siteId) return setError('Choose a plant first.');
+    setError(null);
+    check.mutate({
+      site_id: siteId,
+      warehouse_id: warehouseId,
+      required_date: requiredDate || null,
+      lines: filled.map((l) => ({
+        item_id: l.item_id!,
+        quantity: l.quantity.trim(),
+        uom: l.uom.trim() || null,
+      })),
+    });
+  };
+
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -702,6 +791,7 @@ function NewReservationModal({
             lines: lines.map((l) => ({
               item_id: l.item_id,
               quantity: l.quantity,
+              uom: l.uom.trim() || null,
               compatibility_override_reason: l.override.trim() || null,
             })),
           },
@@ -740,10 +830,11 @@ function NewReservationModal({
         </Group>
         <Group grow align="flex-end">
           {referenceType === 'production_order' && (
-            <TextInput
-              label="Production order id"
-              value={orderId}
-              onChange={(e) => setOrderId(e.currentTarget.value)}
+            <ProductionOrderPicker
+              siteId={siteId}
+              label="Production order"
+              value={orderId || null}
+              onChange={(v) => setOrderId(v ?? '')}
             />
           )}
           <TextInput
@@ -752,10 +843,11 @@ function NewReservationModal({
             onChange={(e) => setReference(e.currentTarget.value)}
           />
           {referenceType === 'maintenance_work_order' && (
-            <TextInput
-              label="Machine id"
-              value={machineId}
-              onChange={(e) => setMachineId(e.currentTarget.value)}
+            <MachinePicker
+              siteId={siteId}
+              label="Machine"
+              value={machineId || null}
+              onChange={(v) => setMachineId(v ?? '')}
             />
           )}
           <TextInput
@@ -765,45 +857,148 @@ function NewReservationModal({
             onChange={(e) => setRequiredDate(e.currentTarget.value)}
           />
         </Group>
+        {referenceType === 'production_order' && orderId && (
+          <Button
+            variant="light"
+            size="xs"
+            w="fit-content"
+            loading={filling}
+            onClick={() => void fillFromOrder()}
+          >
+            Fill lines from the order's materials
+          </Button>
+        )}
+        {referenceType === 'maintenance_work_order' && machineId && (
+          <Card withBorder padding="xs">
+            <Text size="sm" fw={600} mb={4}>
+              Spare parts that fit this machine
+            </Text>
+            {parts.isLoading ? (
+              <Text size="sm" c="dimmed">
+                Loading…
+              </Text>
+            ) : (parts.data ?? []).length === 0 ? (
+              <Text size="sm" c="dimmed">
+                No compatible parts are listed for this machine or its category.
+              </Text>
+            ) : (
+              <Group gap={6}>
+                {(parts.data ?? []).map((p) => (
+                  <Button
+                    key={p.item.id}
+                    size="compact-xs"
+                    variant="light"
+                    disabled={lines.some((l) => l.item_id === p.item.id)}
+                    onClick={() =>
+                      addLines([
+                        {
+                          ...emptyReservationLine(),
+                          item_id: p.item.id,
+                          item_label: `${p.item.code} · ${p.item.name}`,
+                          quantity: '1',
+                        },
+                      ])
+                    }
+                  >
+                    {p.item.code} · {q(p.available, p.item.base_uom)} free
+                  </Button>
+                ))}
+              </Group>
+            )}
+          </Card>
+        )}
         {lines.map((l, i) => (
           <Group key={l.key} grow align="flex-end">
             <InventoryItemPicker
               label={`Item ${i + 1}`}
               value={l.item_id}
-              onChange={(v) =>
-                setLines(lines.map((x) => (x.key === l.key ? { ...x, item_id: v } : x)))
-              }
+              selectedLabel={l.item_label}
+              onChange={(v) => patch(l.key, { item_id: v, item_label: undefined })}
             />
             <TextInput
               label="Quantity"
               value={l.quantity}
-              onChange={(e) => {
-                const value = e.currentTarget.value;
-                setLines(lines.map((x) => (x.key === l.key ? { ...x, quantity: value } : x)));
-              }}
+              onChange={(e) => patch(l.key, { quantity: e.currentTarget.value })}
+            />
+            <TextInput
+              label="Unit"
+              placeholder="Base unit"
+              maw={110}
+              value={l.uom}
+              onChange={(e) => patch(l.key, { uom: e.currentTarget.value.toUpperCase() })}
             />
             {referenceType === 'maintenance_work_order' && (
               <TextInput
                 label="Compatibility override reason"
                 value={l.override}
-                onChange={(e) => {
-                  const value = e.currentTarget.value;
-                  setLines(lines.map((x) => (x.key === l.key ? { ...x, override: value } : x)));
-                }}
+                onChange={(e) => patch(l.key, { override: e.currentTarget.value })}
               />
+            )}
+            {lines.length > 1 && (
+              <ActionIcon
+                variant="subtle"
+                color="red"
+                maw={28}
+                aria-label={`Remove line ${i + 1}`}
+                onClick={() => setLines(lines.filter((x) => x.key !== l.key))}
+              >
+                ×
+              </ActionIcon>
             )}
           </Group>
         ))}
-        <Button
-          variant="subtle"
-          size="xs"
-          w="fit-content"
-          onClick={() =>
-            setLines([...lines, { key: Date.now(), item_id: null, quantity: '', override: '' }])
-          }
-        >
-          Add line
-        </Button>
+        <Group gap="xs">
+          <Button
+            variant="subtle"
+            size="xs"
+            onClick={() => setLines([...lines, emptyReservationLine()])}
+          >
+            Add line
+          </Button>
+          <Button
+            variant="light"
+            size="xs"
+            disabled={filled.length === 0}
+            loading={check.isPending}
+            onClick={runCheck}
+          >
+            Check availability
+          </Button>
+        </Group>
+        {check.error && <Alert color="orange">{describeError(check.error)}</Alert>}
+        {check.data && (
+          <Card withBorder padding="xs">
+            <Text size="sm" fw={600} c={check.data.sufficient ? 'teal' : 'orange'} mb={4}>
+              {check.data.sufficient
+                ? 'Enough free stock for every line.'
+                : 'Not enough free stock for some lines.'}
+            </Text>
+            <Table fz="sm">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Item</Table.Th>
+                  <Table.Th ta="right">Requested</Table.Th>
+                  <Table.Th ta="right">Free</Table.Th>
+                  <Table.Th ta="right">Shortage</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {check.data.lines.map((l, i) => (
+                  <Table.Tr key={`${l.item.id}-${i}`}>
+                    <Table.Td>
+                      <ItemLink item={l.item} />
+                    </Table.Td>
+                    <Table.Td ta="right">{q(l.base_quantity, l.item.base_uom)}</Table.Td>
+                    <Table.Td ta="right">{q(l.available)}</Table.Td>
+                    <Table.Td ta="right" c={l.sufficient ? undefined : 'red'}>
+                      {l.sufficient ? '–' : q(l.shortage)}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        )}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>
             Cancel
@@ -821,7 +1016,7 @@ export function ReservationDetailPage() {
   const { reservationId } = useParams({ from: '/app/inventory/reservations/$reservationId' });
   const reservation = useReservation(reservationId);
   const access = useAccess();
-  const { run, submit } = useInvRun();
+  const { submit } = useInvRun();
   const [issuing, setIssuing] = useState(false);
   const r = reservation.data;
   return (
@@ -851,17 +1046,30 @@ export function ReservationDetailPage() {
                 )}
               <ActionBar
                 actions={r.allowed_actions.filter(
-                  (a) => a !== 'issue' && access.can(RESERVATION_PERMISSION[a] ?? '', r.site_id),
+                  (a) =>
+                    a !== 'issue' &&
+                    access.can(RESERVATION_PERMISSION[a] ?? '', r.site_id) &&
+                    // The requester cannot decide their own request (the server refuses too).
+                    !(DECISIONS.has(a) && r.requested_by === access.grant?.user_id),
                 )}
+                confirm={{
+                  approve: 'Approving allocates stock to this reservation for the requested lines.',
+                }}
                 onAction={(a, reason) =>
-                  run(
+                  submit(
                     { path: `/reservations/${r.id}/${a}`, body: { reason }, version: r.version },
-                    `Reservation ${label(a)}`,
+                    `Reservation ${done(a)}`,
                   )
                 }
               />
             </Group>
           </Group>
+          {r.status === 'pending_approval' && r.requested_by === access.grant?.user_id && (
+            <Alert color="yellow">
+              Waiting for approval by someone other than you: requesters cannot approve their own
+              reservations.
+            </Alert>
+          )}
           <Facts
             rows={[
               ['Required date', day(r.required_date)],
@@ -914,12 +1122,13 @@ export function ReservationDetailPage() {
           {issuing && (
             <FormModal
               title="Issue reserved material"
+              // Only stock already reserved for a line can be issued (in the item's base unit).
               fields={r.lines
-                .filter((l) => Number(l.remaining_quantity) > 0)
+                .filter((l) => Number(l.reserved_quantity) > 0)
                 .flatMap((l) => [
                   {
                     name: `qty_${l.id}`,
-                    label: `${l.item.code} quantity (open ${q(l.remaining_quantity, l.uom)})`,
+                    label: `${l.item.code} quantity (reserved ${q(l.reserved_quantity, l.item.base_uom)})`,
                     kind: 'text' as const,
                   },
                   ...(l.item.tracking === 'serial'
@@ -933,7 +1142,9 @@ export function ReservationDetailPage() {
                     : []),
                 ])}
               initial={Object.fromEntries(
-                r.lines.map((l) => [`qty_${l.id}`, l.remaining_quantity]),
+                r.lines
+                  .filter((l) => Number(l.reserved_quantity) > 0)
+                  .map((l) => [`qty_${l.id}`, l.reserved_quantity]),
               )}
               onClose={() => setIssuing(false)}
               onSubmit={(v) =>
@@ -958,7 +1169,13 @@ export function ReservationDetailPage() {
                   'Material issued',
                 )
               }
-            />
+            >
+              <Text size="sm" c="dimmed">
+                {r.lines.some((l) => Number(l.reserved_quantity) > 0)
+                  ? "Issue up to the reserved quantity of each line, in the item's base unit. Lines without reserved stock (shortages) cannot be issued yet."
+                  : 'No stock is reserved for this reservation yet, so nothing can be issued.'}
+              </Text>
+            </FormModal>
           )}
         </Stack>
       )}
@@ -979,9 +1196,65 @@ export function LotsPage() {
   const navigate = useNavigate();
   const lotRows = lots.data?.pages.flatMap((p) => p.items) ?? [];
   const serialRows = serials.data?.pages.flatMap((p) => p.items) ?? [];
+  const access = useAccess();
+  const { submit } = useInvRun();
+  const [registering, setRegistering] = useState(false);
   return (
     <Stack>
-      <Title order={2}>Lots & serial numbers</Title>
+      <Group justify="space-between">
+        <Title order={2}>Lots & serial numbers</Title>
+        {access.canAny(LOT_MANAGE) && (
+          <Button onClick={() => setRegistering(true)}>Register lot</Button>
+        )}
+      </Group>
+      {registering && (
+        <FormModal
+          title="Register lot"
+          initial={{ origin: 'purchase' }}
+          fields={[
+            {
+              name: 'item_id',
+              label: 'Item',
+              kind: 'custom',
+              render: (v, set, error) => (
+                <InventoryItemPicker
+                  label="Item"
+                  withAsterisk
+                  value={(v as string) ?? null}
+                  onChange={set}
+                  error={error}
+                />
+              ),
+            },
+            {
+              name: 'lot_number',
+              label: 'Lot number',
+              kind: 'text',
+              description: 'Leave empty to number it automatically',
+            },
+            {
+              name: 'origin',
+              label: 'Origin',
+              kind: 'select',
+              data: opts(LotOrigin.options),
+              required: true,
+            },
+            ...LOT_DETAIL_FIELDS,
+          ]}
+          onClose={() => setRegistering(false)}
+          onSubmit={async (v) => {
+            const lot = (await submit({ path: '/lots', body: v }, 'Lot registered')) as {
+              id: string;
+            };
+            void navigate({ to: '/inventory/lots/$lotId', params: { lotId: lot.id } });
+          }}
+        >
+          <Text size="sm" c="dimmed">
+            Registers the lot ahead of its receipt (for example from an advance shipping notice).
+            Stock arrives with a receipt that names this lot number.
+          </Text>
+        </FormModal>
+      )}
       <Tabs
         value={view}
         onChange={(v) => {
@@ -1093,7 +1366,16 @@ export function LotsPage() {
               </Table.Thead>
               <Table.Tbody>
                 {serialRows.map((s) => (
-                  <Table.Tr key={s.id}>
+                  <Table.Tr
+                    key={s.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() =>
+                      void navigate({
+                        to: '/inventory/serials/$serialId',
+                        params: { serialId: s.id },
+                      })
+                    }
+                  >
                     <Table.Td ff="monospace">{s.serial_number}</Table.Td>
                     <Table.Td>
                       <ItemLink item={s.item} />
@@ -1127,6 +1409,7 @@ export function LotDetailPage() {
   const access = useAccess();
   const { submit } = useInvRun();
   const [changing, setChanging] = useState(false);
+  const [editing, setEditing] = useState(false);
   const l = lot.data;
   return (
     <QueryState isLoading={lot.isLoading} error={lot.error}>
@@ -1143,11 +1426,18 @@ export function LotDetailPage() {
                 <ItemLink item={l.item} />
               </Group>
             </div>
-            {access.canAny('inventory.quality.manage') && (
-              <Button size="xs" onClick={() => setChanging(true)}>
-                Change quality status
-              </Button>
-            )}
+            <Group gap="xs">
+              {access.canAny(LOT_MANAGE) && (
+                <Button size="xs" variant="light" onClick={() => setEditing(true)}>
+                  Edit details
+                </Button>
+              )}
+              {access.canAny('inventory.quality.manage') && (
+                <Button size="xs" onClick={() => setChanging(true)}>
+                  Change quality status
+                </Button>
+              )}
+            </Group>
           </Group>
           <SimpleGrid cols={{ base: 1, md: 2 }}>
             <Facts
@@ -1171,6 +1461,8 @@ export function LotDetailPage() {
                 ['Reserved', q(l.reserved)],
                 ['Status reason', l.status_reason ?? '–'],
                 ['Purchase order', l.purchase_order_reference ?? '–'],
+                ['Manufacturer lot', l.manufacturer_lot_number ?? '–'],
+                ['Notes', l.notes ?? '–'],
               ]}
             />
           </SimpleGrid>
@@ -1241,6 +1533,33 @@ export function LotDetailPage() {
               </QueryState>
             </Tabs.Panel>
           </Tabs>
+          {editing && (
+            <FormModal
+              title={`Edit lot ${l.lot_number}`}
+              initial={{
+                supplier_code: l.supplier_code ?? '',
+                supplier_name: l.supplier_name ?? '',
+                supplier_lot_number: l.supplier_lot_number ?? '',
+                manufacturer_lot_number: l.manufacturer_lot_number ?? '',
+                manufactured_on: l.manufactured_on ?? '',
+                expires_on: l.expires_on ?? '',
+                purchase_order_reference: l.purchase_order_reference ?? '',
+                notes: l.notes ?? '',
+              }}
+              fields={LOT_DETAIL_FIELDS}
+              onClose={() => setEditing(false)}
+              onSubmit={(v) =>
+                submit(
+                  { path: `/lots/${l.id}`, method: 'PATCH', body: v, version: l.version },
+                  'Lot saved',
+                )
+              }
+            >
+              <Text size="sm" c="dimmed">
+                A new expiry date takes effect for FEFO picking and the expiry job straight away.
+              </Text>
+            </FormModal>
+          )}
           {changing && (
             <FormModal
               title={`Quality status of ${l.lot_number}`}
@@ -1268,6 +1587,98 @@ export function LotDetailPage() {
                 movement per plant.
               </Text>
             </FormModal>
+          )}
+        </Stack>
+      )}
+    </QueryState>
+  );
+}
+
+const LOT_MANAGE = 'inventory.lot.manage';
+const LOT_DETAIL_FIELDS: FieldSpec[] = [
+  { name: 'supplier_code', label: 'Supplier code', kind: 'text' },
+  { name: 'supplier_name', label: 'Supplier name', kind: 'text' },
+  { name: 'supplier_lot_number', label: 'Supplier lot number', kind: 'text' },
+  { name: 'manufacturer_lot_number', label: 'Manufacturer lot number', kind: 'text' },
+  { name: 'manufactured_on', label: 'Manufactured on', kind: 'date' },
+  { name: 'expires_on', label: 'Expires on', kind: 'date' },
+  { name: 'purchase_order_reference', label: 'Purchase order', kind: 'text' },
+  { name: 'notes', label: 'Notes', kind: 'textarea' },
+];
+
+export function SerialDetailPage() {
+  const { serialId } = useParams({ from: '/app/inventory/serials/$serialId' });
+  const serial = useSerial(serialId);
+  const navigate = useNavigate();
+  const s = serial.data;
+  return (
+    <QueryState isLoading={serial.isLoading} error={serial.error}>
+      {s && (
+        <Stack>
+          <div>
+            <Title order={2} ff="monospace">
+              {s.serial_number}
+            </Title>
+            <Group gap="xs">
+              <InvBadge value={s.status} />
+              {s.stock_status && <InvBadge value={s.stock_status} />}
+              <ItemLink item={s.item} />
+            </Group>
+          </div>
+          <Facts
+            rows={[
+              ['Plant', s.site_id ? <PlantName key="p" siteId={s.site_id} /> : '–'],
+              ['Location', <LocationText key="l" location={s.location} />],
+              ['Last change', dateTime(s.updated_at)],
+            ]}
+          />
+          <Title order={4}>History</Title>
+          {s.history.length === 0 ? (
+            <Empty>No movements yet.</Empty>
+          ) : (
+            <Table fz="sm" striped>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>When</Table.Th>
+                  <Table.Th>Movement</Table.Th>
+                  <Table.Th>From</Table.Th>
+                  <Table.Th>To</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {s.history.map((h) => (
+                  <Table.Tr key={h.id}>
+                    <Table.Td>{dateTime(h.occurred_at)}</Table.Td>
+                    <Table.Td>
+                      <Anchor
+                        size="sm"
+                        ff="monospace"
+                        onClick={() =>
+                          void navigate({
+                            to: '/inventory/movements/$movementId',
+                            params: { movementId: h.movement_id },
+                          })
+                        }
+                      >
+                        {h.movement_number}
+                      </Anchor>{' '}
+                      {label(h.movement_type)}
+                    </Table.Td>
+                    <Table.Td>
+                      <LocationText location={h.from_location} />
+                    </Table.Td>
+                    <Table.Td>
+                      <LocationText location={h.to_location} />
+                    </Table.Td>
+                    <Table.Td>
+                      {h.from_status ? `${label(h.from_status)} → ` : ''}
+                      {label(h.to_status)}
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
           )}
         </Stack>
       )}
@@ -1392,7 +1803,20 @@ export function ConsumptionPage() {
               data: opts(ConsumptionReferenceType.options),
               required: true,
             },
-            { name: 'production_order_id', label: 'Production order id', kind: 'text' },
+            {
+              name: 'production_order_id',
+              label: 'Production order',
+              kind: 'custom',
+              render: (v, set, error, values) => (
+                <ProductionOrderPicker
+                  siteId={(values.site_id as string) ?? null}
+                  label="Production order"
+                  value={(v as string) ?? null}
+                  onChange={set}
+                  error={error}
+                />
+              ),
+            },
             { name: 'reference_number', label: 'Reference number', kind: 'text' },
             { name: 'notes', label: 'Notes', kind: 'textarea' },
           ]}
@@ -1410,7 +1834,7 @@ export function ConsumptionDetailPage() {
   const { recordId } = useParams({ from: '/app/inventory/consumption/$recordId' });
   const record = useConsumptionRecord(recordId);
   const access = useAccess();
-  const { run, submit } = useInvRun();
+  const { submit } = useInvRun();
   const [dialog, setDialog] = useState<'wastage' | 'return' | 'plan' | null>(null);
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const r = record.data;
@@ -1451,10 +1875,14 @@ export function ConsumptionDetailPage() {
                 )}
                 <ActionBar
                   actions={[r.status === 'open' ? 'close' : 'reopen']}
+                  confirm={{
+                    close:
+                      'Closing fixes the actual consumption and variance of this record. It can be reopened later.',
+                  }}
                   onAction={(a, reason) =>
-                    run(
+                    submit(
                       { path: `/consumption/${r.id}/${a}`, body: { reason }, version: r.version },
-                      `Record ${label(a)}`,
+                      `Record ${done(a)}`,
                     )
                   }
                 />
@@ -1520,10 +1948,12 @@ export function ConsumptionDetailPage() {
                 Movements
               </Text>
               {r.movements.map((m) => (
-                <Text key={m.id} size="sm">
-                  {m.movement_number} · {label(m.movement_type)} · {q(m.total_quantity)} ·{' '}
+                <Group key={m.id} gap={6}>
+                  <Text size="sm">
+                    {m.movement_number} · {label(m.movement_type)} · {q(m.total_quantity)} ·
+                  </Text>
                   <InvBadge value={m.status} size="xs" />
-                </Text>
+                </Group>
               ))}
             </Card>
           </SimpleGrid>
@@ -1861,7 +2291,7 @@ export function AdjustmentDetailPage() {
   const { adjustmentId } = useParams({ from: '/app/inventory/adjustments/$adjustmentId' });
   const adjustment = useAdjustment(adjustmentId);
   const access = useAccess();
-  const { run, submit } = useInvRun();
+  const { submit } = useInvRun();
   const [counting, setCounting] = useState(false);
   const a = adjustment.data;
   return (
@@ -1890,17 +2320,27 @@ export function AdjustmentDetailPage() {
                   </Button>
                 )}
               <ActionBar
-                actions={a.allowed_actions.filter((x) =>
-                  access.can(ADJUSTMENT_PERMISSION[x] ?? '', a.site_id),
+                actions={a.allowed_actions.filter(
+                  (x) =>
+                    access.can(ADJUSTMENT_PERMISSION[x] ?? '', a.site_id) &&
+                    // Four-eyes: whoever created or submitted it cannot decide it.
+                    !(
+                      DECISIONS.has(x) &&
+                      [a.created_by, a.submitted_by].includes(access.grant?.user_id ?? '-')
+                    ),
                 )}
+                confirm={{
+                  approve: 'Approving lets this adjustment be posted to stock.',
+                  post: 'Posting changes stock by the counted differences now. Only a new adjustment can undo it.',
+                }}
                 onAction={(x, reason) =>
-                  run(
+                  submit(
                     {
                       path: `/adjustments/${a.id}/${x}`,
                       body: { note: reason },
                       version: a.version,
                     },
-                    `Adjustment ${label(x)}`,
+                    `Adjustment ${done(x)}`,
                   )
                 }
               />

@@ -10,6 +10,11 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { z } from 'zod';
 import {
   AgingRow,
+  AvailabilityCheckResult,
+  CompatiblePart,
+  LookupResult,
+  SerialNumberDetail,
+  type AvailabilityCheckBody,
   ConsumptionRecord,
   ConsumptionRecordDetail,
   ConsumptionReportRow,
@@ -117,6 +122,28 @@ export const usePolicy = () => useInv(['policy'], '/policy', InventoryPolicy);
 export const useUoms = () => useInv(['uoms'], '/uoms', z.array(Uom));
 export const useConversions = () =>
   useInv(['conversions'], '/uom-conversions', z.array(UomConversion));
+const ConvertResult = z.object({
+  item_id: z.string(),
+  quantity: z.string(),
+  from: z.string(),
+  to: z.string(),
+  factor: z.string(),
+  result: z.string(),
+});
+/** Unit conversion for one item; runs once item, quantity and source unit are filled. */
+export const useConvert = (a: {
+  itemId: string | null;
+  quantity: string;
+  from: string;
+  to: string;
+}) =>
+  useInv(
+    ['convert', a],
+    a.itemId && a.from.trim() && Number(a.quantity) > 0
+      ? `/convert${qs({ item_id: a.itemId, quantity: a.quantity.trim(), from: a.from.trim(), to: a.to.trim() })}`
+      : null,
+    ConvertResult,
+  );
 
 // -- items ---------------------------------------------------------------------------------------
 export interface InventoryItemFilters {
@@ -267,6 +294,42 @@ export const useReservations = (f: {
   );
 export const useReservation = (id: string | null) =>
   useInv(['reservation', id], id ? `/reservations/${id}` : null, MaterialReservationDetail);
+export const useItemReservations = (itemId: string) =>
+  useInvPages(
+    ['item', itemId, 'reservations'],
+    `/items/${itemId}/reservations`,
+    { limit: 50 },
+    MaterialReservation,
+  );
+export const useSerial = (id: string | null) =>
+  useInv(['serial', id], id ? `/serials/${id}` : null, SerialNumberDetail);
+
+/** Every item, lot or serial whose code (or barcode / identifier) is exactly `code`. */
+export const useLookup = (code: string) =>
+  useInv(
+    ['lookup', code],
+    code.trim() ? `/lookup${qs({ code: code.trim() })}` : null,
+    LookupResult,
+  );
+/** Spare parts that fit a machine (by machine or its category), with free stock. */
+export const useCompatibleParts = (machineId: string | null) =>
+  useInv(
+    ['compatible-parts', machineId],
+    machineId ? `/compatible-parts${qs({ machine_id: machineId })}` : null,
+    z.array(CompatiblePart),
+  );
+/** Free stock against required quantities (a read sent as POST: it carries the lines). */
+export function useAvailabilityCheck() {
+  return useMutation({
+    mutationFn: (body: AvailabilityCheckBody) =>
+      api(`${BASE}/availability-check`, {
+        method: 'POST',
+        body,
+        schema: AvailabilityCheckResult,
+      }),
+  });
+}
+
 export const useConsumptionRecords = (f: {
   siteId?: string | null;
   status?: string | null;

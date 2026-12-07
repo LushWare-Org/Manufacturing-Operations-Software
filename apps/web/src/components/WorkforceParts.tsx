@@ -243,7 +243,13 @@ export type FieldSpec =
       name: string;
       label: string;
       kind: 'custom';
-      render: (value: unknown, set: (v: unknown) => void, error?: string) => ReactNode;
+      /** `values`: the whole form, for fields that depend on another (e.g. the plant). */
+      render: (
+        value: unknown,
+        set: (v: unknown) => void,
+        error: string | undefined,
+        values: Record<string, unknown>,
+      ) => ReactNode;
     };
 
 /**
@@ -280,6 +286,13 @@ export function FormModal({
       if (spec?.kind === 'datetime') out[k] = fromLocalInput(v);
       else out[k] = typeof v === 'string' && v.trim() === '' ? null : v;
     }
+    const missing = fields.filter(
+      (f) => 'required' in f && f.required && (out[f.name] === null || out[f.name] === undefined),
+    );
+    if (missing.length) {
+      setErrors(Object.fromEntries(missing.map((f) => [f.name, `${f.label} is required`])));
+      return;
+    }
     setBusy(true);
     try {
       await onSubmit(out);
@@ -304,7 +317,7 @@ export function FormModal({
           const error = errors[f.name];
           switch (f.kind) {
             case 'custom':
-              return <div key={f.name}>{f.render(value, set(f.name), error)}</div>;
+              return <div key={f.name}>{f.render(value, set(f.name), error, values)}</div>;
             case 'switch':
               return (
                 <Switch
@@ -400,19 +413,33 @@ const RISKY = new Set([
   'cancel',
   'retire',
   'end',
+  'reverse',
 ]);
+/** Action name as a button caption ("reverse" → "Reverse"). */
+const actionCaption = (action: string) => {
+  const text = label(action);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
 export function ActionBar({
   actions,
   onAction,
   size = 'xs',
   skip = [],
+  reasonRequired = [],
+  confirm = {},
 }: {
   actions: readonly string[];
   onAction: (action: string, reason: string | null) => Promise<unknown>;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   skip?: readonly string[];
+  /** Actions whose reason prompt must not be left blank (the server requires one). */
+  reasonRequired?: readonly string[];
+  /** Actions that ask "are you sure?" first, with the message to show (e.g. posting stock). */
+  confirm?: Partial<Record<string, string>>;
 }) {
   const [asking, setAsking] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const visible = actions.filter((a) => !skip.includes(a));
   if (visible.length === 0) return null;
@@ -431,24 +458,46 @@ export function ActionBar({
               setAsking(a);
               return;
             }
+            if (confirm[a]) {
+              setConfirming(a);
+              return;
+            }
             setBusy(a);
             void onAction(a, null)
               .catch((error: unknown) => notifyError(describeError(error)))
               .finally(() => setBusy(null));
           }}
         >
-          {label(a)}
+          {actionCaption(a)}
         </Button>
       ))}
       {asking && (
         <FormModal
-          title={`${label(asking)[0]?.toUpperCase()}${label(asking).slice(1)}`}
-          submitLabel={label(asking)}
+          title={actionCaption(asking)}
+          submitLabel={actionCaption(asking)}
           color="red"
-          fields={[{ name: 'reason', label: 'Reason', kind: 'textarea' }]}
+          fields={[
+            {
+              name: 'reason',
+              label: 'Reason',
+              kind: 'textarea',
+              required: reasonRequired.includes(asking),
+            },
+          ]}
           onSubmit={(v) => onAction(asking, (v.reason as string | null) ?? null)}
           onClose={() => setAsking(null)}
         />
+      )}
+      {confirming && (
+        <FormModal
+          title={`${actionCaption(confirming)}?`}
+          submitLabel={actionCaption(confirming)}
+          fields={[]}
+          onSubmit={() => onAction(confirming, null)}
+          onClose={() => setConfirming(null)}
+        >
+          <Text size="sm">{confirm[confirming]}</Text>
+        </FormModal>
       )}
     </Group>
   );
