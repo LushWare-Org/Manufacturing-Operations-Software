@@ -91,6 +91,8 @@ jobs:
             args: --build-arg SERVICE=inventory .
           - name: maintenance
             args: --build-arg SERVICE=maintenance .
+          - name: quality
+            args: --build-arg SERVICE=quality .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

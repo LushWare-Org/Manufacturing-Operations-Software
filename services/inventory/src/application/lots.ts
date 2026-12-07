@@ -213,6 +213,11 @@ export const CreateLot = defineCommand({
         origin: b.origin,
         expires_on: expires,
         quality_status: 'available',
+        supplier_code: lot.supplier_code,
+        supplier_name: lot.supplier_name,
+        supplier_lot_number: lot.supplier_lot_number,
+        purchase_order_reference: lot.purchase_order_reference,
+        production_order_id: lot.production_order_id,
       }),
     );
     ctx.audit({ resourceType: 'inventory_lot', resourceId: id });
@@ -347,6 +352,44 @@ export async function changeLotStatus(
   return movements;
 }
 
+/**
+ * Change a lot's quality status: the stock moves (changeLotStatus), the lot row is updated and
+ * `lot.status_changed` is recorded (with the quality instruction it applies, if any). Returns the
+ * lot's record so callers can add events to the same aggregate version sequence.
+ */
+export async function setLotStatus(
+  env: Env,
+  lot: LotRow,
+  to: StockStatus,
+  reason: string,
+  canChangeSite: (siteId: string) => boolean,
+  options: { qualityInstructionId?: string | null } = {},
+): Promise<{ record: InventoryRecord; movements: string[] }> {
+  const movements = await changeLotStatus(env, lot, to, reason, canChangeSite);
+  const record = InventoryRecord.of('InventoryLot', 'lot', lot)
+    .event('status_changed', env.now, {
+      lot_id: lot.id,
+      item_id: lot.item_id,
+      lot_number: lot.lot_number,
+      from: lot.quality_status,
+      to,
+      reason,
+      movement_ids: movements,
+      quality_instruction_id: options.qualityInstructionId ?? null,
+    })
+    .transition('change_status', lot.quality_status, to, env.now, reason);
+  await guardedUpdate(
+    env.tx,
+    'inventory_lot',
+    lot.id,
+    lot.version,
+    sql`quality_status = ${to}, status_reason = ${reason}, version = ${record.version},
+        updated_at = ${env.now}, updated_by = ${env.userId}`,
+  );
+  env.sink(record);
+  return { record, movements };
+}
+
 export const ChangeLotStatus = defineCommand({
   type: 'inventory.ChangeLotStatus.v1',
   permission: null,
@@ -361,30 +404,9 @@ export const ChangeLotStatus = defineCommand({
         `Lot ${lot.lot_number} is already ${quality_status}`,
       );
     }
-    const env = commandEnv(ctx);
-    const movements = await changeLotStatus(env, lot, quality_status, reason, (s) =>
+    await setLotStatus(commandEnv(ctx), lot, quality_status, reason, (s) =>
       ctx.principal.can(P.QUALITY_MANAGE, s),
     );
-    const record = InventoryRecord.of('InventoryLot', 'lot', lot)
-      .event('status_changed', ctx.now, {
-        lot_id: id,
-        item_id: lot.item_id,
-        lot_number: lot.lot_number,
-        from: lot.quality_status,
-        to: quality_status,
-        reason,
-        movement_ids: movements,
-      })
-      .transition('change_status', lot.quality_status, quality_status, ctx.now, reason);
-    await guardedUpdate(
-      ctx.tx,
-      'inventory_lot',
-      id,
-      lot.version,
-      sql`quality_status = ${quality_status}, status_reason = ${reason}, version = ${record.version},
-          updated_at = ${ctx.now}, updated_by = ${ctx.principal.id}`,
-    );
-    ctx.track(record);
     ctx.audit({
       resourceType: 'inventory_lot',
       resourceId: id,

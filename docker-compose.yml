@@ -37,7 +37,7 @@ services:
       - redpanda start
       - --mode dev-container
       - --smp 1
-      - --memory 512M
+      - --memory 1G
       - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
     ports:
@@ -407,6 +407,60 @@ services:
     depends_on:
       maintenance-migrate: { condition: service_completed_successfully }
 
+  quality-migrate:
+    build: { context: ., args: { SERVICE: quality } }
+    image: mom/quality:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &qa-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://quality_app:quality_app@postgres:5432/mom_quality
+      MOM_DATABASE_SYSTEM_URL: postgres://quality_system:quality_system@postgres:5432/mom_quality
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_quality
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  quality-api:
+    image: mom/quality:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *qa-env
+    depends_on:
+      quality-migrate: { condition: service_completed_successfully }
+
+  quality-relay:
+    image: mom/quality:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *qa-env
+    depends_on:
+      quality-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  quality-consumers:
+    image: mom/quality:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *qa-env
+    depends_on:
+      quality-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Re-sends unanswered inventory instructions and fails them after the policy's attempts.
+  quality-jobs:
+    image: mom/quality:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *qa-env
+    depends_on:
+      quality-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -428,6 +482,7 @@ services:
         workforce-api,
         inventory-api,
         maintenance-api,
+        quality-api,
       ]
 
   web:

@@ -13,6 +13,7 @@ const production = process.env.MOM_PRODUCTION_URL ?? 'http://localhost:8104';
 const workforce = process.env.MOM_WORKFORCE_URL ?? 'http://localhost:8105';
 const inventory = process.env.MOM_INVENTORY_URL ?? 'http://localhost:8106';
 const maintenance = process.env.MOM_MAINTENANCE_URL ?? 'http://localhost:8107';
+const quality = process.env.MOM_QUALITY_URL ?? 'http://localhost:8108';
 
 export default defineConfig({
   plugins: [react()],
@@ -58,6 +59,8 @@ export default defineConfig({
       '/api/v1/inventory': inventory,
       // Maintenance Management (Module F): every route lives under /api/v1/maintenance.
       '/api/v1/maintenance': maintenance,
+      // Quality Management (Module G): every route lives under /api/v1/quality.
+      '/api/v1/quality': quality,
     },
   },
   // Back-office app: ~250 KB gzipped, mostly Mantine. Split routes when modules grow.

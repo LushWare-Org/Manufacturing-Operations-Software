@@ -37,6 +37,8 @@ services/
                         consumption, adjustments (docs/DEV_SECTIONS/E-…)
   maintenance/          work orders, preventive maintenance, breakdowns,       → :8107
                         downtime, spare parts, costs (docs/DEV_SECTIONS/F-…)
+  quality/              inspection plans, inspections, defects, NCR, CAPA,     → :8108
+                        batch quality, approvals (docs/DEV_SECTIONS/G-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -83,6 +85,9 @@ pnpm --filter @mom/inventory-service maintain         # expiry, reservation expi
 pnpm --filter @mom/maintenance-service dev            # API :8107
 pnpm --filter @mom/maintenance-service consumers      # workforce, inventory, meter readings, machines
 pnpm --filter @mom/maintenance-service maintain       # preventive maintenance scheduler
+pnpm --filter @mom/quality-service dev                # API :8108
+pnpm --filter @mom/quality-service consumers          # receipts, operations, orders, lots, instructions
+pnpm --filter @mom/quality-service maintain           # inventory instruction retries
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 

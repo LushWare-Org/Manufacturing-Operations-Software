@@ -31,6 +31,10 @@ import {
   MAINTENANCE_PERMISSIONS,
   MAINTENANCE_ROLE_GRANTS,
 } from '../src/migrations/0007-maintenance-permissions';
+import {
+  QUALITY_PERMISSIONS,
+  QUALITY_ROLE_GRANTS,
+} from '../src/migrations/0008-quality-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -100,6 +104,9 @@ describe('RBAC guard rails', () => {
       'maintenance_manager',
       'maintenance_planner',
       'maintenance_technician',
+      'quality_manager',
+      'quality_engineer',
+      'quality_inspector',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -194,6 +201,39 @@ describe('workforce permissions', () => {
     expect(role('employee')).not.toContain('maintenance.work_order.create');
     expect(role('maintenance_manager')).toContain('maintenance.work_order.reopen');
     expect(role('factory_manager')).not.toContain('maintenance.work_order.reopen');
+  });
+  it('grants quality permissions that exist, with separation of duties', () => {
+    const catalog = new Set(QUALITY_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(QUALITY_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    // Inspectors execute and hold but never release, approve or verify.
+    expect(role('quality_inspector')).toContain('quality.inspection.execute');
+    expect(role('quality_inspector')).toContain('quality.batch.hold');
+    for (const p of [
+      'quality.batch.release',
+      'quality.approval.decide',
+      'quality.capa.verify',
+      'quality.ncr.close',
+    ]) {
+      expect(role('quality_inspector'), p).not.toContain(p);
+    }
+    // Engineers investigate and reject but cannot release or approve plans.
+    expect(role('quality_engineer')).toContain('quality.batch.reject');
+    expect(role('quality_engineer')).not.toContain('quality.batch.release');
+    expect(role('quality_engineer')).not.toContain('quality.plan.approve');
+    // Releasing needs both permissions: only quality managers (and admins) hold them.
+    expect(role('quality_manager')).toContain('quality.batch.release');
+    expect(role('quality_manager')).toContain('quality.approval.decide');
+    expect(role('factory_manager')).not.toContain('quality.batch.release');
+    expect(role('employee')).toContain('quality.defect.report');
+    expect(role('employee')).not.toContain('quality.inspection.execute');
   });
 });
 

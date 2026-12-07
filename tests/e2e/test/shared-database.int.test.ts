@@ -42,14 +42,18 @@ import * as inv from '@mom/inventory-service/settings';
 import { MAINTENANCE_TABLES } from '@mom/maintenance-service/tables';
 import { MIGRATIONS as MNT_MIGRATIONS } from '@mom/maintenance-service/migrations';
 import * as mnt from '@mom/maintenance-service/settings';
+import { QUALITY_TABLES } from '@mom/quality-service/tables';
+import { MIGRATIONS as QA_MIGRATIONS } from '@mom/quality-service/migrations';
+import * as qa from '@mom/quality-service/settings';
 
-/** Module B–F services, migrated after organization and product-definition. */
+/** Module B–G services, migrated after organization and product-definition. */
 const MODULE_B = [
   { settings: res, schema: 'resources_platform', migrations: RES_MIGRATIONS },
   { settings: prod, schema: 'production_platform', migrations: PROD_MIGRATIONS },
   { settings: wf, schema: 'workforce_platform', migrations: WF_MIGRATIONS },
   { settings: inv, schema: 'inventory_platform', migrations: INV_MIGRATIONS },
   { settings: mnt, schema: 'maintenance_platform', migrations: MNT_MIGRATIONS },
+  { settings: qa, schema: 'quality_platform', migrations: QA_MIGRATIONS },
 ] as const;
 
 const DB = 'mom_shared_test';
@@ -166,6 +170,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         ...WORKFORCE_TABLES,
         ...INVENTORY_TABLES,
         ...MAINTENANCE_TABLES,
+        ...QUALITY_TABLES,
         ...moduleB,
       ]),
     ).toEqual([]);
@@ -181,6 +186,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       'organization_platform',
       'product_definition_platform',
       'production_platform',
+      'quality_platform',
       'resources_platform',
       'workforce_platform',
     ]);
@@ -196,6 +202,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       'mom_schema_migrations_organization',
       'mom_schema_migrations_product_definition',
       'mom_schema_migrations_production',
+      'mom_schema_migrations_quality',
       'mom_schema_migrations_resources',
       'mom_schema_migrations_workforce',
     ]);
@@ -287,6 +294,13 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       ['inventory_app', 'maintenance.work_order'],
       ['resources_app', 'maintenance.downtime_event'],
       ['workforce_app', 'maintenance.labor_entry'],
+      ['quality_app', 'inventory.inventory_lot'],
+      ['quality_app', 'production.production_order'],
+      ['quality_app', 'maintenance.work_order'],
+      ['quality_system', 'inventory_platform.outbox_event'],
+      ['inventory_app', 'quality.batch_quality'],
+      ['inventory_system', 'quality_platform.outbox_event'],
+      ['production_app', 'quality.inspection'],
     ];
     for (const [role, table] of denied) {
       await expect(
@@ -304,5 +318,6 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       [],
     );
     expect(await query(url('maintenance_app'), 'SELECT 1 FROM maintenance.work_order')).toEqual([]);
+    expect(await query(url('quality_app'), 'SELECT 1 FROM quality.inspection')).toEqual([]);
   });
 });

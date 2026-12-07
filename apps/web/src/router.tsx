@@ -300,6 +300,29 @@ const maintenanceRoutes = [
   machinePage('/maintenance/settings', mntOps, 'MaintenanceSettingsPage'),
 ];
 
+// -- Quality Management (docs/DEV_SECTIONS/G), loaded on first visit ----------------------------
+const qa = () => import('./pages/QualityPages');
+const qaOps = () => import('./pages/QualityOpsPages');
+const qualityRoutes = [
+  machinePage('/quality', qa, 'QualityDashboardPage'),
+  machinePage('/quality/inspections', qa, 'InspectionsPage'),
+  machinePage('/quality/inspections/$inspectionId', qa, 'InspectionDetailPage'),
+  machinePage('/quality/plans', qa, 'PlansPage'),
+  machinePage('/quality/plans/$planId', qa, 'PlanDetailPage'),
+  machinePage('/quality/batches', qa, 'BatchesPage'),
+  machinePage('/quality/batches/$lotId', qa, 'BatchDetailPage'),
+  machinePage('/quality/defects', qaOps, 'DefectsPage'),
+  machinePage('/quality/defects/$defectId', qaOps, 'DefectDetailPage'),
+  machinePage('/quality/ncrs', qaOps, 'NcrsPage'),
+  machinePage('/quality/ncrs/$ncrId', qaOps, 'NcrDetailPage'),
+  machinePage('/quality/capa', qaOps, 'CapasPage'),
+  machinePage('/quality/capa/$capaId', qaOps, 'CapaDetailPage'),
+  machinePage('/quality/checkpoints', qaOps, 'CheckpointLibraryPage'),
+  machinePage('/quality/approvals', qaOps, 'ApprovalsPage'),
+  machinePage('/quality/reports', qaOps, 'QualityReportsPage'),
+  machinePage('/quality/settings', qaOps, 'QualitySettingsPage'),
+] as const;
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -367,6 +390,7 @@ export const router = createRouter({
       ...workforceRoutes,
       ...inventoryRoutes,
       ...maintenanceRoutes,
+      ...qualityRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

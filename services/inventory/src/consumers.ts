@@ -10,9 +10,12 @@
  *   mom.production.production_order.state.v1   → inventory.production_order_ref; a cancelled or
  *        rejected order releases its reservations; a closed order releases them and closes its
  *        consumption record
+ *   mom.quality.batch.disposition_instructed.v1 → the lot's quality status (system change), answered
+ *        with mom.inventory.lot.quality_instruction_processed.v1 (quality plan §8.3)
  */
 import { sql } from 'drizzle-orm';
 import {
+  BatchInstructionData,
   ItemStateData,
   MACHINE_EVENTS,
   MACHINE_TOPICS,
@@ -24,6 +27,8 @@ import {
   PRODUCTION_EVENTS,
   PRODUCTION_TOPICS,
   ProductionOrderStateData,
+  QUALITY_EVENTS,
+  QUALITY_TOPICS,
   SiteStateData,
   type CloudEvent,
 } from '@mom/contracts';
@@ -39,6 +44,7 @@ import {
 import { closeRecord } from './application/consumption';
 import { OutboxSink, systemEnv } from './application/events';
 import type { ConsumptionRecordRow } from './application/ledger';
+import { applyQualityInstruction } from './application/quality';
 import { releaseOrderReservations } from './application/reservations';
 import { one } from './infrastructure/sql';
 import {
@@ -50,6 +56,7 @@ import {
 
 export const REFERENCE_DATA_CONSUMER = 'inventory.reference-data';
 export const PRODUCTION_ORDER_CONSUMER = 'inventory.production-orders';
+export const QUALITY_INSTRUCTION_CONSUMER = 'inventory.quality-instructions';
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -128,6 +135,22 @@ export function productionOrderHandler(db: Database): EventHandler {
   };
 }
 
+/** Apply a quality instruction to its lot and answer it (idempotent: a repeat answers already_applied). */
+export function qualityInstructionHandler(db: Database): EventHandler {
+  return async (event: CloudEvent, tx: Tx) => {
+    const data = BatchInstructionData.parse(event.data);
+    const now = new Date();
+    const outbox = new OutboxSink();
+    await applyQualityInstruction({ ...systemEnv(tx, event.tenantid, now, outbox.sink), tx }, data);
+    await outbox.flush(
+      tx,
+      db,
+      { tenantId: event.tenantid, correlationId: event.correlationid },
+      now,
+    );
+  };
+}
+
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
   return [
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
@@ -142,6 +165,11 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
       PRODUCTION_TOPICS.ORDER_STATE,
       PRODUCTION_EVENTS.ORDER_STATE,
       productionOrderHandler(db),
+    ),
+    new EventConsumer(db, QUALITY_INSTRUCTION_CONSUMER, options).on(
+      QUALITY_TOPICS.BATCH_EVENTS,
+      QUALITY_EVENTS.BATCH_DISPOSITION_INSTRUCTED,
+      qualityInstructionHandler(db),
     ),
   ];
 }

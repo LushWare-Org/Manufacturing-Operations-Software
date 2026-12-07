@@ -84,6 +84,7 @@ import {
 } from '../components/InventoryParts';
 import { MachinePicker } from '../components/MachineParts';
 import { PlantPicker, ProductionOrderPicker } from '../components/Pickers';
+import { LotQualityPanel } from '../components/QualityParts';
 import { QueryState } from '../components/QueryState';
 import {
   ActionBar,
@@ -1471,7 +1472,11 @@ export function LotDetailPage() {
               <Tabs.Tab value="stock">Stock</Tabs.Tab>
               <Tabs.Tab value="trace">Traceability</Tabs.Tab>
               <Tabs.Tab value="ledger">Movements</Tabs.Tab>
+              <Tabs.Tab value="quality">Quality</Tabs.Tab>
             </Tabs.List>
+            <Tabs.Panel value="quality" pt="md">
+              <LotQualityPanel lotId={lotId} />
+            </Tabs.Panel>
             <Tabs.Panel value="stock" pt="md">
               <BalanceTable lotId={lotId} />
             </Tabs.Panel>

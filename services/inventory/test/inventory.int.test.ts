@@ -76,6 +76,7 @@ import {
   itemRefHandler,
   machineRefHandler,
   productionOrderHandler,
+  qualityInstructionHandler,
   siteRefHandler,
 } from '../src/consumers';
 import { INVENTORY_TABLES } from '../src/infrastructure/tables';
@@ -928,6 +929,125 @@ describe('lots and traceability', () => {
     // Idempotent.
     result = await runInventoryMaintenance(db, clock.now());
     expect(result.lotsExpired).toBe(0);
+  });
+});
+
+describe('quality instructions (quality plan §8.3)', () => {
+  const instruct = async (lot: string, target: string, decision: string, extra: object = {}) => {
+    const instruction = uuid7();
+    await feed(
+      qualityInstructionHandler(db),
+      'mom.quality.batch.disposition_instructed.v1',
+      uuid7(),
+      {
+        instruction_id: instruction,
+        batch_id: uuid7(),
+        lot_id: lot,
+        lot_number: 'L-LATE',
+        item_id: w.steel,
+        site_id: w.plantA,
+        decision,
+        target_status: target,
+        reason: 'Inspection QI-000001 failed',
+        attempt: 1,
+        inspection_number: 'QI-000001',
+        ...extra,
+      },
+    );
+    return instruction;
+  };
+  const answers = async () => {
+    const r = await db.systemTx((tx) =>
+      tx.execute(
+        sql`SELECT type, data FROM platform.outbox_event WHERE tenant_id = ${tenant}
+            AND type IN ('mom.inventory.lot.quality_instruction_processed.v1', 'mom.inventory.lot.status_changed.v1',
+                         'mom.inventory.lot.created.v1')
+            ORDER BY seq`,
+      ),
+    );
+    return r.rows as { type: string; data: any }[];
+  };
+
+  it('applies, acknowledges repeats and refuses reserved stock without partial changes', async () => {
+    ok(
+      await receive(
+        [
+          {
+            item_id: w.steel,
+            quantity: '100',
+            to_location_id: w.rm.bin1,
+            lot_number: 'L-LATE',
+            lot: { supplier_lot_number: 'ACME-77' },
+            unit_cost: '2',
+          },
+        ],
+        {
+          supplier_code: 'ACME',
+          supplier_name: 'Acme Steel',
+          reference_type: 'purchase_order',
+          reference_number: 'PO-9',
+        },
+      ),
+      201,
+    );
+    const late = await lotId('L-LATE');
+    const created = (await answers()).find((e) => e.type === 'mom.inventory.lot.created.v1')!.data;
+    expect(created).toMatchObject({
+      supplier_code: 'ACME',
+      supplier_name: 'Acme Steel',
+      supplier_lot_number: 'ACME-77',
+      purchase_order_reference: 'PO-9',
+    });
+
+    // Hold → blocked: status_change movements, the answer carries them.
+    const hold = await instruct(late, 'blocked', 'hold');
+    expect(ok(await get(`/lots/${late}`)).quality_status).toBe('blocked');
+    expect((await stockOf(w.steel)).by_status.blocked).toBe('100');
+    let events = await answers();
+    const applied = events.filter(
+      (e) => e.type === 'mom.inventory.lot.quality_instruction_processed.v1',
+    );
+    expect(applied.at(-1)!.data).toMatchObject({
+      instruction_id: hold,
+      outcome: 'applied',
+      quality_status: 'blocked',
+    });
+    expect(applied.at(-1)!.data.movement_ids).toHaveLength(1);
+    const changed = events
+      .filter((e) => e.type === 'mom.inventory.lot.status_changed.v1')
+      .at(-1)!.data;
+    expect(changed).toMatchObject({ to: 'blocked', quality_instruction_id: hold });
+
+    // The same target again (a resend) is acknowledged without movements.
+    await instruct(late, 'blocked', 'hold', { instruction_id: hold, attempt: 2 });
+    events = await answers();
+    expect(events.at(-1)!.data).toMatchObject({
+      instruction_id: hold,
+      outcome: 'already_applied',
+      movement_ids: [],
+    });
+
+    // Release, then reserve some stock: a further hold is refused and changes nothing.
+    await instruct(late, 'available', 'release');
+    ok(
+      await post('/reservations', {
+        site_id: w.plantA,
+        reference_type: 'production_order',
+        production_order_id: w.order,
+        lines: [{ item_id: w.steel, quantity: '10' }],
+      }),
+      201,
+    );
+    const refused = await instruct(late, 'rejected', 'reject');
+    events = await answers();
+    expect(events.at(-1)!.data).toMatchObject({
+      instruction_id: refused,
+      outcome: 'rejected',
+      error_code: 'LOT_RESERVED',
+      quality_status: 'available',
+    });
+    expect(ok(await get(`/lots/${late}`)).quality_status).toBe('available');
+    expect((await stockOf(w.steel)).by_status.rejected ?? '0').toBe('0');
   });
 });
 

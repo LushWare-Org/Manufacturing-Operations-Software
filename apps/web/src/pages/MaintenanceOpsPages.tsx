@@ -1440,10 +1440,16 @@ export function BreakdownsPage() {
 export function ReportBreakdownModal({
   siteId,
   machineId,
+  initial,
+  onCreated,
   onClose,
 }: {
   siteId: string | null;
   machineId?: string | null;
+  /** Extra prefilled values (e.g. title and symptoms from a quality defect). */
+  initial?: Record<string, unknown>;
+  /** Called with the new breakdown instead of opening it (e.g. to link it back). */
+  onCreated?: (b: { id: string; breakdown_number: string }) => Promise<unknown> | void;
   onClose: () => void;
 }) {
   const { submit } = useMntRun();
@@ -1486,12 +1492,18 @@ export function ReportBreakdownModal({
         occurred_at: new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
           .toISOString()
           .slice(0, 16),
+        ...initial,
       }}
       onClose={onClose}
       onSubmit={async (v) => {
         const b = (await submit({ path: '/breakdowns', body: v }, 'Breakdown reported')) as {
           id: string;
+          breakdown_number: string;
         };
+        if (onCreated) {
+          await onCreated(b);
+          return;
+        }
         void navigate({
           to: '/maintenance/breakdowns/$breakdownId',
           params: { breakdownId: b.id },
