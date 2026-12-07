@@ -81,6 +81,7 @@ import {
   useInvRun,
 } from '../components/InventoryParts';
 import { AttachedDocuments } from '../components/AttachedDocuments';
+import { CategoryPicker, MachinePicker } from '../components/MachineParts';
 import { PlantPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import {
@@ -1047,7 +1048,34 @@ function CompatibilityTab({ itemId, canManage }: { itemId: string; canManage: bo
                 data: opts(CompatibilityTarget.options),
                 required: true,
               },
-              { name: 'target_id', label: 'Machine or category id', kind: 'text', required: true },
+              {
+                name: 'target_id',
+                label: 'Machine or category',
+                kind: 'custom',
+                required: true,
+                render: (v, set, error, values) =>
+                  values.target_type === 'machine_category' ? (
+                    <CategoryPicker
+                      label="Machine category"
+                      withAsterisk
+                      value={(v as string) || null}
+                      onChange={set}
+                      error={error}
+                    />
+                  ) : (
+                    <MachinePicker
+                      label="Machine"
+                      withAsterisk
+                      disabled={!values.target_type}
+                      placeholder={
+                        values.target_type ? 'Choose machine' : 'Choose the target first'
+                      }
+                      value={(v as string) || null}
+                      onChange={set}
+                      error={error}
+                    />
+                  ),
+              },
               { name: 'notes', label: 'Notes', kind: 'textarea' },
             ]}
             onClose={() => setAdding(false)}

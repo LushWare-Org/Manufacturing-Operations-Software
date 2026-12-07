@@ -49,7 +49,8 @@ import {
   type EmployeeRow,
 } from './common';
 import { linkedEmployee } from './attendance';
-import { qualificationSnapshot, qualify } from './qualifications';
+import { qualificationSnapshot, qualify, taskSkillRequirements } from './qualifications';
+import type { RequirementFacts } from '../domain/qualification';
 import { commandSink, type Sink } from './events';
 
 /** Roles that occupy the person (others — supervision, inspection — may overlap). */
@@ -85,6 +86,8 @@ async function checkAssignment(
     to: Date | null;
     overrideReason: string | null | undefined;
     enforceQualification: boolean;
+    /** Requirements carried by the task itself (maintenance work order skills). */
+    extra?: RequirementFacts[];
   },
 ): Promise<CheckResult> {
   requireActive(e);
@@ -106,7 +109,7 @@ async function checkAssignment(
         AND starts_at <= ${input.from} AND ends_at > ${input.from}`,
   );
   if (!onShift) warnings.push('off_shift');
-  if (!input.target)
+  if (!input.target && !input.extra?.length)
     return { status: 'not_required', snapshot: null, overrideReason: null, warnings };
   const site = await getSite(ctx.tx, input.siteId);
   const to = input.to ?? input.from;
@@ -117,6 +120,7 @@ async function checkAssignment(
     input.role,
     { from: input.from, to },
     site?.time_zone ?? 'UTC',
+    input.extra ?? [],
   );
   const outcome = outcomes.get(e.id)!;
   const snapshot = qualificationSnapshot(outcome, ctx.now) as unknown as JsonObject;
@@ -390,6 +394,9 @@ interface NewTask {
   taskSource: 'production' | 'maintenance' | 'other';
   workOrder: { id: string; order_id: string; operation_id: string } | null;
   workstationId: string | null;
+  /** Maintenance: the machine worked on (qualification target machine → category). */
+  machineId?: string | null;
+  requiredSkills?: RequirementFacts[];
   externalReference: string | null;
   role: AssignmentRole;
   responsibility: string | null;
@@ -409,8 +416,11 @@ async function insertTask(
     ? { type: 'work_order' as const, id: t.workOrder.id }
     : t.workstationId
       ? { type: 'workstation' as const, id: t.workstationId }
-      : null;
+      : t.machineId
+        ? { type: 'machine' as const, id: t.machineId }
+        : null;
   const check = await checkAssignment(ctx, t.employee, {
+    extra: t.requiredSkills ?? [],
     siteId: t.siteId,
     target,
     role: t.role,
@@ -457,6 +467,7 @@ async function insertTask(
         task_source: t.taskSource,
         work_order_id: t.workOrder?.id ?? null,
         external_reference: t.externalReference,
+        machine_id: t.machineId ?? null,
         assignment_role: t.role,
         planned_start_at: t.from.toISOString(),
         planned_end_at: t.to.toISOString(),
@@ -549,7 +560,18 @@ export const CreateTaskAssignment = defineCommand({
       if (ws.site_id !== body.site_id)
         throw invalid('WRONG_PLANT', 'The workstation belongs to another plant', 'workstation_id');
     }
+    if (body.machine_id) {
+      const m = await one<{ site_id: string }>(
+        ctx.tx,
+        sql`SELECT site_id FROM workforce.machine_ref WHERE id = ${body.machine_id}`,
+      );
+      if (m && m.site_id !== body.site_id)
+        throw invalid('WRONG_PLANT', 'The machine belongs to another plant', 'machine_id');
+    }
+    const requiredSkills = await taskSkillRequirements(ctx.tx, body.required_skills ?? []);
     const { id, warnings } = await insertTask(ctx, {
+      machineId: body.machine_id ?? null,
+      requiredSkills,
       siteId: body.site_id,
       employee: e,
       taskSource: body.task_source,
@@ -717,6 +739,10 @@ export async function applyTaskAction(
           {
             assignment_id: other.id,
             employee_id: other.employee_id,
+            task_source: other.task_source ?? null,
+            work_order_id: other.work_order_id ?? null,
+            external_reference: other.external_reference ?? null,
+            at: at.toISOString(),
             reason: 'Started another task',
           },
           other.site_id,
@@ -737,6 +763,15 @@ export async function applyTaskAction(
     );
     if (running) await closeRunningLog(tx, t.employee_id, at, env.actorId);
   }
+  const workedMinutes =
+    action === 'complete'
+      ? ((
+          await one<{ m: number }>(
+            tx,
+            sql`SELECT COALESCE(sum(minutes), 0)::int AS m FROM workforce.task_time_log WHERE task_assignment_id = ${t.id}`,
+          )
+        )?.m ?? 0)
+      : null;
   const sets: SQL[] = [sql`status = ${to}`];
   if (action === 'start') sets.push(sql`actual_start_at = COALESCE(actual_start_at, ${at})`);
   if (action === 'complete') sets.push(sql`actual_end_at = ${at}`);
@@ -754,10 +789,13 @@ export async function applyTaskAction(
       {
         assignment_id: t.id,
         employee_id: t.employee_id,
+        task_source: t.task_source ?? null,
         work_order_id: t.work_order_id ?? null,
+        external_reference: t.external_reference ?? null,
         at: at.toISOString(),
         reason,
         source,
+        ...(action === 'complete' ? { worked_minutes: workedMinutes } : {}),
       },
       t.site_id,
     )

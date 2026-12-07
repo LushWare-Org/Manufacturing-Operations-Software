@@ -1264,6 +1264,18 @@ export const CreateTaskAssignmentBody = z.strictObject({
   task_source: z.enum(['maintenance', 'other']),
   external_reference: z.string().trim().min(1).max(200),
   workstation_id: Uuid.nullish(),
+  /** Maintenance: the machine worked on; its (and its category's) requirements apply. */
+  machine_id: Uuid.nullish(),
+  /** Skills the task itself requires (e.g. a maintenance work order's skill requirements). */
+  required_skills: z
+    .array(
+      z.strictObject({
+        skill_id: Uuid,
+        min_level_rank: z.number().int().min(1).max(20).nullish(),
+      }),
+    )
+    .max(20)
+    .nullish(),
   assignment_role: AssignmentRole.default('technician'),
   responsibility: z.string().trim().max(500).nullish(),
   planned_start_at: IsoDateTime,

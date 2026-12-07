@@ -819,6 +819,92 @@ describe('task assignments and labour time', () => {
   });
 });
 
+describe('maintenance task assignments', () => {
+  it('checks the machine chain and the work order skills, and publishes maintenance facts', async () => {
+    const c = await catalogs();
+    const e = await employee();
+    ok(
+      await post('/requirements', {
+        target_type: 'machine_category',
+        target_id: w.category,
+        requirement_type: 'certification',
+        certification_type_id: c.cert.id,
+      }),
+      201,
+    );
+    const mwo = uuid7();
+    const body = {
+      site_id: w.plantA,
+      employee_id: e.id,
+      task_source: 'maintenance',
+      external_reference: mwo,
+      machine_id: w.machine,
+      required_skills: [{ skill_id: c.skill.id, min_level_rank: 3 }],
+      assignment_role: 'technician',
+      planned_start_at: '2026-12-01T12:00:00Z',
+      planned_end_at: '2026-12-01T14:00:00Z',
+    };
+    // Neither the certificate (machine → category) nor the skill level of the work order.
+    let refused = await post('/task-assignments', body);
+    expect(refused.body.code, JSON.stringify(refused.body)).toBe('NOT_QUALIFIED');
+    ok(
+      await post(`/employees/${e.id}/skill-assessments`, { skill_id: c.skill.id, level_rank: 2 }),
+      201,
+    );
+    const cert = ok(
+      await post(`/employees/${e.id}/certifications`, {
+        certification_type_id: c.cert.id,
+        issued_on: '2026-01-10',
+      }),
+      201,
+    );
+    ok(await act(`/certifications/${cert.id}/verify`, cert.version));
+    // Certified, but level 2 is below the work order's minimum of 3.
+    refused = await post('/task-assignments', body);
+    expect(refused.body.code).toBe('NOT_QUALIFIED');
+    ok(
+      await post(`/employees/${e.id}/skill-assessments`, { skill_id: c.skill.id, level_rank: 3 }),
+      201,
+    );
+    const task = ok(await post('/task-assignments', body), 201);
+    expect(task).toMatchObject({
+      task_source: 'maintenance',
+      external_reference: mwo,
+      qualification_status: 'qualified',
+    });
+
+    at('2026-12-01T12:00:00Z');
+    const started = ok(await act(`/task-assignments/${task.id}/start`, task.version));
+    at('2026-12-01T13:15:00Z');
+    ok(await act(`/task-assignments/${task.id}/complete`, started.version));
+    const events = await db.systemTx((tx) =>
+      tx.execute(
+        sql`SELECT type, data FROM platform.outbox_event
+            WHERE tenant_id = ${tenant} AND type LIKE 'mom.workforce.task_assignment.%' ORDER BY seq`,
+      ),
+    );
+    const byType = new Map(
+      (events.rows as { type: string; data: Record<string, unknown> }[]).map((r) => [
+        r.type,
+        r.data,
+      ]),
+    );
+    for (const kind of ['assigned', 'started', 'completed']) {
+      expect(byType.get(`mom.workforce.task_assignment.${kind}.v1`), kind).toMatchObject({
+        task_source: 'maintenance',
+        external_reference: mwo,
+      });
+    }
+    expect(byType.get('mom.workforce.task_assignment.assigned.v1')).toMatchObject({
+      machine_id: w.machine,
+      qualification_status: 'qualified',
+    });
+    expect(byType.get('mom.workforce.task_assignment.completed.v1')).toMatchObject({
+      worked_minutes: 75,
+    });
+  });
+});
+
 describe('concurrent assignment of one operator', () => {
   it('lets exactly one of two simultaneous overlapping assignments through', async () => {
     const e = await employee();

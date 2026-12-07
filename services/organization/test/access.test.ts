@@ -27,6 +27,10 @@ import {
   INVENTORY_PERMISSIONS,
   INVENTORY_ROLE_GRANTS,
 } from '../src/migrations/0006-inventory-permissions';
+import {
+  MAINTENANCE_PERMISSIONS,
+  MAINTENANCE_ROLE_GRANTS,
+} from '../src/migrations/0007-maintenance-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -93,6 +97,9 @@ describe('RBAC guard rails', () => {
       'inventory_manager',
       'inventory_controller',
       'warehouse_operator',
+      'maintenance_manager',
+      'maintenance_planner',
+      'maintenance_technician',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -161,6 +168,32 @@ describe('workforce permissions', () => {
     expect(role('employee')).not.toContain('inventory.movement.create');
     expect(role('factory_manager')).not.toContain('inventory.movement.reverse');
     expect(role('inventory_manager')).toContain('inventory.movement.reverse');
+  });
+  it('grants maintenance permissions that exist, with separation of duties', () => {
+    const catalog = new Set(MAINTENANCE_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(MAINTENANCE_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    // Technicians execute work but never approve, inspect, close or see costs.
+    expect(role('maintenance_technician')).toContain('maintenance.work_order.execute');
+    expect(role('maintenance_technician')).not.toContain('maintenance.work_order.approve');
+    expect(role('maintenance_technician')).not.toContain('maintenance.work_order.inspect');
+    expect(role('maintenance_technician')).not.toContain('maintenance.cost.read');
+    // Planners plan and reserve parts but cannot approve or reopen.
+    expect(role('maintenance_planner')).toContain('maintenance.preventive.manage');
+    expect(role('maintenance_planner')).toContain('inventory.reservation.create');
+    expect(role('maintenance_planner')).not.toContain('maintenance.work_order.approve');
+    // Operators (employees) only report breakdowns and defects.
+    expect(role('employee')).toContain('maintenance.breakdown.report');
+    expect(role('employee')).not.toContain('maintenance.work_order.create');
+    expect(role('maintenance_manager')).toContain('maintenance.work_order.reopen');
+    expect(role('factory_manager')).not.toContain('maintenance.work_order.reopen');
   });
 });
 

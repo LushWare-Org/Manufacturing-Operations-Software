@@ -1180,6 +1180,8 @@ export const ReservationListQuery = z.object({
   status: z.string().max(200).optional().describe('One status or a comma-separated list'),
   reference_type: ReservationReferenceType.optional(),
   production_order_id: Uuid.optional(),
+  /** The referenced document (e.g. a maintenance work order id). */
+  reference_id: Uuid.optional(),
   item_id: Uuid.optional(),
   q: z.string().max(100).optional(),
   cursor: z.string().optional(),

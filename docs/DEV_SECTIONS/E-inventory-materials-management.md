@@ -1002,6 +1002,15 @@ The test found one more defect, now fixed: **the issue dialog pre-filled each li
 
 Two test items were created in SMOKE12410 through the product-definition API for this test: `SP-TEST-SER` (serial-tracked spare) and `RM-TEST-LOT` (lot-tracked raw material).
 
+A follow-up run (after the local resources database got its `0002_machine_asset` migration) covered what was left:
+
+- **Compatibility:** the item's "Add compatibility" dialog asked for a typed machine or category id. It now offers a machine picker or a machine-category picker, depending on the target, and requires one. Adding machine `MC-CMP-1` to `SP-TEST-SER` worked; adding it twice gave a clear `COMPATIBILITY_EXISTS` error.
+- **Compatible-parts panel:** a maintenance reservation for `MC-CMP-1` listed `SP-TEST-SER · 2 EA free`; one click added it as a line. Reserving 5 gave a partial reservation (2 reserved, 3 short).
+- **Issue dialog:** on that reservation it offered 2 EA (the reserved quantity) with serial selection, and showed the shortage note.
+- **Document upload:** without file storage configured (no Supabase keys locally) the upload fails with "File storage is not configured on the server" and the page stays usable. A real upload needs storage and was not tested.
+
+Data added in SMOKE12410: machine category `CMP-TEST`, machine `MC-CMP-1`, its compatibility with `SP-TEST-SER`, and reservation RS-000002.
+
 ### 10.6 Known gaps
 
 Closed since the first report:
@@ -1010,6 +1019,6 @@ Closed since the first report:
 - **Browser:** see §10.2.
 
 Still open:
-- **Browser test coverage:** the browser test is a script kept outside the repository, run once by hand. It is not in CI. It covered one user (the owner), so permission-gated hiding of buttons for the other roles was not checked in the browser; it is covered only by the API tests. Not covered in the browser: transfers, count-sheet adjustments, returns, lot traceability through production receipts, CSV export, document upload, and the compatible-parts panel (the local resources database has no machine tables, so no machines reach inventory; the API is covered by the integration tests).
+- **Browser test coverage:** the browser test is a script kept outside the repository, run once by hand. It is not in CI. It covered one user (the owner), so permission-gated hiding of buttons for the other roles was not checked in the browser; it is covered only by the API tests. Not covered in the browser: transfers, count-sheet adjustments, returns, lot traceability through production receipts, CSV export, and a document upload with real file storage.
 - **Test data in the dev database:** the browser runs left test data in the local HMFM and SMOKE12410 organizations (in SMOKE12410: warehouses `WS-…`, units `T…`, the two test items, receipts, serials, lots, reservations and an adjustment). In HMFM: warehouses `WH-T…`, receipts, reservations `RS-…`, adjustments, a quarantined lot and a consumption record. Postings are append-only, so remove it only by resetting the local database.
 - **M7:** the M7 items in §9.2 are not started: inter-plant transfers with in-transit stock, procurement on-order quantities, the maintenance and quality services, async exports, import jobs, label printing and scanning, cycle-count scheduling, and FIFO or landed costing.

@@ -293,6 +293,7 @@ export async function listReservations(db: Queryable, q: z.output<typeof Reserva
         : null,
       q.reference_type ? sql`r.reference_type = ${q.reference_type}` : null,
       q.production_order_id ? sql`r.production_order_id = ${q.production_order_id}` : null,
+      q.reference_id ? sql`r.reference_id = ${q.reference_id}` : null,
       q.item_id
         ? sql`EXISTS (SELECT 1 FROM inventory.material_reservation_line l WHERE l.reservation_id = r.id AND l.item_id = ${q.item_id})`
         : null,
@@ -412,7 +413,13 @@ export async function allocateReservation(env: Env, r: ReservationRow, rec: Inve
     rec.event(
       'allocated',
       env.now,
-      { reservation_id: r.id, reservation_number: r.reservation_number, lines: allocated },
+      {
+        reservation_id: r.id,
+        reservation_number: r.reservation_number,
+        reference_type: r.reference_type,
+        reference_id: r.reference_id,
+        lines: allocated,
+      },
       r.site_id,
     );
   }
@@ -423,6 +430,8 @@ export async function allocateReservation(env: Env, r: ReservationRow, rec: Inve
       {
         reservation_id: r.id,
         reservation_number: r.reservation_number,
+        reference_type: r.reference_type,
+        reference_id: r.reference_id,
         production_order_id: r.production_order_id,
         required_date: dayOrNull(r.required_date),
         lines: shortages,
@@ -590,6 +599,7 @@ export const CreateReservation = defineCommand({
         reservation_id: id,
         reservation_number: number,
         reference_type: r.reference_type,
+        reference_id: r.reference_id,
         reference_number: referenceNumber,
         production_order_id: r.production_order_id,
         machine_id: r.machine_id,
@@ -680,7 +690,13 @@ export const ReservationAction = defineCommand({
           rec.event(
             'cancelled',
             ctx.now,
-            { reservation_id: id, reservation_number: r.reservation_number, reason: note },
+            {
+              reservation_id: id,
+              reservation_number: r.reservation_number,
+              reference_type: r.reference_type,
+              reference_id: r.reference_id,
+              reason: note,
+            },
             r.site_id,
           );
         break;
@@ -718,6 +734,8 @@ export const ReservationAction = defineCommand({
           {
             reservation_id: id,
             reservation_number: r.reservation_number,
+            reference_type: r.reference_type,
+            reference_id: r.reference_id,
             production_order_id: r.production_order_id,
             reason: note,
           },
@@ -896,6 +914,8 @@ export const IssueReservation = defineCommand({
       {
         reservation_id: r.id,
         reservation_number: r.reservation_number,
+        reference_type: r.reference_type,
+        reference_id: r.reference_id,
         production_order_id: r.production_order_id,
         movement_id: movementId,
         movement_number: mv.movement_number,
@@ -940,6 +960,8 @@ export async function releaseOrderReservations(
       {
         reservation_id: r.id,
         reservation_number: r.reservation_number,
+        reference_type: r.reference_type,
+        reference_id: r.reference_id,
         production_order_id: orderId,
         reason,
       },
@@ -969,6 +991,8 @@ export async function expireReservations(env: Env): Promise<number> {
       {
         reservation_id: r.id,
         reservation_number: r.reservation_number,
+        reference_type: r.reference_type,
+        reference_id: r.reference_id,
         production_order_id: r.production_order_id,
         expires_at: isoOrNull(r.expires_at),
       },

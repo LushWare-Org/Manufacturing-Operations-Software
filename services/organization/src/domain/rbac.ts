@@ -16,6 +16,12 @@ import {
   INVENTORY_ROLE_GRANTS,
   INVENTORY_ROLES,
 } from '../migrations/0006-inventory-permissions';
+import {
+  MAINTENANCE_ROLE_BASE,
+  MAINTENANCE_ROLE_EXTRA,
+  MAINTENANCE_ROLE_GRANTS,
+  MAINTENANCE_ROLES,
+} from '../migrations/0007-maintenance-permissions';
 
 export const OWNER_ROLE = 'owner';
 
@@ -63,13 +69,14 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-/** Module B–E grants (migrations 0003–0006 give existing organizations the same). */
+/** Module B–F grants (migrations 0003–0007 give existing organizations the same). */
 const withProduction = (code: string, permissions: readonly string[]): string[] => [
   ...permissions,
   ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
   ...(MACHINE_ROLE_GRANTS[code] ?? []),
   ...(WORKFORCE_ROLE_GRANTS[code] ?? []),
   ...(INVENTORY_ROLE_GRANTS[code] ?? []),
+  ...(MAINTENANCE_ROLE_GRANTS[code] ?? []),
 ];
 
 const BASE_ROLES: readonly SystemRoleDefinition[] = [
@@ -154,6 +161,14 @@ const BASE_ROLES: readonly SystemRoleDefinition[] = [
     description: r.description,
     allPermissions: false,
     permissions: INVENTORY_ROLE_BASE,
+  })),
+  // Module F (migration 0007 creates them in existing organizations).
+  ...MAINTENANCE_ROLES.map((r) => ({
+    code: r.code,
+    name: r.name,
+    description: r.description,
+    allPermissions: false,
+    permissions: [...MAINTENANCE_ROLE_BASE, ...(MAINTENANCE_ROLE_EXTRA[r.code] ?? [])],
   })),
 ];
 

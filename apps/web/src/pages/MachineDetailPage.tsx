@@ -101,6 +101,7 @@ import {
 import { ProductionLinePicker, WorkCenterPicker, WorkstationPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import { AttachedDocuments } from '../components/AttachedDocuments';
+import { MachineMaintenancePanel } from '../components/MaintenanceParts';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { formatDateTime, formatOptionalDateTime, options, qty } from '../lib/labels';
 import {
@@ -1701,6 +1702,9 @@ export function MachineDetailPage() {
               {access.can('resources.sensor.read', m.site_id) && (
                 <Tabs.Tab value="sensors">Sensors</Tabs.Tab>
               )}
+              {access.can('maintenance.work_order.read', m.site_id) && (
+                <Tabs.Tab value="maintenance">Maintenance</Tabs.Tab>
+              )}
               <Tabs.Tab value="history">History</Tabs.Tab>
               {access.can('organization.document.read', m.site_id) && (
                 <Tabs.Tab value="documents">Documents</Tabs.Tab>
@@ -1729,6 +1733,9 @@ export function MachineDetailPage() {
             </Tabs.Panel>
             <Tabs.Panel value="sensors" pt="md">
               <SensorsTab machine={m} />
+            </Tabs.Panel>
+            <Tabs.Panel value="maintenance" pt="md">
+              <MachineMaintenancePanel machineId={m.id} />
             </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <HistoryTab machine={m} />

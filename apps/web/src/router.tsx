@@ -273,6 +273,33 @@ const workforceRoutes = [
 // -- Inventory & Materials Management (docs/DEV_SECTIONS/E), loaded on first visit --------------
 const inv = () => import('./pages/InventoryPages');
 const invOps = () => import('./pages/InventoryOpsPages');
+const mnt = () => import('./pages/MaintenancePages');
+const mntOps = () => import('./pages/MaintenanceOpsPages');
+// -- Maintenance Management (docs/DEV_SECTIONS/F), loaded on first visit -------------------------
+const maintenanceRoutes = [
+  machinePage('/maintenance', mnt, 'MaintenanceDashboardPage'),
+  createRoute({
+    getParentRoute: () => app,
+    path: '/maintenance/work-orders',
+    validateSearch: (search: Record<string, unknown>): { status?: string } =>
+      typeof search.status === 'string' ? { status: search.status } : {},
+    component: lazyRouteComponent(mnt, 'WorkOrdersPage'),
+  }),
+  machinePage('/maintenance/work-orders/$workOrderId', mnt, 'WorkOrderDetailPage'),
+  machinePage('/maintenance/assignments', mnt, 'AssignmentsPage'),
+  machinePage('/maintenance/preventive', mntOps, 'PreventivePage'),
+  machinePage('/maintenance/preventive/$planId', mntOps, 'PlanDetailPage'),
+  machinePage('/maintenance/procedures', mntOps, 'ProceduresPage'),
+  machinePage('/maintenance/procedures/$procedureId', mntOps, 'ProcedureDetailPage'),
+  machinePage('/maintenance/breakdowns', mntOps, 'BreakdownsPage'),
+  machinePage('/maintenance/breakdowns/$breakdownId', mntOps, 'BreakdownDetailPage'),
+  machinePage('/maintenance/downtime', mntOps, 'DowntimePage'),
+  machinePage('/maintenance/history', mntOps, 'RepairHistoryPage'),
+  machinePage('/maintenance/costs', mntOps, 'MaintenanceCostsPage'),
+  machinePage('/maintenance/reports', mntOps, 'MaintenanceReportsPage'),
+  machinePage('/maintenance/settings', mntOps, 'MaintenanceSettingsPage'),
+];
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -339,6 +366,7 @@ export const router = createRouter({
       ...machineRoutes,
       ...workforceRoutes,
       ...inventoryRoutes,
+      ...maintenanceRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

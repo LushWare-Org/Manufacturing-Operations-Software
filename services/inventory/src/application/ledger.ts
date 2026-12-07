@@ -988,6 +988,8 @@ function movementEventData(
       lot_id: e.delta.lot_id,
       stock_status: e.delta.status,
       quantity: fmt(e.delta.qty),
+      unit_cost: e.unit_cost,
+      value: e.value,
       balance_after: e.balance_after,
     })),
   };

@@ -23,7 +23,12 @@ import {
 } from '@mom/service-kit/testing';
 import { createResourcesApp } from '../src/app';
 import { runTelemetryMaintenance } from '../src/application/maintenance';
-import { departmentRefHandler, productionActivityHandler, siteRefHandler } from '../src/consumers';
+import {
+  departmentRefHandler,
+  maintenanceActivityHandler,
+  productionActivityHandler,
+  siteRefHandler,
+} from '../src/consumers';
 import { RESOURCES_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
 import { DATABASE, ROLE_PREFIX, SCHEMAS, SERVICE, resourcesSettings } from '../src/settings';
@@ -987,6 +992,85 @@ describe('integration with production and organization', () => {
       ),
     );
     expect(upd.department_id).toBe(dep);
+  });
+
+  it('follows maintenance downtime: faulted, under maintenance, then idle', async () => {
+    const m = await activate(await machine(plantA, 'press-9'));
+    const handler = maintenanceActivityHandler(db);
+    const dt = uuid7();
+    const bd = uuid7();
+    const downtime = (name: string, phase: string | null, open = false) =>
+      stateEvent(`mom.maintenance.downtime.${name}.v1`, tenant, dt, {
+        downtime_event_id: dt,
+        downtime_number: 'DT-000001',
+        site_id: plantA,
+        machine_id: m.id,
+        is_planned: false,
+        event_category: 'breakdown',
+        phase,
+        breakdown_id: bd,
+        work_order_id: null,
+        at: new Date().toISOString(),
+        started_at: new Date().toISOString(),
+        ended_at: name === 'ended' ? new Date().toISOString() : null,
+        duration_minutes: name === 'ended' ? 42 : null,
+        reason: 'Main drive vibration',
+        machine_has_open_downtime: open,
+      });
+    const status = async () =>
+      (await ok(await client.get(`/api/v1/machines/${m.id}/status`, A()))).interval;
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+
+    await db.tenantTx(tenant, (tx) => handler(downtime('started', 'waiting_technician'), tx));
+    expect(await status()).toMatchObject({
+      status: 'faulted',
+      source_type: 'maintenance',
+      source_reference: 'downtime:DT-000001',
+    });
+    await tick();
+    await db.tenantTx(tenant, (tx) => handler(downtime('phase_changed', 'inspection_testing'), tx));
+    expect((await status()).status).toBe('under_maintenance');
+    await tick();
+    await db.tenantTx(tenant, (tx) => handler(downtime('ended', null), tx));
+    expect((await status()).status).toBe('idle');
+
+    // A milestone of an unknown machine is ignored; known ones go on the timeline.
+    await db.tenantTx(tenant, (tx) =>
+      handler(
+        stateEvent('mom.maintenance.breakdown.reported.v1', tenant, bd, {
+          site_id: plantA,
+          machine_id: m.id,
+          number: 'BD-000001',
+          title: 'Main drive vibration',
+          summary: 'Breakdown BD-000001 reported: Main drive vibration',
+          status: 'reported',
+        }),
+        tx,
+      ),
+    );
+    await db.tenantTx(tenant, (tx) =>
+      handler(
+        stateEvent('mom.maintenance.breakdown.reported.v1', tenant, uuid7(), {
+          site_id: plantA,
+          machine_id: uuid7(),
+          number: 'BD-000002',
+          title: 'Elsewhere',
+          summary: 'Elsewhere',
+          status: 'reported',
+        }),
+        tx,
+      ),
+    );
+    const timeline = await ok(
+      await client.get(`/api/v1/machines/${m.id}/history?category=maintenance`, A()),
+    );
+    expect(timeline.items.map((e: any) => e.event_type)).toEqual(
+      expect.arrayContaining([
+        'maintenance.downtime_started',
+        'maintenance.downtime_ended',
+        'maintenance.breakdown_reported',
+      ]),
+    );
   });
 
   it('records external history events and keeps the schema in sync', async () => {

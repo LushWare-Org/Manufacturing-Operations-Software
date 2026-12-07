@@ -35,6 +35,8 @@ services/
   workforce/            employees, skills, shifts, attendance, assignments      → :8105
   inventory/            stock ledger, warehouses, lots, reservations,           → :8106
                         consumption, adjustments (docs/DEV_SECTIONS/E-…)
+  maintenance/          work orders, preventive maintenance, breakdowns,       → :8107
+                        downtime, spare parts, costs (docs/DEV_SECTIONS/F-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -78,6 +80,9 @@ pnpm --filter @mom/product-definition-service consumers
 pnpm --filter @mom/inventory-service migrate          # likewise for the other services
 pnpm --filter @mom/inventory-service dev              # API :8106
 pnpm --filter @mom/inventory-service maintain         # expiry, reservation expiry, reconciliation
+pnpm --filter @mom/maintenance-service dev            # API :8107
+pnpm --filter @mom/maintenance-service consumers      # workforce, inventory, meter readings, machines
+pnpm --filter @mom/maintenance-service maintain       # preventive maintenance scheduler
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 

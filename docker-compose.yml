@@ -353,6 +353,60 @@ services:
     depends_on:
       inventory-migrate: { condition: service_completed_successfully }
 
+  maintenance-migrate:
+    build: { context: ., args: { SERVICE: maintenance } }
+    image: mom/maintenance:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &mnt-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://maintenance_app:maintenance_app@postgres:5432/mom_maintenance
+      MOM_DATABASE_SYSTEM_URL: postgres://maintenance_system:maintenance_system@postgres:5432/mom_maintenance
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_maintenance
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  maintenance-api:
+    image: mom/maintenance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *mnt-env
+    depends_on:
+      maintenance-migrate: { condition: service_completed_successfully }
+
+  maintenance-relay:
+    image: mom/maintenance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *mnt-env
+    depends_on:
+      maintenance-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  maintenance-consumers:
+    image: mom/maintenance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *mnt-env
+    depends_on:
+      maintenance-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Preventive maintenance generation and overdue detection.
+  maintenance-scheduler:
+    image: mom/maintenance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *mnt-env
+    depends_on:
+      maintenance-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -373,6 +427,7 @@ services:
         production-api,
         workforce-api,
         inventory-api,
+        maintenance-api,
       ]
 
   web:

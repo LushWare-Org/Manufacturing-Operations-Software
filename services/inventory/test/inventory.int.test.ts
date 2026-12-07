@@ -685,13 +685,16 @@ describe('reservations', () => {
           quantity: '2',
           to_location_id: w.rm.bin1,
           serial_numbers: ['SN-1', 'SN-2'],
+          unit_cost: '120',
         },
       ]),
       201,
     );
+    const mwo = uuid7();
     const body = {
       site_id: w.plantA,
       reference_type: 'maintenance_work_order',
+      reference_id: mwo,
       reference_number: 'MWO-1',
       machine_id: w.machine,
       lines: [{ item_id: w.motor, quantity: '1' }],
@@ -753,6 +756,31 @@ describe('reservations', () => {
     expect(sn2.status).toBe('issued');
     const sn1 = serials.items.find((s: any) => s.serial_number === 'SN-1');
     expect(sn1.status).toBe('in_stock');
+
+    // Maintenance finds its reservations by work order and costs the issue at ledger value.
+    const mine = ok(await get(`/reservations?reference_id=${mwo}`));
+    expect(mine.items.map((x: any) => x.id).sort()).toEqual([overridden.id, r.id].sort());
+    expect(ok(await get(`/reservations?reference_id=${uuid7()}`)).items).toEqual([]);
+    const events = await db.systemTx((tx) =>
+      tx.execute(
+        sql`SELECT type, data FROM platform.outbox_event WHERE tenant_id = ${tenant}
+            AND type IN ('mom.inventory.reservation.created.v1', 'mom.inventory.stock.issued.v1')
+            ORDER BY seq`,
+      ),
+    );
+    const rows = events.rows as { type: string; data: any }[];
+    const created = rows.filter((x) => x.type === 'mom.inventory.reservation.created.v1');
+    expect(created.map((x) => x.data.reference_id)).toEqual([mwo, mwo]);
+    const issue = rows.find((x) => x.type === 'mom.inventory.stock.issued.v1')!.data;
+    expect(issue).toMatchObject({ reference_type: 'maintenance_work_order', reference_id: mwo });
+    expect(issue.entries).toEqual([
+      expect.objectContaining({
+        item_id: w.motor,
+        quantity: '-1',
+        unit_cost: '120',
+        value: '-120',
+      }),
+    ]);
   });
 });
 

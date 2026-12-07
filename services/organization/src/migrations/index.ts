@@ -6,6 +6,7 @@ import { productionPermissions } from './0003-production-permissions';
 import { machinePermissions } from './0004-machine-permissions';
 import { workforcePermissions } from './0005-workforce-permissions';
 import { inventoryPermissions } from './0006-inventory-permissions';
+import { maintenancePermissions } from './0007-maintenance-permissions';
 
 export const MIGRATIONS: Migration[] = [
   initial,
@@ -14,4 +15,5 @@ export const MIGRATIONS: Migration[] = [
   machinePermissions,
   workforcePermissions,
   inventoryPermissions,
+  maintenancePermissions,
 ];

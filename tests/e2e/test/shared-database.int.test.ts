@@ -39,13 +39,17 @@ import * as wf from '@mom/workforce-service/settings';
 import { INVENTORY_TABLES } from '@mom/inventory-service/tables';
 import { MIGRATIONS as INV_MIGRATIONS } from '@mom/inventory-service/migrations';
 import * as inv from '@mom/inventory-service/settings';
+import { MAINTENANCE_TABLES } from '@mom/maintenance-service/tables';
+import { MIGRATIONS as MNT_MIGRATIONS } from '@mom/maintenance-service/migrations';
+import * as mnt from '@mom/maintenance-service/settings';
 
-/** Module B–E services, migrated after organization and product-definition. */
+/** Module B–F services, migrated after organization and product-definition. */
 const MODULE_B = [
   { settings: res, schema: 'resources_platform', migrations: RES_MIGRATIONS },
   { settings: prod, schema: 'production_platform', migrations: PROD_MIGRATIONS },
   { settings: wf, schema: 'workforce_platform', migrations: WF_MIGRATIONS },
   { settings: inv, schema: 'inventory_platform', migrations: INV_MIGRATIONS },
+  { settings: mnt, schema: 'maintenance_platform', migrations: MNT_MIGRATIONS },
 ] as const;
 
 const DB = 'mom_shared_test';
@@ -161,6 +165,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
         ...PRODUCTION_TABLES,
         ...WORKFORCE_TABLES,
         ...INVENTORY_TABLES,
+        ...MAINTENANCE_TABLES,
         ...moduleB,
       ]),
     ).toEqual([]);
@@ -172,6 +177,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     ).map((r) => r.nspname);
     expect(schemas).toEqual([
       'inventory_platform',
+      'maintenance_platform',
       'organization_platform',
       'product_definition_platform',
       'production_platform',
@@ -186,6 +192,7 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     ).map((r) => r.tablename);
     expect(history).toEqual([
       'mom_schema_migrations_inventory',
+      'mom_schema_migrations_maintenance',
       'mom_schema_migrations_organization',
       'mom_schema_migrations_product_definition',
       'mom_schema_migrations_production',
@@ -273,6 +280,13 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
       ['production_app', 'inventory.inventory_balance'],
       ['resources_app', 'inventory.stock_movement'],
       ['workforce_app', 'inventory.inventory_ledger_entry'],
+      ['maintenance_app', 'inventory.inventory_balance'],
+      ['maintenance_app', 'workforce.employee'],
+      ['maintenance_app', 'resources.machine'],
+      ['maintenance_system', 'inventory_platform.outbox_event'],
+      ['inventory_app', 'maintenance.work_order'],
+      ['resources_app', 'maintenance.downtime_event'],
+      ['workforce_app', 'maintenance.labor_entry'],
     ];
     for (const [role, table] of denied) {
       await expect(
@@ -289,5 +303,6 @@ describe.skipIf(!available)('shared database (Supabase project) mode', () => {
     expect(await query(url('inventory_app'), 'SELECT 1 FROM inventory.inventory_balance')).toEqual(
       [],
     );
+    expect(await query(url('maintenance_app'), 'SELECT 1 FROM maintenance.work_order')).toEqual([]);
   });
 });

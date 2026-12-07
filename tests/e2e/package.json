@@ -11,6 +11,7 @@
     "@mom/contracts": "workspace:*",
     "@mom/inventory-service": "workspace:*",
     "@mom/kernel": "workspace:*",
+    "@mom/maintenance-service": "workspace:*",
     "@mom/organization-service": "workspace:*",
     "@mom/product-definition-service": "workspace:*",
     "@mom/production-service": "workspace:*",

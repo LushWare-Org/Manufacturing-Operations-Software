@@ -243,6 +243,8 @@ export type FieldSpec =
       name: string;
       label: string;
       kind: 'custom';
+      /** Checked before submit; the control shows its own asterisk. */
+      required?: boolean;
       /** `values`: the whole form, for fields that depend on another (e.g. the plant). */
       render: (
         value: unknown,

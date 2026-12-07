@@ -981,6 +981,38 @@ export const requirementFacts = (r: RequirementRow): RequirementFacts => ({
   min_level_name: r.level_name,
 });
 
+/**
+ * Skill requirements carried by a task (maintenance work orders): mandatory, for every role,
+ * evaluated like registry requirements. Unknown skills are refused.
+ */
+export async function taskSkillRequirements(
+  db: Queryable,
+  skills: readonly { skill_id: string; min_level_rank?: number | null }[],
+  field = 'required_skills',
+): Promise<RequirementFacts[]> {
+  if (skills.length === 0) return [];
+  const found = await rows<{ id: string; code: string; name: string }>(
+    db,
+    sql`SELECT id, code, name FROM workforce.skill WHERE id = ANY(${uuidArray(skills.map((s) => s.skill_id))})`,
+  );
+  const byId = new Map(found.map((s) => [s.id, s]));
+  return skills.map((s, i) => {
+    const skill = byId.get(s.skill_id);
+    if (!skill) throw invalid('SKILL_NOT_FOUND', 'Skill not found', `${field}.${i}.skill_id`);
+    return {
+      id: `task-skill:${skill.id}`,
+      requirement_type: 'skill' as const,
+      skill_id: skill.id,
+      min_level_rank: s.min_level_rank ?? 1,
+      certification_type_id: null,
+      assignment_role: null,
+      is_mandatory: true,
+      code: skill.code,
+      name: skill.name,
+    };
+  });
+}
+
 /** Skills and certificates of employees, for evaluation. */
 export async function qualificationFacts(db: Queryable, employeeIds: string[]) {
   const skills = new Map<string, SkillFacts[]>();
@@ -1020,14 +1052,18 @@ export async function qualificationFacts(db: Queryable, employeeIds: string[]) {
 export async function qualify(
   db: Queryable,
   employeeIds: string[],
-  target: { type: RequirementTargetType; id: string },
+  target: { type: RequirementTargetType; id: string } | null,
   role: AssignmentRole | null | undefined,
   window: { from: Date; to: Date },
   timeZone: string,
+  /** Requirements of the task itself (e.g. a maintenance work order's skills). */
+  extra: RequirementFacts[] = [],
 ): Promise<{ requirements: RequirementRow[]; outcomes: Map<string, QualificationOutcome> }> {
-  const chain = await targetChain(db, target.type, target.id);
+  const chain = target
+    ? await targetChain(db, target.type, target.id)
+    : { siteId: null, pairs: [] as [RequirementTargetType, string][] };
   const requirements = await chainRequirements(db, chain);
-  const facts = requirements.map(requirementFacts);
+  const facts = [...requirements.map(requirementFacts), ...extra];
   const { skills, certs } = await qualificationFacts(db, employeeIds);
   const days = [...new Set([localDate(window.from, timeZone), localDate(window.to, timeZone)])];
   const outcomes = new Map<string, QualificationOutcome>();
