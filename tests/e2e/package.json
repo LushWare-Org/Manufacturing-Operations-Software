@@ -15,6 +15,7 @@
     "@mom/quality-service": "workspace:*",
     "@mom/organization-service": "workspace:*",
     "@mom/product-definition-service": "workspace:*",
+    "@mom/procurement-service": "workspace:*",
     "@mom/production-service": "workspace:*",
     "@mom/resources-service": "workspace:*",
     "@mom/service-kit": "workspace:*",

@@ -323,6 +323,30 @@ const qualityRoutes = [
   machinePage('/quality/settings', qaOps, 'QualitySettingsPage'),
 ] as const;
 
+// -- Procurement Management (docs/DEV_SECTIONS/H), loaded on first visit ------------------------
+const proc = () => import('./pages/ProcurementPages');
+const procOps = () => import('./pages/ProcurementOpsPages');
+const procurementRoutes = [
+  machinePage('/procurement', proc, 'ProcurementDashboardPage'),
+  machinePage('/procurement/suppliers', proc, 'SuppliersPage'),
+  machinePage('/procurement/suppliers/$supplierId', proc, 'SupplierDetailPage'),
+  machinePage('/procurement/requisitions', proc, 'RequisitionsPage'),
+  machinePage('/procurement/requisitions/$requisitionId', proc, 'RequisitionDetailPage'),
+  machinePage('/procurement/demand', proc, 'DemandSignalsPage'),
+  machinePage('/procurement/approvals', proc, 'ProcurementApprovalsPage'),
+  machinePage('/procurement/rfqs', procOps, 'RfqsPage'),
+  machinePage('/procurement/rfqs/$rfqId', procOps, 'RfqDetailPage'),
+  machinePage('/procurement/orders', procOps, 'PurchaseOrdersPage'),
+  machinePage('/procurement/orders/$orderId', procOps, 'PurchaseOrderDetailPage'),
+  machinePage('/procurement/deliveries', procOps, 'DeliveriesPage'),
+  machinePage('/procurement/deliveries/$deliveryId', procOps, 'DeliveryDetailPage'),
+  machinePage('/procurement/receipts', procOps, 'GoodsReceiptsPage'),
+  machinePage('/procurement/receipts/$receiptId', procOps, 'GoodsReceiptDetailPage'),
+  machinePage('/procurement/history', procOps, 'ProcurementHistoryPage'),
+  machinePage('/procurement/reports', procOps, 'ProcurementReportsPage'),
+  machinePage('/procurement/settings', procOps, 'ProcurementSettingsPage'),
+] as const;
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -391,6 +415,7 @@ export const router = createRouter({
       ...inventoryRoutes,
       ...maintenanceRoutes,
       ...qualityRoutes,
+      ...procurementRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

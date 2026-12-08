@@ -28,6 +28,11 @@ import {
   QUALITY_ROLE_GRANTS,
   QUALITY_ROLES,
 } from '../migrations/0008-quality-permissions';
+import {
+  PROCUREMENT_ROLE_BASE,
+  PROCUREMENT_ROLE_GRANTS,
+  PROCUREMENT_ROLES,
+} from '../migrations/0009-procurement-permissions';
 
 export const OWNER_ROLE = 'owner';
 
@@ -75,7 +80,7 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-/** Module B–G grants (migrations 0003–0008 give existing organizations the same). */
+/** Module B–H grants (migrations 0003–0009 give existing organizations the same). */
 const withProduction = (code: string, permissions: readonly string[]): string[] => [
   ...permissions,
   ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
@@ -84,6 +89,7 @@ const withProduction = (code: string, permissions: readonly string[]): string[] 
   ...(INVENTORY_ROLE_GRANTS[code] ?? []),
   ...(MAINTENANCE_ROLE_GRANTS[code] ?? []),
   ...(QUALITY_ROLE_GRANTS[code] ?? []),
+  ...(PROCUREMENT_ROLE_GRANTS[code] ?? []),
 ];
 
 const BASE_ROLES: readonly SystemRoleDefinition[] = [
@@ -184,6 +190,14 @@ const BASE_ROLES: readonly SystemRoleDefinition[] = [
     description: r.description,
     allPermissions: false,
     permissions: [...QUALITY_ROLE_BASE, ...(QUALITY_ROLE_EXTRA[r.code] ?? [])],
+  })),
+  // Module H (migration 0009 creates them in existing organizations).
+  ...PROCUREMENT_ROLES.map((r) => ({
+    code: r.code,
+    name: r.name,
+    description: r.description,
+    allPermissions: false,
+    permissions: PROCUREMENT_ROLE_BASE,
   })),
 ];
 

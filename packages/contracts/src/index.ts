@@ -14,3 +14,4 @@ export * from './workforce';
 export * from './inventory';
 export * from './maintenance';
 export * from './quality';
+export * from './procurement';

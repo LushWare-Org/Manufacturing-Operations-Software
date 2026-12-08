@@ -75,6 +75,7 @@ import { integrity } from '../src/application/reports';
 import {
   itemRefHandler,
   machineRefHandler,
+  procurementReceiptHandler,
   productionOrderHandler,
   qualityInstructionHandler,
   siteRefHandler,
@@ -1048,6 +1049,106 @@ describe('quality instructions (quality plan §8.3)', () => {
     });
     expect(ok(await get(`/lots/${late}`)).quality_status).toBe('available');
     expect((await stockOf(w.steel)).by_status.rejected ?? '0').toBe('0');
+  });
+});
+
+describe('procurement goods receipts (procurement plan §8.3)', () => {
+  const answers = async () => {
+    const r = await db.systemTx((tx) =>
+      tx.execute(
+        sql`SELECT data FROM platform.outbox_event WHERE tenant_id = ${tenant}
+            AND type = 'mom.inventory.stock.procurement_receipt_processed.v1' ORDER BY seq`,
+      ),
+    );
+    return r.rows.map((x: any) => x.data);
+  };
+  const instruct = (type: string, receipt: string, data: object) =>
+    feed(procurementReceiptHandler(db), type, receipt, data);
+  const posting = (receipt: string, lines: object[], extra: object = {}) =>
+    instruct('mom.procurement.goods_receipt.posting_requested.v1', receipt, {
+      goods_receipt_id: receipt,
+      receipt_number: 'GR-2026-00001',
+      site_id: w.plantA,
+      purchase_order_id: uuid7(),
+      po_number: 'PO-2026-00001',
+      supplier_code: 'ACME',
+      supplier_name: 'Acme Steel',
+      occurred_at: '2026-12-01T09:00:00Z',
+      currency_code: 'USD',
+      attempt: 1,
+      lines,
+      ...extra,
+    });
+
+  it('posts once, acknowledges a resend, refuses bad lines and reverses once', async () => {
+    const receipt = uuid7();
+    const ref = uuid7();
+    const line = {
+      reference: ref,
+      item_id: w.steel,
+      quantity: '40',
+      uom: 'KG',
+      to_location_id: w.rm.bin1,
+      to_status: null,
+      lot_number: 'L-PO',
+      lot: { supplier_lot_number: 'ACME-1' },
+      serial_numbers: [],
+      unit_cost: '2.5',
+    };
+    await posting(receipt, [line]);
+    let a = (await answers()).at(-1);
+    expect(a).toMatchObject({ goods_receipt_id: receipt, kind: 'receipt', outcome: 'posted' });
+    expect(a.lines).toEqual([expect.objectContaining({ reference: ref, lot_number: 'L-PO' })]);
+    const movementId = a.movement_id as string;
+    expect((await stockOf(w.steel)).on_hand).toBe('40');
+    const mv = ok(await get(`/movements/${movementId}`));
+    expect(mv).toMatchObject({
+      movement_type: 'purchase_receipt',
+      reference_number: 'PO-2026-00001',
+    });
+
+    // A redelivered or re-sent instruction never posts twice.
+    await posting(receipt, [line], { attempt: 2 });
+    a = (await answers()).at(-1);
+    expect(a).toMatchObject({ outcome: 'already_posted', movement_id: movementId });
+    expect((await stockOf(w.steel)).on_hand).toBe('40');
+
+    // Refusals answer with the error and change nothing.
+    const bad = uuid7();
+    await posting(bad, [{ ...line, lot_number: null }]);
+    expect((await answers()).at(-1)).toMatchObject({
+      goods_receipt_id: bad,
+      outcome: 'rejected',
+      error_code: 'LOT_REQUIRED',
+    });
+    await posting(bad, [line], { currency_code: 'EUR', attempt: 2 });
+    expect((await answers()).at(-1)).toMatchObject({
+      outcome: 'rejected',
+      error_code: 'CURRENCY_MISMATCH',
+    });
+    expect((await stockOf(w.steel)).on_hand).toBe('40');
+
+    const reversal = {
+      goods_receipt_id: receipt,
+      receipt_number: 'GR-2026-00001',
+      site_id: w.plantA,
+      movement_id: movementId,
+      reason: 'Wrong supplier',
+      attempt: 1,
+    };
+    await instruct('mom.procurement.goods_receipt.reversal_requested.v1', receipt, reversal);
+    a = (await answers()).at(-1);
+    expect(a).toMatchObject({ kind: 'reversal', outcome: 'reversed' });
+    expect((await stockOf(w.steel)).on_hand).toBe('0');
+    await instruct('mom.procurement.goods_receipt.reversal_requested.v1', receipt, {
+      ...reversal,
+      attempt: 2,
+    });
+    expect((await answers()).at(-1)).toMatchObject({
+      outcome: 'already_reversed',
+      movement_id: a.movement_id,
+    });
+    expect((await stockOf(w.steel)).on_hand).toBe('0');
   });
 });
 

@@ -93,6 +93,8 @@ jobs:
             args: --build-arg SERVICE=maintenance .
           - name: quality
             args: --build-arg SERVICE=quality .
+          - name: procurement
+            args: --build-arg SERVICE=procurement .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

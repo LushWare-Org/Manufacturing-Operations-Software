@@ -461,6 +461,60 @@ services:
     depends_on:
       quality-migrate: { condition: service_completed_successfully }
 
+  procurement-migrate:
+    build: { context: ., args: { SERVICE: procurement } }
+    image: mom/procurement:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &proc-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://procurement_app:procurement_app@postgres:5432/mom_procurement
+      MOM_DATABASE_SYSTEM_URL: postgres://procurement_system:procurement_system@postgres:5432/mom_procurement
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_procurement
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  procurement-api:
+    image: mom/procurement:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *proc-env
+    depends_on:
+      procurement-migrate: { condition: service_completed_successfully }
+
+  procurement-relay:
+    image: mom/procurement:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *proc-env
+    depends_on:
+      procurement-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  procurement-consumers:
+    image: mom/procurement:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *proc-env
+    depends_on:
+      procurement-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Re-sends unanswered receipt postings, escalates approvals, closes RFQs, flags late deliveries.
+  procurement-jobs:
+    image: mom/procurement:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *proc-env
+    depends_on:
+      procurement-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -483,6 +537,7 @@ services:
         inventory-api,
         maintenance-api,
         quality-api,
+        procurement-api,
       ]
 
   web:

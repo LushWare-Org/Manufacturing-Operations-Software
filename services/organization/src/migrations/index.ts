@@ -8,6 +8,7 @@ import { workforcePermissions } from './0005-workforce-permissions';
 import { inventoryPermissions } from './0006-inventory-permissions';
 import { maintenancePermissions } from './0007-maintenance-permissions';
 import { qualityPermissions } from './0008-quality-permissions';
+import { procurementPermissions } from './0009-procurement-permissions';
 
 export const MIGRATIONS: Migration[] = [
   initial,
@@ -18,4 +19,5 @@ export const MIGRATIONS: Migration[] = [
   inventoryPermissions,
   maintenancePermissions,
   qualityPermissions,
+  procurementPermissions,
 ];

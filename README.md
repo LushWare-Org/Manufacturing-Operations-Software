@@ -39,6 +39,8 @@ services/
                         downtime, spare parts, costs (docs/DEV_SECTIONS/F-…)
   quality/              inspection plans, inspections, defects, NCR, CAPA,     → :8108
                         batch quality, approvals (docs/DEV_SECTIONS/G-…)
+  procurement/          suppliers, requisitions, RFQs, approvals, purchase    → :8109
+                        orders, deliveries, goods receipts (docs/DEV_SECTIONS/H-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -88,6 +90,9 @@ pnpm --filter @mom/maintenance-service maintain       # preventive maintenance s
 pnpm --filter @mom/quality-service dev                # API :8108
 pnpm --filter @mom/quality-service consumers          # receipts, operations, orders, lots, instructions
 pnpm --filter @mom/quality-service maintain           # inventory instruction retries
+pnpm --filter @mom/procurement-service dev            # API :8109
+pnpm --filter @mom/procurement-service consumers      # projections, demand signals, receipt answers, quality
+pnpm --filter @mom/procurement-service maintain       # posting retries, escalations, RFQ closing, delays
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 

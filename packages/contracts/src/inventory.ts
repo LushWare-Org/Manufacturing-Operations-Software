@@ -1628,6 +1628,7 @@ export const INVENTORY_EVENTS = {
   LOT_EXPIRING: 'mom.inventory.lot.expiring.v1',
   LOT_EXPIRED: 'mom.inventory.lot.expired.v1',
   LOT_QUALITY_INSTRUCTION_PROCESSED: 'mom.inventory.lot.quality_instruction_processed.v1',
+  STOCK_PROCUREMENT_RECEIPT_PROCESSED: 'mom.inventory.stock.procurement_receipt_processed.v1',
   ADJUSTMENT_POSTED: 'mom.inventory.adjustment.posted.v1',
 } as const;
 

@@ -12,10 +12,15 @@
  *        consumption record
  *   mom.quality.batch.disposition_instructed.v1 → the lot's quality status (system change), answered
  *        with mom.inventory.lot.quality_instruction_processed.v1 (quality plan §8.3)
+ *   mom.procurement.goods_receipt.posting_requested.v1 / reversal_requested.v1 → a purchase_receipt
+ *        movement (or its reversal) keyed by the goods receipt, answered with
+ *        mom.inventory.stock.procurement_receipt_processed.v1 (procurement plan §8.3)
  */
 import { sql } from 'drizzle-orm';
 import {
   BatchInstructionData,
+  GoodsReceiptPostingData,
+  GoodsReceiptReversalData,
   ItemStateData,
   MACHINE_EVENTS,
   MACHINE_TOPICS,
@@ -24,6 +29,8 @@ import {
   ORGANIZATION_TOPICS,
   PRODUCT_DEFINITION_EVENTS,
   PRODUCT_DEFINITION_TOPICS,
+  PROCUREMENT_EVENTS,
+  PROCUREMENT_TOPICS,
   PRODUCTION_EVENTS,
   PRODUCTION_TOPICS,
   ProductionOrderStateData,
@@ -44,6 +51,7 @@ import {
 import { closeRecord } from './application/consumption';
 import { OutboxSink, systemEnv } from './application/events';
 import type { ConsumptionRecordRow } from './application/ledger';
+import { answer, applyReceiptPosting, applyReceiptReversal } from './application/procurement';
 import { applyQualityInstruction } from './application/quality';
 import { releaseOrderReservations } from './application/reservations';
 import { one } from './infrastructure/sql';
@@ -57,6 +65,7 @@ import {
 export const REFERENCE_DATA_CONSUMER = 'inventory.reference-data';
 export const PRODUCTION_ORDER_CONSUMER = 'inventory.production-orders';
 export const QUALITY_INSTRUCTION_CONSUMER = 'inventory.quality-instructions';
+export const PROCUREMENT_RECEIPT_CONSUMER = 'inventory.procurement-receipts';
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -151,6 +160,48 @@ export function qualityInstructionHandler(db: Database): EventHandler {
   };
 }
 
+/** Apply a goods receipt posting or reversal instruction and answer it (idempotent). */
+export function procurementReceiptHandler(db: Database): EventHandler {
+  return async (event: CloudEvent, tx: Tx) => {
+    const now = new Date();
+    const outbox = new OutboxSink();
+    const env = { ...systemEnv(tx, event.tenantid, now, outbox.sink), tx };
+    if (event.type === PROCUREMENT_EVENTS.GOODS_RECEIPT_REVERSAL_REQUESTED) {
+      const data = GoodsReceiptReversalData.parse(event.data);
+      const result = await applyReceiptReversal(env, data);
+      answer(
+        outbox.sink,
+        event.tenantid,
+        now,
+        data.site_id,
+        data.goods_receipt_id,
+        'reversal',
+        result,
+        data.attempt,
+      );
+    } else {
+      const data = GoodsReceiptPostingData.parse(event.data);
+      const result = await applyReceiptPosting(env, data);
+      answer(
+        outbox.sink,
+        event.tenantid,
+        now,
+        data.site_id,
+        data.goods_receipt_id,
+        'receipt',
+        result,
+        data.attempt,
+      );
+    }
+    await outbox.flush(
+      tx,
+      db,
+      { tenantId: event.tenantid, correlationId: event.correlationid },
+      now,
+    );
+  };
+}
+
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
   return [
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
@@ -171,5 +222,16 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
       QUALITY_EVENTS.BATCH_DISPOSITION_INSTRUCTED,
       qualityInstructionHandler(db),
     ),
+    new EventConsumer(db, PROCUREMENT_RECEIPT_CONSUMER, options)
+      .on(
+        PROCUREMENT_TOPICS.GOODS_RECEIPT_EVENTS,
+        PROCUREMENT_EVENTS.GOODS_RECEIPT_POSTING_REQUESTED,
+        procurementReceiptHandler(db),
+      )
+      .on(
+        PROCUREMENT_TOPICS.GOODS_RECEIPT_EVENTS,
+        PROCUREMENT_EVENTS.GOODS_RECEIPT_REVERSAL_REQUESTED,
+        procurementReceiptHandler(db),
+      ),
   ];
 }

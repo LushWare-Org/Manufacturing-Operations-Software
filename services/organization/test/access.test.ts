@@ -35,6 +35,10 @@ import {
   QUALITY_PERMISSIONS,
   QUALITY_ROLE_GRANTS,
 } from '../src/migrations/0008-quality-permissions';
+import {
+  PROCUREMENT_PERMISSIONS,
+  PROCUREMENT_ROLE_GRANTS,
+} from '../src/migrations/0009-procurement-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -107,6 +111,9 @@ describe('RBAC guard rails', () => {
       'quality_manager',
       'quality_engineer',
       'quality_inspector',
+      'procurement_manager',
+      'buyer',
+      'receiving_officer',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -234,6 +241,47 @@ describe('workforce permissions', () => {
     expect(role('factory_manager')).not.toContain('quality.batch.release');
     expect(role('employee')).toContain('quality.defect.report');
     expect(role('employee')).not.toContain('quality.inspection.execute');
+  });
+
+  it('grants procurement permissions that exist, with separation of duties', () => {
+    const catalog = new Set(PROCUREMENT_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(PROCUREMENT_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    // Buyers source and order but never approve, approve suppliers or reverse receipts.
+    expect(role('buyer')).toContain('procurement.po.issue');
+    expect(role('buyer')).toContain('procurement.rfq.award');
+    for (const p of [
+      'procurement.po.approve',
+      'procurement.supplier.approve',
+      'procurement.approval.decide',
+      'procurement.requisition.approve',
+      'procurement.receipt.reverse',
+      'procurement.receipt.post',
+    ]) {
+      expect(role('buyer'), p).not.toContain(p);
+    }
+    // Receiving officers receive and post, but cannot over-receive, reverse or order.
+    expect(role('receiving_officer')).toContain('procurement.receipt.post');
+    for (const p of [
+      'procurement.receipt.over_receive',
+      'procurement.receipt.reverse',
+      'procurement.po.create',
+      'procurement.approval.decide',
+    ]) {
+      expect(role('receiving_officer'), p).not.toContain(p);
+    }
+    expect(role('procurement_manager')).toContain('procurement.receipt.reverse');
+    expect(role('procurement_manager')).toContain('procurement.config.manage');
+    expect(role('employee')).toContain('procurement.requisition.create');
+    expect(role('employee')).not.toContain('procurement.po.read');
+    expect(role('read_only')).not.toContain('procurement.requisition.create');
   });
 });
 
