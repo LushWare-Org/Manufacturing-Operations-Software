@@ -14,6 +14,7 @@ import { z } from 'zod';
 import type {
   ApprovalAuthority,
   ApprovalRule,
+  ApprovalRuleResolution,
   CommercialTerm,
   DemandSignal,
   Discrepancy,
@@ -137,11 +138,22 @@ export const useProcurementReport = (
     to?: string | null;
     siteId?: string | null;
     supplierId?: string | null;
+    categoryId?: string | null;
+    departmentId?: string | null;
+    itemId?: string | null;
   },
 ) =>
   useProc<ProcurementReport>(
     ['report', kind, f],
-    `/reports/${kind}${qs({ from: f.from, to: f.to, site_id: f.siteId, supplier_id: f.supplierId })}`,
+    `/reports/${kind}${qs({
+      from: f.from,
+      to: f.to,
+      site_id: f.siteId,
+      supplier_id: f.supplierId,
+      category_id: f.categoryId,
+      department_id: f.departmentId,
+      item_id: f.itemId,
+    })}`,
   );
 export const usePriceHistory = (f: { itemId?: string | null; supplierId?: string | null }) =>
   useProc<PriceHistoryEntry[]>(
@@ -165,6 +177,12 @@ export const useTerms = (type?: string | null) =>
 export const useTaxCodes = () => useProc<TaxCode[]>(['tax-codes'], '/tax-codes');
 export const useExchangeRates = () => useProc<ExchangeRate[]>(['rates'], '/exchange-rates');
 export const useApprovalRules = () => useProc<ApprovalRule[]>(['rules'], '/approval-rules');
+/** Which approval rule (or policy default) applies to a document with these attributes. */
+export const useApprovalRuleResolve = (params: Params | null) =>
+  useProc<ApprovalRuleResolution>(
+    ['rule-resolve', params],
+    params ? `/approval-rules/resolve${qs(params)}` : null,
+  );
 export const useApprovalAuthorities = () =>
   useProc<ApprovalAuthority[]>(['authorities'], '/approval-authorities');
 export const useProcDelegations = () =>

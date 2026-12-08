@@ -26,7 +26,8 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { useParams } from '@tanstack/react-router';
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import type { ListSearch } from '../router';
 import {
   AddressType,
   CertificationType,
@@ -60,6 +61,7 @@ import {
   useSupplierPerformance,
   useSuppliers,
 } from '../api/procurement';
+import { DepartmentPicker } from '../components/MachineForms';
 import { ItemPicker, PlantPicker } from '../components/Pickers';
 import {
   ActionBar,
@@ -90,7 +92,9 @@ import {
   type ActionSpec,
   type FieldSpec,
 } from '../components/ProcurementParts';
+import { AttachedDocuments } from '../components/AttachedDocuments';
 import { QueryState } from '../components/QueryState';
+import { EmployeePicker } from '../components/WorkforceParts';
 
 const P = {
   REQ_READ: 'procurement.requisition.read',
@@ -108,6 +112,8 @@ export function ProcurementDashboardPage() {
   const dashboard = useProcurementDashboard(siteId);
   const access = useAccess();
   const open = useOpenDoc();
+  const navigate = useNavigate();
+  const go = (to: string, search: ListSearch) => void navigate({ to, search } as never);
   const d = dashboard.data;
   const c = d?.counts;
   const maxWeek = Math.max(1, ...(d?.spend_trend ?? []).map((w) => Number(w.amount_base)));
@@ -121,34 +127,82 @@ export function ProcurementDashboardPage() {
         {d && c && (
           <>
             <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }}>
-              <Kpi label="Requisitions to approve" value={c.requisitions_pending_approval} />
-              <Kpi label="Approved, not ordered" value={c.requisitions_awaiting_order} />
-              <Kpi label="Open demand signals" value={c.demand_signals_open} />
-              <Kpi label="Active RFQs" value={c.rfqs_active} />
-              <Kpi label="Quotations to evaluate" value={c.quotations_to_evaluate} />
-              <Kpi label="POs to approve" value={c.pos_pending_approval} />
-              <Kpi label="Open POs" value={c.pos_open} />
-              <Kpi label="Awaiting confirmation" value={c.pos_awaiting_confirmation} />
-              <Kpi label="Deliveries in transit" value={c.deliveries_in_transit} />
+              <Kpi
+                label="Requisitions to approve"
+                onClick={() => go('/procurement/requisitions', { status: 'pending_approval' })}
+                value={c.requisitions_pending_approval}
+              />
+              <Kpi
+                label="Approved, not ordered"
+                onClick={() => go('/procurement/requisitions', { status: 'approved' })}
+                value={c.requisitions_awaiting_order}
+              />
+              <Kpi
+                label="Open demand signals"
+                onClick={() => go('/procurement/demand', { status: 'open' })}
+                value={c.demand_signals_open}
+              />
+              <Kpi
+                label="Active RFQs"
+                onClick={() => go('/procurement/rfqs', {})}
+                value={c.rfqs_active}
+              />
+              <Kpi
+                label="Quotations to evaluate"
+                onClick={() => go('/procurement/rfqs', { status: 'sent' })}
+                value={c.quotations_to_evaluate}
+              />
+              <Kpi
+                label="POs to approve"
+                onClick={() => go('/procurement/orders', { status: 'pending_approval' })}
+                value={c.pos_pending_approval}
+              />
+              <Kpi
+                label="Open POs"
+                onClick={() => go('/procurement/orders', {})}
+                value={c.pos_open}
+              />
+              <Kpi
+                label="Awaiting confirmation"
+                onClick={() => go('/procurement/orders', { status: 'issued' })}
+                value={c.pos_awaiting_confirmation}
+              />
+              <Kpi
+                label="Deliveries in transit"
+                onClick={() => go('/procurement/deliveries', { view: 'open' })}
+                value={c.deliveries_in_transit}
+              />
               <Kpi
                 label="Delayed deliveries"
+                onClick={() => go('/procurement/deliveries', { view: 'delayed' })}
                 value={c.deliveries_delayed}
                 color={c.deliveries_delayed ? 'red' : undefined}
               />
               <Kpi
                 label="Overdue PO lines"
+                onClick={() => go('/procurement/receipts', { tab: 'worklist' })}
                 value={c.overdue_lines}
                 color={c.overdue_lines ? 'orange' : undefined}
               />
-              <Kpi label="Receipts to process" value={c.receipts_to_process} />
+              <Kpi
+                label="Receipts to process"
+                onClick={() => go('/procurement/receipts', { tab: 'receipts', status: 'draft' })}
+                value={c.receipts_to_process}
+              />
               <Kpi
                 label="Posting exceptions"
+                onClick={() => go('/procurement/receipts', { tab: 'receipts', view: 'exceptions' })}
                 value={c.posting_exceptions}
                 color={c.posting_exceptions ? 'red' : undefined}
               />
-              <Kpi label="Open discrepancies" value={c.discrepancies_open} />
+              <Kpi
+                label="Open discrepancies"
+                onClick={() => go('/procurement/deliveries', { tab: 'discrepancies' })}
+                value={c.discrepancies_open}
+              />
               <Kpi
                 label="Overdue approvals"
+                onClick={() => go('/procurement/approvals', { view: 'all', status: 'pending' })}
                 value={c.approvals_overdue}
                 color={c.approvals_overdue ? 'orange' : undefined}
               />
@@ -374,6 +428,12 @@ export function SuppliersPage() {
   );
 }
 
+interface ChildEdit {
+  title: string;
+  fields: FieldSpec[];
+  save: (v: Record<string, unknown>) => Promise<unknown>;
+}
+
 type SupplierDialog =
   | 'contact'
   | 'address'
@@ -396,7 +456,47 @@ export function SupplierDetailPage() {
   const { run, submit } = useProcRun();
   const open = useOpenDoc();
   const [dialog, setDialog] = useState<SupplierDialog>(null);
+  const [childEdit, setChildEdit] = useState<ChildEdit | null>(null);
   const s = supplier.data;
+  const patchChild =
+    (path: string, version: number, success: string) => (v: Record<string, unknown>) =>
+      submit({ path, method: 'PATCH', version, body: v }, success);
+  const setChildStatus = (path: string, version: number, status: string, success: string) =>
+    void run({ path, method: 'PATCH', version, body: { status } }, success);
+  const rowActions = (
+    onEdit: () => void,
+    path: string,
+    version: number,
+    status: string,
+    activeStatus = 'active',
+    inactiveStatus = 'inactive',
+    inactiveLabel = 'Deactivate',
+  ) =>
+    canManage && (
+      <Group gap={4} justify="flex-end" wrap="nowrap">
+        <Button size="xs" variant="subtle" onClick={onEdit}>
+          Edit
+        </Button>
+        {status === activeStatus ? (
+          <Button
+            size="xs"
+            variant="subtle"
+            color="red"
+            onClick={() => setChildStatus(path, version, inactiveStatus, `${inactiveLabel}d`)}
+          >
+            {inactiveLabel}
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            variant="subtle"
+            onClick={() => setChildStatus(path, version, activeStatus, 'Reactivated')}
+          >
+            Reactivate
+          </Button>
+        )}
+      </Group>
+    );
   const canManage = access.canAny(P.SUP_MANAGE);
   const add = (path: string, success: string) => (v: Record<string, unknown>) =>
     submit({ path: `/suppliers/${supplierId}/${path}`, body: v }, success);
@@ -606,7 +706,9 @@ export function SupplierDetailPage() {
               <Tabs.Tab value="qualification">Certifications & qualification</Tabs.Tab>
               <Tabs.Tab value="performance">Performance</Tabs.Tab>
               <Tabs.Tab value="orders">Orders</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="communication">Communication</Tabs.Tab>
+              <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="overview" pt="md">
               <Facts
@@ -664,6 +766,40 @@ export function SupplierDetailPage() {
                           <Table.Td>
                             <ProcBadge value={c.status} />
                           </Table.Td>
+                          <Table.Td ta="right">
+                            {rowActions(
+                              () =>
+                                setChildEdit({
+                                  title: `Edit contact ${c.name}`,
+                                  fields: [
+                                    {
+                                      name: 'name',
+                                      label: 'Name',
+                                      required: true,
+                                      initial: c.name,
+                                    },
+                                    { name: 'job_title', label: 'Job title', initial: c.job_title },
+                                    { name: 'email', label: 'E-mail', initial: c.email },
+                                    { name: 'phone', label: 'Phone', initial: c.phone },
+                                    { name: 'mobile', label: 'Mobile', initial: c.mobile },
+                                    {
+                                      name: 'is_primary',
+                                      label: 'Primary contact',
+                                      type: 'checkbox',
+                                      initial: c.is_primary,
+                                    },
+                                  ],
+                                  save: patchChild(
+                                    `/supplier-contacts/${c.id}`,
+                                    c.version,
+                                    'Contact saved',
+                                  ),
+                                }),
+                              `/supplier-contacts/${c.id}`,
+                              c.version,
+                              c.status,
+                            )}
+                          </Table.Td>
                         </Table.Tr>
                       ))}
                     </Table.Tbody>
@@ -691,6 +827,68 @@ export function SupplierDetailPage() {
                               .join(', ')}
                           </Table.Td>
                           <Table.Td>{a.is_primary && <Badge size="xs">Primary</Badge>}</Table.Td>
+                          <Table.Td>
+                            <ProcBadge value={a.status} />
+                          </Table.Td>
+                          <Table.Td ta="right">
+                            {rowActions(
+                              () =>
+                                setChildEdit({
+                                  title: `Edit ${label(a.address_type).toLowerCase()} address`,
+                                  fields: [
+                                    {
+                                      name: 'country_code',
+                                      label: 'Country (ISO)',
+                                      required: true,
+                                      initial: a.country_code,
+                                    },
+                                    {
+                                      name: 'line1',
+                                      label: 'Address line 1',
+                                      required: true,
+                                      wide: true,
+                                      initial: a.line1,
+                                    },
+                                    {
+                                      name: 'line2',
+                                      label: 'Address line 2',
+                                      wide: true,
+                                      initial: a.line2,
+                                    },
+                                    {
+                                      name: 'city',
+                                      label: 'City',
+                                      required: true,
+                                      initial: a.city,
+                                    },
+                                    {
+                                      name: 'postal_code',
+                                      label: 'Postal code',
+                                      initial: a.postal_code,
+                                    },
+                                    { name: 'region', label: 'Region', initial: a.region },
+                                    {
+                                      name: 'is_primary',
+                                      label: 'Primary',
+                                      type: 'checkbox',
+                                      initial: a.is_primary,
+                                    },
+                                  ],
+                                  save: (v) =>
+                                    patchChild(
+                                      `/supplier-addresses/${a.id}`,
+                                      a.version,
+                                      'Address saved',
+                                    )({
+                                      ...v,
+                                      country_code: String(v.country_code ?? '').toUpperCase(),
+                                    }),
+                                }),
+                              `/supplier-addresses/${a.id}`,
+                              a.version,
+                              a.status,
+                            )}
+                          </Table.Td>
                         </Table.Tr>
                       ))}
                     </Table.Tbody>
@@ -769,6 +967,8 @@ export function SupplierDetailPage() {
                         <Table.Th ta="right">Lead time</Table.Th>
                         <Table.Th ta="right">MOQ</Table.Th>
                         <Table.Th />
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th />
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
@@ -788,6 +988,93 @@ export function SupplierDetailPage() {
                           <Table.Td ta="right">{q(i.min_order_quantity)}</Table.Td>
                           <Table.Td>
                             {i.is_preferred && <Badge size="xs">Preferred</Badge>}
+                          </Table.Td>
+                          <Table.Td>
+                            <ProcBadge value={i.status} />
+                          </Table.Td>
+                          <Table.Td ta="right">
+                            {rowActions(
+                              () =>
+                                setChildEdit({
+                                  title: `Edit catalog item ${i.supplier_item_code}`,
+                                  fields: [
+                                    {
+                                      name: 'description',
+                                      label: 'Description',
+                                      wide: true,
+                                      initial: i.description,
+                                    },
+                                    {
+                                      name: 'category_id',
+                                      label: 'Category',
+                                      type: 'category',
+                                      initial: i.category?.id ?? null,
+                                    },
+                                    { name: 'uom', label: 'Unit', required: true, initial: i.uom },
+                                    {
+                                      name: 'unit_price',
+                                      label: 'Unit price',
+                                      type: 'decimal',
+                                      initial: i.unit_price,
+                                    },
+                                    {
+                                      name: 'currency_code',
+                                      label: 'Currency',
+                                      initial: i.currency_code,
+                                    },
+                                    {
+                                      name: 'price_valid_from',
+                                      label: 'Price valid from',
+                                      type: 'date',
+                                      initial: i.price_valid_from,
+                                    },
+                                    {
+                                      name: 'price_valid_to',
+                                      label: 'Price valid to',
+                                      type: 'date',
+                                      initial: i.price_valid_to,
+                                    },
+                                    {
+                                      name: 'lead_time_days',
+                                      label: 'Lead time (days)',
+                                      type: 'int',
+                                      initial: i.lead_time_days?.toString() ?? null,
+                                    },
+                                    {
+                                      name: 'min_order_quantity',
+                                      label: 'Minimum order quantity',
+                                      type: 'decimal',
+                                      initial: i.min_order_quantity,
+                                    },
+                                    {
+                                      name: 'order_multiple',
+                                      label: 'Order multiple',
+                                      type: 'decimal',
+                                      initial: i.order_multiple,
+                                    },
+                                    {
+                                      name: 'is_preferred',
+                                      label: 'Preferred source for the item',
+                                      type: 'checkbox',
+                                      initial: i.is_preferred,
+                                    },
+                                    {
+                                      name: 'notes',
+                                      label: 'Notes',
+                                      type: 'textarea',
+                                      initial: i.notes,
+                                    },
+                                  ],
+                                  save: patchChild(
+                                    `/supplier-items/${i.id}`,
+                                    i.version,
+                                    'Catalog item saved',
+                                  ),
+                                }),
+                              `/supplier-items/${i.id}`,
+                              i.version,
+                              i.status,
+                            )}
                           </Table.Td>
                         </Table.Tr>
                       ))}
@@ -819,6 +1106,51 @@ export function SupplierDetailPage() {
                           <Table.Td>expires {day(c.expires_on)}</Table.Td>
                           <Table.Td>
                             <ProcBadge value={c.is_expired ? 'expired' : c.status} />
+                          </Table.Td>
+                          <Table.Td ta="right">
+                            {rowActions(
+                              () =>
+                                setChildEdit({
+                                  title: `Edit certification ${c.name}`,
+                                  fields: [
+                                    {
+                                      name: 'name',
+                                      label: 'Name',
+                                      required: true,
+                                      initial: c.name,
+                                    },
+                                    {
+                                      name: 'certificate_number',
+                                      label: 'Certificate number',
+                                      initial: c.certificate_number,
+                                    },
+                                    { name: 'issuer', label: 'Issuer', initial: c.issuer },
+                                    {
+                                      name: 'issued_on',
+                                      label: 'Issued on',
+                                      type: 'date',
+                                      initial: c.issued_on,
+                                    },
+                                    {
+                                      name: 'expires_on',
+                                      label: 'Expires on',
+                                      type: 'date',
+                                      initial: c.expires_on,
+                                    },
+                                  ],
+                                  save: patchChild(
+                                    `/supplier-certifications/${c.id}`,
+                                    c.version,
+                                    'Certification saved',
+                                  ),
+                                }),
+                              `/supplier-certifications/${c.id}`,
+                              c.version,
+                              c.status,
+                              'valid',
+                              'revoked',
+                              'Revoke',
+                            )}
                           </Table.Td>
                         </Table.Tr>
                       ))}
@@ -917,6 +1249,15 @@ export function SupplierDetailPage() {
               />
               <LoadMore query={orders} />
             </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_supplier"
+                entityId={s.id}
+                siteId={null}
+                defaultType="contract"
+                hint="Contracts, certificates, price lists and audit reports for this supplier."
+              />
+            </Tabs.Panel>
             <Tabs.Panel value="communication" pt="md">
               <Stack>
                 <Group justify="flex-end">
@@ -955,6 +1296,9 @@ export function SupplierDetailPage() {
                 )}
               </Stack>
             </Tabs.Panel>
+            <Tabs.Panel value="history" pt="md">
+              <DocumentTimeline type="supplier" id={s.id} />
+            </Tabs.Panel>
           </Tabs>
           {current && (
             <FieldsModal
@@ -962,6 +1306,14 @@ export function SupplierDetailPage() {
               fields={current.fields}
               onClose={() => setDialog(null)}
               onSubmit={current.save}
+            />
+          )}
+          {childEdit && (
+            <FieldsModal
+              title={childEdit.title}
+              fields={childEdit.fields}
+              onClose={() => setChildEdit(null)}
+              onSubmit={childEdit.save}
             />
           )}
         </Stack>
@@ -1016,8 +1368,9 @@ const REQUISITION_ACTIONS: Record<string, ActionSpec> = {
 };
 
 export function RequisitionsPage() {
+  const listSearch = useSearch({ strict: false }) as ListSearch;
   const [siteId, setSiteId] = usePlantFilter();
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(listSearch.status ?? null);
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
@@ -1243,6 +1596,8 @@ function RequisitionModal({
   const [neededBy, setNeededBy] = useState('');
   const [justification, setJustification] = useState('');
   const [emergency, setEmergency] = useState('');
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [requesterId, setRequesterId] = useState<string | null>(null);
   const [lines, setLines] = useState<LineDraft[]>([blankLine()]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1263,6 +1618,8 @@ function RequisitionModal({
             needed_by: neededBy || null,
             justification: justification.trim() || null,
             emergency_justification: emergency.trim() || null,
+            department_id: departmentId,
+            requester_employee_id: requesterId,
             lines: lines.filter((l) => l.quantity).map(lineInput),
             submit: andSubmit,
           },
@@ -1306,6 +1663,19 @@ function RequisitionModal({
             data={opts(ProcurementPriority.options)}
             value={priority}
             onChange={(v) => v && setPriority(v)}
+          />
+          <DepartmentPicker
+            label="Department"
+            siteId={siteId}
+            value={departmentId}
+            onChange={setDepartmentId}
+          />
+          <EmployeePicker
+            label="Requested for"
+            placeholder="Me"
+            siteId={siteId}
+            value={requesterId}
+            onChange={setRequesterId}
           />
         </SimpleGrid>
         <Textarea
@@ -1408,6 +1778,7 @@ export function RequisitionDetailPage() {
   const { submit } = useProcRun();
   const open = useOpenDoc();
   const [editing, setEditing] = useState(false);
+  const [editingHeader, setEditingHeader] = useState(false);
   const [ordering, setOrdering] = useState(false);
   const [sourcing, setSourcing] = useState(false);
   const r = requisition.data;
@@ -1440,9 +1811,14 @@ export function RequisitionDetailPage() {
               extra={
                 <>
                   {r.allowed_actions.includes('edit') && (
-                    <Button size="xs" variant="default" onClick={() => setEditing(true)}>
-                      Edit lines
-                    </Button>
+                    <>
+                      <Button size="xs" variant="default" onClick={() => setEditingHeader(true)}>
+                        Edit details
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => setEditing(true)}>
+                        Edit lines
+                      </Button>
+                    </>
                   )}
                   {orderable && outstanding.length > 0 && access.can(P.RFQ_MANAGE, r.site_id) && (
                     <Button size="xs" variant="light" onClick={() => setSourcing(true)}>
@@ -1493,6 +1869,7 @@ export function RequisitionDetailPage() {
           <Tabs defaultValue="lines">
             <Tabs.List>
               <Tabs.Tab value="lines">Lines ({r.lines.length})</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="lines" pt="md">
@@ -1561,11 +1938,89 @@ export function RequisitionDetailPage() {
                 </Table>
               )}
             </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_requisition"
+                entityId={r.id}
+                siteId={r.site_id}
+                defaultType="specification"
+                hint="Specifications, drawings and quotes supporting the request."
+              />
+            </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <DocumentTimeline type="requisition" id={r.id} />
             </Tabs.Panel>
           </Tabs>
           {editing && <EditLinesModal r={r} onClose={() => setEditing(false)} />}
+          {editingHeader && (
+            <FieldsModal
+              title={`Edit ${r.requisition_number}`}
+              siteId={r.site_id}
+              fields={[
+                { name: 'title', label: 'Title', required: true, initial: r.title, wide: true },
+                {
+                  name: 'requisition_type',
+                  label: 'Type',
+                  type: 'select',
+                  options: opts(PurchaseType.options),
+                  required: true,
+                  initial: r.requisition_type,
+                },
+                {
+                  name: 'priority',
+                  label: 'Priority',
+                  type: 'select',
+                  options: opts(ProcurementPriority.options),
+                  required: true,
+                  initial: r.priority,
+                },
+                { name: 'needed_by', label: 'Needed by', type: 'date', initial: r.needed_by },
+                {
+                  name: 'currency_code',
+                  label: 'Currency',
+                  required: true,
+                  initial: r.currency_code,
+                },
+                {
+                  name: 'department_id',
+                  label: 'Department',
+                  type: 'department',
+                  initial: r.department?.id ?? null,
+                },
+                {
+                  name: 'requester_employee_id',
+                  label: 'Requested for',
+                  type: 'employee',
+                  initial: r.requester?.id ?? null,
+                  description: r.requester ? `Now: ${r.requester.display_name}` : undefined,
+                },
+                {
+                  name: 'source_reference',
+                  label: 'Source reference',
+                  initial: r.source_reference,
+                },
+                {
+                  name: 'justification',
+                  label: 'Business justification',
+                  type: 'textarea',
+                  initial: r.justification,
+                },
+                {
+                  name: 'emergency_justification',
+                  label: 'Emergency justification',
+                  type: 'textarea',
+                  initial: r.emergency_justification,
+                },
+              ]}
+              onClose={() => setEditingHeader(false)}
+              onSubmit={(v) =>
+                submit(
+                  { path: `/requisitions/${r.id}`, method: 'PATCH', version: r.version, body: v },
+                  'Requisition saved',
+                )
+              }
+            />
+          )}
           {sourcing && (
             <FieldsModal
               title="Request quotations"
@@ -1655,7 +2110,8 @@ export function RequisitionDetailPage() {
 // == demand signals ==============================================================================
 export function DemandSignalsPage() {
   const [siteId, setSiteId] = usePlantFilter();
-  const [status, setStatus] = useState<string | null>('open');
+  const search = useSearch({ strict: false }) as ListSearch;
+  const [status, setStatus] = useState<string | null>(search.status ?? 'open');
   const [selected, setSelected] = useState<string[]>([]);
   const [dismissing, setDismissing] = useState<{ id: string; version: number } | null>(null);
   const signals = useDemandSignals({ siteId, status });
@@ -1809,8 +2265,9 @@ export function DemandSignalsPage() {
 
 // == approvals ===================================================================================
 export function ProcurementApprovalsPage() {
-  const [view, setView] = useState<'mine' | 'all'>('mine');
-  const [status, setStatus] = useState<string | null>('pending');
+  const search = useSearch({ strict: false }) as ListSearch;
+  const [view, setView] = useState<'mine' | 'all'>(search.view === 'all' ? 'all' : 'mine');
+  const [status, setStatus] = useState<string | null>(search.status ?? 'pending');
   const [subject, setSubject] = useState<string | null>(null);
   const approvals = useProcApprovals({ status, subjectType: subject, mine: view === 'mine' });
   const rows = approvals.data?.pages.flatMap((p) => p.items) ?? [];

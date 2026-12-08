@@ -175,6 +175,13 @@ const productionRoutes = [
 ] as const;
 
 // -- Machine & Asset Management (docs/DEV_SECTIONS/C), loaded on first visit --------------------------
+/** Optional filters a list page accepts in its URL. */
+export interface ListSearch {
+  status?: string;
+  tab?: string;
+  view?: string;
+}
+
 const machinePage = <P extends string>(
   path: P,
   load: () => Promise<Record<string, unknown>>,
@@ -326,21 +333,39 @@ const qualityRoutes = [
 // -- Procurement Management (docs/DEV_SECTIONS/H), loaded on first visit ------------------------
 const proc = () => import('./pages/ProcurementPages');
 const procOps = () => import('./pages/ProcurementOpsPages');
+/** A list page that a dashboard tile can open pre-filtered (?status=…&tab=…&view=…). */
+const listPage = <P extends string>(
+  path: P,
+  load: () => Promise<Record<string, unknown>>,
+  name: string,
+) =>
+  createRoute({
+    getParentRoute: () => app,
+    path,
+    validateSearch: (search: Record<string, unknown>): ListSearch =>
+      Object.fromEntries(
+        (['status', 'tab', 'view'] as const)
+          .filter((k) => typeof search[k] === 'string')
+          .map((k) => [k, search[k] as string]),
+      ),
+    component: lazyRouteComponent(load as never, name as never),
+  });
+
 const procurementRoutes = [
   machinePage('/procurement', proc, 'ProcurementDashboardPage'),
   machinePage('/procurement/suppliers', proc, 'SuppliersPage'),
   machinePage('/procurement/suppliers/$supplierId', proc, 'SupplierDetailPage'),
-  machinePage('/procurement/requisitions', proc, 'RequisitionsPage'),
+  listPage('/procurement/requisitions', proc, 'RequisitionsPage'),
   machinePage('/procurement/requisitions/$requisitionId', proc, 'RequisitionDetailPage'),
-  machinePage('/procurement/demand', proc, 'DemandSignalsPage'),
-  machinePage('/procurement/approvals', proc, 'ProcurementApprovalsPage'),
-  machinePage('/procurement/rfqs', procOps, 'RfqsPage'),
+  listPage('/procurement/demand', proc, 'DemandSignalsPage'),
+  listPage('/procurement/approvals', proc, 'ProcurementApprovalsPage'),
+  listPage('/procurement/rfqs', procOps, 'RfqsPage'),
   machinePage('/procurement/rfqs/$rfqId', procOps, 'RfqDetailPage'),
-  machinePage('/procurement/orders', procOps, 'PurchaseOrdersPage'),
+  listPage('/procurement/orders', procOps, 'PurchaseOrdersPage'),
   machinePage('/procurement/orders/$orderId', procOps, 'PurchaseOrderDetailPage'),
-  machinePage('/procurement/deliveries', procOps, 'DeliveriesPage'),
+  listPage('/procurement/deliveries', procOps, 'DeliveriesPage'),
   machinePage('/procurement/deliveries/$deliveryId', procOps, 'DeliveryDetailPage'),
-  machinePage('/procurement/receipts', procOps, 'GoodsReceiptsPage'),
+  listPage('/procurement/receipts', procOps, 'GoodsReceiptsPage'),
   machinePage('/procurement/receipts/$receiptId', procOps, 'GoodsReceiptDetailPage'),
   machinePage('/procurement/history', procOps, 'ProcurementHistoryPage'),
   machinePage('/procurement/reports', procOps, 'ProcurementReportsPage'),

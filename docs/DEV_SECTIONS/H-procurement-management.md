@@ -1015,6 +1015,7 @@ reversal); organization RBAC test; e2e shared database.
 | Other services (M0) | inventory `application/procurement.ts` and consumer; organization migration `0009-procurement-permissions` (permissions, roles Procurement Manager / Buyer / Receiving Officer, grants to existing system roles, §9 matrix); service-kit role templates |
 | Infrastructure | Postgres init and Supabase bootstrap (`mom_procurement`), Kong route, Vite proxy, docker-compose (procurement migrate, api, relay, consumers, jobs), CI matrix, ESLint boundaries, e2e shared database, README |
 | Web | `api/procurement.ts`, `components/ProcurementParts.tsx` (badges, document links, lifecycle action bar with reason and confirmation prompts, approval panel with approve / request changes / reject, document timeline, KPI tiles, supplier and category pickers, a field-spec form dialog), `pages/ProcurementPages.tsx` (overview dashboard with KPI tiles, weekly spend and top suppliers; supplier directory and register; supplier profile with lifecycle, approval, contacts and addresses, categories, catalog, certifications and qualification, performance, orders, communication log; requisition list and entry with lines (catalog item or description, needed-by, estimate, preferred supplier), save or save-and-submit, emergency justification; requisition detail with lines (ordered / outstanding, linked POs and RFQs), approval, edit lines, *Request quotations* and *Create purchase order*; demand signals with multi-select convert and dismiss; approvals inbox *Waiting for me* / *All*), `pages/ProcurementOpsPages.tsx` (RFQs with lines, invited suppliers, quotation entry per line with discount, tax, compliance and freight, quotation detail with evaluation and withdrawal, side-by-side comparison in base currency with the lowest price per line highlighted, landed cost, terms, supplier performance and weighted score, award with basis and justification, award approval and PO from the award; purchase orders with lines (all quantities), totals, approvals, issue, supplier acknowledgement / confirmation per line, amendments, cancellation request, hold, close, revisions, deliveries, receipts, timeline; deliveries with tracking, milestones, discrepancies and resolution, plus an open-discrepancies list; goods receipts with a receiving worklist per plant (open PO lines grouped by order), receipt entry (ordered, received before, outstanding, this receipt, rejected, damaged, location, lot and expiry, serials, rejection reason), validate with over-receipt reason, post, resend, cancel, reverse, posting status and inventory errors; history (document timeline across linked documents, price history by item or supplier); reports with CSV export; settings: policy, categories and terms (with defaults), tax codes, exchange rates, approval rules, authorities, delegations); 18 routes, 12 navigation entries |
+| Web — second pass | Edit dialogs for requisition, RFQ and PO headers (PO: terms and delivery address), RFQ lines, PO lines and charges; quotation revision (reason required) and partial award (lines and quantities, lines already awarded locked, justification when needed); partial cancellation (everything outstanding or chosen quantities); amendments that change lines, add lines and replace charges; edit and deactivate / reactivate for supplier contacts, addresses, catalog items and certifications (revoke) and for categories, terms, tax codes, approval rules and authorities; policy editing of comparison weights, default approval levels, on-time baseline, posting retries and prospect invitations; *Try the rules* preview (`GET /approval-rules/resolve`); discrepancy cancel; receipt entry with packing list, carrier and *received by*; *Documents* tab (document store) on suppliers, requisitions, RFQs, POs, deliveries and receipts; communication log on deliveries and POs; supplier *History* tab; approval decision dialog with level, rule, amount, requester and decisions so far; dashboard tiles open the matching list pre-filtered (`?status`, `?tab`, `?view`); report filters for category, department and item; the approvals menu entry shows for any approval permission |
 
 ### 12.2 Decisions taken during implementation
 
@@ -1028,6 +1029,7 @@ reversal); organization RBAC test; e2e shared database.
   `GET /approvals?mine=true` (no `/approvals/pending`). Supplier orders, PO revisions, deliveries
   and receipts are served by the detail views and filtered lists instead of `…/history`, `…/orders`,
   `…/revisions`, `…/receipts` sub-resources. The `/events` and `/audit` platform reads were not built.
+  A supplier's history is `GET /timeline?type=supplier&id=…` (its own status changes only).
 - **Over-receipt.** Receiving above the tolerance is refused with `OVER_RECEIPT` unless the user holds
   `procurement.receipt.over_receive`; with it, a reason is required (`OVER_RECEIPT_REASON_REQUIRED`)
   and stored on the receipt.
@@ -1040,6 +1042,15 @@ reversal); organization RBAC test; e2e shared database.
 - **Quality records** use the event's time, not the time the consumer processed it.
 - **Plant authorization** is checked inside each command (the command bus has no plant
   permission); reads use row-level security per plant.
+- **Fixes found while wiring the second-pass screens.** Quotation revision checked `If-Match`
+  against the RFQ as well as the quotation, so almost every revision ended in `VERSION_CONFLICT`;
+  it now checks the quotation only. Lines added by an amendment were validated only when the
+  amendment was applied, so a bad line (e.g. `UOM_MISMATCH`) reached the approver and left the
+  amendment pending; they are now checked when the amendment is requested (violations on
+  `add_lines[i]`).
+- **Award justification** is judged on the whole quotation: a line-level award from a supplier
+  whose quotation is not the lowest landed cost overall needs a justification even when that
+  supplier is cheapest for the awarded line.
 - **Web response types.** Screens use the contract view interfaces without re-validating responses
   in the browser; the integration test *contract conformance* checks the runtime shape of every
   read the web uses.
@@ -1049,7 +1060,7 @@ reversal); organization RBAC test; e2e shared database.
 | Suite | Result |
 |---|---|
 | procurement — unit (`domain.test.ts`) | 14 / 14: money (rounding, totals, conversion, net prices), outstanding and receivable limits, line status, on-time with tolerance, comparison (currencies, charges, incomplete quotations, lowest cost vs best score, weight renormalisation, expiry), approval rule bands, priority and specificity, state machines |
-| procurement — integration (`procurement.int.test.ts`) | 14 / 14: schema drift; configuration seeding and policy validation; supplier lifecycle with qualification and approval; requisition approval with separation of duties (`SEGREGATION_OF_DUTIES`) through the inbox; emergency requisition without justification refused; sourcing (two suppliers, quotations, comparison, award with approval, PO from the award); receiving (delivery, receipt, over-receipt refused without permission and without reason, posting instruction, inventory answer, PO roll-up, reversal); rejected postings as exceptions, resend and the attempt limit; lots required for lot-tracked items, receiving against a draft PO refused; reorder alerts → one signal per plant and item → requisition; inspection outcome recorded against the supplier; dashboard and all seven reports, price history; plant isolation; contract conformance of every web read |
+| procurement — integration (`procurement.int.test.ts`) | 17 / 17: supplier contact edit and deactivate, supplier history; quotation revision, partial award to two suppliers (`QUANTITY_EXCEEDS_QUOTE`, `LINE_ALREADY_AWARDED`); partial cancellation (`QUANTITY_EXCEEDS_OUTSTANDING`) and amendment with an added line and new charges (bad added line refused at request time); schema drift; configuration seeding and policy validation; supplier lifecycle with qualification and approval; requisition approval with separation of duties (`SEGREGATION_OF_DUTIES`) through the inbox; emergency requisition without justification refused; sourcing (two suppliers, quotations, comparison, award with approval, PO from the award); receiving (delivery, receipt, over-receipt refused without permission and without reason, posting instruction, inventory answer, PO roll-up, reversal); rejected postings as exceptions, resend and the attempt limit; lots required for lot-tracked items, receiving against a draft PO refused; reorder alerts → one signal per plant and item → requisition; inspection outcome recorded against the supplier; dashboard and all seven reports, price history; plant isolation; contract conformance of every web read |
 | inventory | 34 / 34 (new: procurement receipt posted, `already_posted` on resend, `LOT_REQUIRED` and `CURRENCY_MISMATCH` rejected without stock change, reversed, `already_reversed`) |
 | organization | 43 / 43 (procurement roles and grants) |
 | e2e shared database | 4 / 4 |
@@ -1060,15 +1071,15 @@ reversal); organization RBAC test; e2e shared database.
 
 - **No browser test yet.** Unlike modules F and G, the screens have been typechecked, linted and
   built but not exercised in a browser against running services.
-- **Integration gaps against §11.2:** PO amendments (re-approval, revision snapshot, reissue),
-  cancellation requests, approval authority limits (`AUTHORITY_EXCEEDED`), quotations in two
+- **Integration gaps against §11.2:** amendment rejection and reissue after an amendment,
+  approval authority limits (`AUTHORITY_EXCEEDED`), quotations in two
   currencies (covered by unit tests only), partial delivery with *close only when complete*
   (Scenario 2), the full emergency flow (Scenario 4), NCR outcomes and idempotency-key replay have
   no integration test yet.
 - `scripts/seed/hmfm-demo.mjs` (not part of this module) fails `prettier --check`.
-- The supplier screen has no edit or deactivate for contacts, addresses, catalog items and
-  certifications yet (the API supports PATCH); approval rules, authorities, categories, terms and
-  tax codes can be created but not edited from the web.
+- RFQs have no communication log tab (an RFQ has several suppliers; log against the supplier
+  instead). Report filters are offered for every report; each report applies those that fit it.
+- When editing a saved receipt, *Received by* stays blank if that employee is not in the picker's first page of search results (the picker lists matches, not the saved value).
 - Goods receipts reach inventory asynchronously: screens refresh once more ~2.5 s after a command;
   until inventory answers, the receipt shows *posting*.
 - M11 items (supplier portal, invoices and three-way match, contracts and blanket orders,

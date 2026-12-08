@@ -25,21 +25,30 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { useNavigate } from '@tanstack/react-router';
-import type { CodeName, ProcurementApproval } from '@mom/contracts';
+import {
+  CommunicationChannel,
+  CommunicationDirection,
+  type CodeName,
+  type ProcurementApproval,
+  type RelatedDocument,
+} from '@mom/contracts';
 import { useAccess } from '../api/access';
 import { describeError } from '../api/client';
 import {
   useCategories,
+  useCommunications,
   useProcCommand,
   useSuppliers,
   useTimeline,
   type ProcCommand,
 } from '../api/procurement';
+import { useMembers } from '../api/platform';
 import { useSession } from '../api/session';
 import { notifyError, notifySuccess } from '../lib/forms';
+import { DepartmentPicker } from './MachineForms';
 import { ItemPicker, PlantPicker } from './Pickers';
 import { day, done, Facts, LoadMore, money, q } from './InventoryParts';
-import { Empty, label, PlantName } from './WorkforceParts';
+import { EmployeePicker, Empty, label, PlantName } from './WorkforceParts';
 
 export { day, done, Empty, Facts, label, LoadMore, money, PlantName, q };
 
@@ -324,6 +333,7 @@ export function ActionBar({
 export function ReasonModal({
   title,
   message,
+  details,
   reason,
   fieldLabel = 'Reason',
   onClose,
@@ -331,6 +341,8 @@ export function ReasonModal({
 }: {
   title: string;
   message?: string;
+  /** Extra content shown above the reason field. */
+  details?: ReactNode;
   reason?: 'required' | 'optional';
   fieldLabel?: string;
   onClose: () => void;
@@ -352,10 +364,11 @@ export function ReasonModal({
     }
   };
   return (
-    <Modal opened onClose={onClose} title={title} centered>
+    <Modal opened onClose={onClose} title={title} size={details ? 'lg' : 'md'} centered>
       <Stack>
         {error && <Alert color="red">{error}</Alert>}
         {message && <Text size="sm">{message}</Text>}
+        {details}
         {reason && (
           <Textarea
             label={fieldLabel}
@@ -398,36 +411,66 @@ export function ApprovalPanel({ approval }: { approval: ProcurementApproval | nu
           </Group>
           <ApprovalDecisionButtons approval={approval} />
         </Group>
-        <Text size="sm" c="dimmed">
-          Level {Math.min(approval.current_level, approval.required_levels)} of{' '}
-          {approval.required_levels}
-          {approval.rule ? ` · rule ${approval.rule.code}` : ' · default levels'} ·{' '}
-          {money(approval.amount, approval.currency_code)}
-          {approval.due_at ? ` · due ${day(approval.due_at)}` : ''}
-        </Text>
+        <ApprovalSummary approval={approval} />
         {approval.blocked_reason && approval.status === 'pending' && (
           <Text size="xs" c="dimmed">
             You cannot decide: {label(approval.blocked_reason.toLowerCase())}
           </Text>
         )}
-        {approval.decisions.length > 0 && (
-          <Table fz="sm">
-            <Table.Tbody>
-              {approval.decisions.map((d) => (
-                <Table.Tr key={d.id}>
-                  <Table.Td>Level {d.level}</Table.Td>
-                  <Table.Td>
-                    <ProcBadge value={d.decision} />
-                  </Table.Td>
-                  <Table.Td>{d.comments ?? ''}</Table.Td>
-                  <Table.Td>{new Date(d.decided_at).toLocaleString()}</Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        )}
       </Stack>
     </Card>
+  );
+}
+
+/** Levels, rule, amount, due date and the decisions so far of an approval request. */
+export function ApprovalSummary({ approval }: { approval: ProcurementApproval }) {
+  const members = useMembers();
+  const who = (id: string) => {
+    const m = members.data?.find((x) => x.user_id === id);
+    return m ? m.full_name || m.email : id.slice(0, 8);
+  };
+  const sameCurrency = Number(approval.amount) === Number(approval.amount_base);
+  return (
+    <Stack gap="xs">
+      <Text size="sm" c="dimmed">
+        Level {Math.min(approval.current_level, approval.required_levels)} of{' '}
+        {approval.required_levels}
+        {approval.rule
+          ? ` · rule ${approval.rule.code} (${approval.rule.name})`
+          : ' · policy default levels'}{' '}
+        · {money(approval.amount, approval.currency_code)}
+        {!sameCurrency && ` (${q(approval.amount_base)} in base currency)`}
+        {approval.due_at ? ` · due ${day(approval.due_at)}` : ''}
+        {approval.escalation_count > 0 ? ` · escalated ${approval.escalation_count}×` : ''}
+      </Text>
+      <Text size="xs" c="dimmed">
+        Requested by {who(approval.requested_by)} on {day(approval.requested_at)}
+      </Text>
+      {approval.decisions.length > 0 && (
+        <Table fz="sm">
+          <Table.Tbody>
+            {approval.decisions.map((d) => (
+              <Table.Tr key={d.id}>
+                <Table.Td>Level {d.level}</Table.Td>
+                <Table.Td>
+                  <ProcBadge value={d.decision} />
+                </Table.Td>
+                <Table.Td>
+                  {who(d.decided_by)}
+                  {d.on_behalf_of && (
+                    <Text size="xs" c="dimmed">
+                      on behalf of {who(d.on_behalf_of)}
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td>{d.comments ?? ''}</Table.Td>
+                <Table.Td>{new Date(d.decided_at).toLocaleString()}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+    </Stack>
   );
 }
 
@@ -455,6 +498,7 @@ export function ApprovalDecisionButtons({ approval }: { approval: ProcurementApp
         <ReasonModal
           title={label(deciding.replace('-', '_'))}
           message={`${label(approval.subject_type)} ${approval.subject_number}: ${approval.summary}`}
+          details={<ApprovalSummary approval={approval} />}
           reason={deciding === 'approve' ? 'optional' : 'required'}
           fieldLabel="Comments"
           onClose={() => setDeciding(null)}
@@ -624,7 +668,9 @@ export interface FieldSpec {
     | 'supplier'
     | 'category'
     | 'item'
-    | 'plant';
+    | 'plant'
+    | 'department'
+    | 'employee';
   options?: { value: string; label: string }[];
   required?: boolean;
   initial?: string | boolean | null;
@@ -633,8 +679,19 @@ export interface FieldSpec {
   wide?: boolean;
 }
 
-/** Values of a FieldsModal: blanks are left out; datetimes become ISO-8601. */
-export type FieldValues = Record<string, string | number | boolean>;
+/**
+ * Values of a FieldsModal: blanks are left out, except that a prefilled field the user emptied is
+ * sent as null (so edit forms can clear a value); datetimes become ISO-8601.
+ */
+export type FieldValues = Record<string, string | number | boolean | null>;
+
+/** ISO timestamp → the local "YYYY-MM-DDTHH:mm" a datetime-local input expects. */
+export function toLocalInput(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /**
  * A small create / record dialog built from field specs. Server violations are shown under the
@@ -646,11 +703,14 @@ export function FieldsModal({
   submitLabel = 'Save',
   intro,
   size = 'lg',
+  siteId = null,
   onClose,
   onSubmit,
 }: {
   title: string;
   fields: FieldSpec[];
+  /** Plant that scopes department and employee pickers. */
+  siteId?: string | null;
   submitLabel?: string;
   intro?: ReactNode;
   size?: string;
@@ -685,6 +745,8 @@ export function FieldsModal({
             : f.type === 'datetime'
               ? new Date(text).toISOString()
               : text;
+      } else if (f.initial !== null && f.initial !== undefined && f.initial !== '') {
+        out[f.name] = null;
       }
     }
     try {
@@ -778,6 +840,24 @@ export function FieldsModal({
         return <CategoryPicker {...common} value={text || null} onChange={(x) => set(f.name, x)} />;
       case 'item':
         return <ItemPicker {...common} value={text || null} onChange={(x) => set(f.name, x)} />;
+      case 'department':
+        return (
+          <DepartmentPicker
+            {...common}
+            siteId={siteId}
+            value={text || null}
+            onChange={(x) => set(f.name, x)}
+          />
+        );
+      case 'employee':
+        return (
+          <EmployeePicker
+            {...common}
+            siteId={siteId}
+            value={text || null}
+            onChange={(x) => set(f.name, x)}
+          />
+        );
       case 'plant':
         return <PlantPicker {...common} value={text || null} onChange={(x) => set(f.name, x)} />;
       default:
@@ -815,5 +895,100 @@ export function FieldsModal({
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+// -- supplier communication log -----------------------------------------------------------------
+/**
+ * Calls, e-mails and meetings with the supplier about one document (delivery, PO, RFQ …),
+ * with a button to log a new one. The server checks who may log against the document's plant.
+ */
+export function CommunicationLog({
+  supplierId,
+  relatedType,
+  relatedId,
+  canLog,
+}: {
+  supplierId: string;
+  relatedType: RelatedDocument;
+  relatedId: string;
+  canLog: boolean;
+}) {
+  const comms = useCommunications({ relatedId });
+  const { submit } = useProcRun();
+  const [logging, setLogging] = useState(false);
+  const rows = comms.data ?? [];
+  return (
+    <Stack>
+      <Group justify="flex-end">
+        {canLog && (
+          <Button size="xs" variant="light" onClick={() => setLogging(true)}>
+            Log communication
+          </Button>
+        )}
+      </Group>
+      {rows.length === 0 ? (
+        <Empty>No communication logged.</Empty>
+      ) : (
+        <Table fz="sm">
+          <Table.Tbody>
+            {rows.map((c) => (
+              <Table.Tr key={c.id}>
+                <Table.Td>{new Date(c.occurred_at).toLocaleString()}</Table.Td>
+                <Table.Td>
+                  {label(c.direction)} {label(c.channel)}
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm" fw={500}>
+                    {c.subject}
+                  </Text>
+                  {c.body && (
+                    <Text size="xs" c="dimmed">
+                      {c.body}
+                    </Text>
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+      {logging && (
+        <FieldsModal
+          title="Log communication"
+          fields={[
+            {
+              name: 'channel',
+              label: 'Channel',
+              type: 'select',
+              options: opts(CommunicationChannel.options),
+              required: true,
+              initial: 'phone',
+            },
+            {
+              name: 'direction',
+              label: 'Direction',
+              type: 'select',
+              options: opts(CommunicationDirection.options),
+              required: true,
+              initial: 'outbound',
+            },
+            { name: 'subject', label: 'Subject', required: true, wide: true },
+            { name: 'body', label: 'Notes', type: 'textarea' },
+            { name: 'occurred_at', label: 'When (empty: now)', type: 'datetime' },
+          ]}
+          onClose={() => setLogging(false)}
+          onSubmit={(v) =>
+            submit(
+              {
+                path: `/suppliers/${supplierId}/communications`,
+                body: { ...v, related_type: relatedType, related_id: relatedId },
+              },
+              'Communication logged',
+            )
+          }
+        />
+      )}
+    </Stack>
   );
 }

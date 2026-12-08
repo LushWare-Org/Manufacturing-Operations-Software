@@ -9,6 +9,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
   Modal,
   NumberInput,
@@ -24,8 +25,10 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { useParams } from '@tanstack/react-router';
+import { useParams, useSearch } from '@tanstack/react-router';
+import type { ListSearch } from '../router';
 import {
+  ChargeType,
   ConfirmationKind,
   DeliveryEventType,
   DeliveryStatus,
@@ -33,6 +36,7 @@ import {
   DiscrepancyStatus,
   DiscrepancyType,
   GoodsReceiptStatus,
+  ComparisonCriterion,
   ProcurementApprovalSubject,
   PurchaseOrderStatus,
   PurchaseType,
@@ -49,6 +53,7 @@ import {
   type GoodsReceiptDetail,
   type ProcurementReportKind,
   type PurchaseOrderDetail,
+  type QuotationDetail,
   type RfqDetail,
 } from '@mom/contracts';
 import { useAccess } from '../api/access';
@@ -78,8 +83,11 @@ import {
   useRfqs,
   useTaxCodes,
   useTerms,
+  useApprovalRuleResolve,
 } from '../api/procurement';
 import { LocationPicker } from '../components/InventoryParts';
+import { DepartmentPicker } from '../components/MachineForms';
+import { EmployeePicker } from '../components/WorkforceParts';
 import { ItemPicker, PlantPicker } from '../components/Pickers';
 import {
   ActionBar,
@@ -107,12 +115,17 @@ import {
   useProcRun,
   type ActionSpec,
   type FieldSpec,
+  toLocalInput,
   type FieldValues,
+  CategoryPicker,
+  CommunicationLog,
 } from '../components/ProcurementParts';
+import { AttachedDocuments } from '../components/AttachedDocuments';
 import { QueryState } from '../components/QueryState';
 
 const P = {
   RFQ_MANAGE: 'procurement.rfq.manage',
+  SUP_MANAGE: 'procurement.supplier.manage',
   RFQ_EVALUATE: 'procurement.rfq.evaluate',
   RFQ_AWARD: 'procurement.rfq.award',
   PO_CREATE: 'procurement.po.create',
@@ -183,7 +196,8 @@ const RFQ_ACTIONS: Record<string, ActionSpec> = {
 
 export function RfqsPage() {
   const [siteId, setSiteId] = usePlantFilter();
-  const [status, setStatus] = useState<string | null>(null);
+  const listSearch = useSearch({ strict: false }) as ListSearch;
+  const [status, setStatus] = useState<string | null>(listSearch.status ?? null);
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
   const [creating, setCreating] = useState(false);
@@ -283,7 +297,7 @@ export function RfqsPage() {
   );
 }
 
-type RfqDialog = 'lines' | 'invite' | 'quote' | null;
+type RfqDialog = 'details' | 'lines' | 'invite' | 'quote' | null;
 
 export function RfqDetailPage() {
   const { rfqId } = useParams({ strict: false }) as { rfqId: string };
@@ -335,9 +349,14 @@ export function RfqDetailPage() {
               extra={
                 <>
                   {r.allowed_actions.includes('edit') && can(P.RFQ_MANAGE) && (
-                    <Button size="xs" variant="default" onClick={() => setDialog('lines')}>
-                      Edit lines
-                    </Button>
+                    <>
+                      <Button size="xs" variant="default" onClick={() => setDialog('details')}>
+                        Edit details
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => setDialog('lines')}>
+                        Edit lines
+                      </Button>
+                    </>
                   )}
                   {r.allowed_actions.includes('invite') && can(P.RFQ_MANAGE) && (
                     <Button size="xs" variant="default" onClick={() => setDialog('invite')}>
@@ -361,6 +380,7 @@ export function RfqDetailPage() {
               <Tabs.Tab value="quotations">Quotations ({r.quotations.length})</Tabs.Tab>
               <Tabs.Tab value="comparison">Comparison</Tabs.Tab>
               <Tabs.Tab value="award">Award ({r.decisions.length})</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="lines" pt="md">
@@ -759,11 +779,49 @@ export function RfqDetailPage() {
                 </Stack>
               )}
             </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_rfq"
+                entityId={r.id}
+                siteId={r.site_id}
+                defaultType="specification"
+                hint="Specifications and drawings sent with the RFQ, and supplier quotation documents."
+              />
+            </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <DocumentTimeline type="rfq" id={r.id} />
             </Tabs.Panel>
           </Tabs>
           {dialog === 'lines' && <RfqLinesModal rfq={r} onClose={() => setDialog(null)} />}
+          {dialog === 'details' && (
+            <FieldsModal
+              title={`Edit ${r.rfq_number}`}
+              fields={[
+                { name: 'title', label: 'Title', required: true, initial: r.title, wide: true },
+                {
+                  name: 'currency_code',
+                  label: 'Currency',
+                  required: true,
+                  initial: r.currency_code,
+                },
+                {
+                  name: 'response_due_at',
+                  label: 'Responses due',
+                  type: 'datetime',
+                  initial: toLocalInput(r.response_due_at),
+                },
+                { name: 'terms', label: 'Terms for suppliers', type: 'textarea', initial: r.terms },
+                { name: 'notes', label: 'Internal notes', type: 'textarea', initial: r.notes },
+              ]}
+              onClose={() => setDialog(null)}
+              onSubmit={(v) =>
+                submit(
+                  { path: `/rfqs/${r.id}`, method: 'PATCH', version: r.version, body: v },
+                  'RFQ saved',
+                )
+              }
+            />
+          )}
           {dialog === 'invite' && (
             <FieldsModal
               title="Invite supplier"
@@ -792,41 +850,14 @@ export function RfqDetailPage() {
           )}
           {dialog === 'quote' && <QuotationModal rfq={r} onClose={() => setDialog(null)} />}
           {quotationId && (
-            <QuotationModalView
-              id={quotationId}
-              siteId={r.site_id}
-              onClose={() => setQuotationId(null)}
-            />
+            <QuotationModalView id={quotationId} rfq={r} onClose={() => setQuotationId(null)} />
           )}
-          {awarding && (
-            <FieldsModal
-              title="Award to supplier"
-              submitLabel="Select supplier"
-              intro={
-                <Text size="sm">
-                  All lines quoted by the supplier are awarded. A justification is required when the
-                  selection is not the lowest cost; the award goes through approval when a rule
-                  requires it.
-                </Text>
-              }
-              fields={[
-                {
-                  name: 'selection_basis',
-                  label: 'Basis',
-                  type: 'select',
-                  options: opts(SelectionBasis.options),
-                  required: true,
-                  initial: 'best_value',
-                },
-                { name: 'justification', label: 'Justification', type: 'textarea' },
-              ]}
+          {awarding && c?.columns.some((col) => col.quotation_id === awarding) && (
+            <AwardModal
+              rfq={r}
+              column={c.columns.find((col) => col.quotation_id === awarding)!}
+              baseCurrency={c.base_currency}
               onClose={() => setAwarding(null)}
-              onSubmit={(v) =>
-                submit(
-                  { path: `/rfqs/${r.id}/select`, body: { quotation_id: awarding, ...v } },
-                  'Supplier selected',
-                )
-              }
             />
           )}
           {cancelDecision && (
@@ -849,6 +880,258 @@ export function RfqDetailPage() {
         </Stack>
       )}
     </QueryState>
+  );
+}
+
+/**
+ * Award a quotation: all its lines, or selected lines and quantities (each RFQ line can be
+ * awarded once, so lines can go to different suppliers).
+ */
+function AwardModal({
+  rfq,
+  column,
+  baseCurrency,
+  onClose,
+}: {
+  rfq: RfqDetail;
+  column: ComparisonColumn;
+  baseCurrency: string;
+  onClose: () => void;
+}) {
+  const quoted = rfq.lines.filter((l) =>
+    column.cells.some((cell) => cell.rfq_line_id === l.id && cell.quotation_line_id),
+  );
+  const open = quoted.filter((l) => Number(l.awarded_quantity) === 0);
+  const [basis, setBasis] = useState<string>(column.is_lowest_cost ? 'lowest_price' : 'best_value');
+  const [justification, setJustification] = useState('');
+  const [chosen, setChosen] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      open.map((l) => {
+        const cell = column.cells.find((x) => x.rfq_line_id === l.id)!;
+        return [l.id, cell.quantity ?? l.quantity];
+      }),
+    ),
+  );
+  const { submit } = useProcRun();
+  const { error, busy, save } = useModalSave(onClose);
+  const picked = open.filter((l) => chosen[l.id] !== undefined && Number(chosen[l.id]) > 0);
+  const all =
+    picked.length === quoted.length &&
+    picked.every(
+      (l) => chosen[l.id] === column.cells.find((x) => x.rfq_line_id === l.id)!.quantity,
+    );
+  const needsReason =
+    !column.is_lowest_cost || ['single_source', 'emergency', 'other'].includes(basis);
+  return (
+    <Modal opened onClose={onClose} title={`Award to ${column.supplier.code}`} size="lg" centered>
+      <Stack>
+        {error && <Alert color="red">{error}</Alert>}
+        <Text size="sm">
+          {column.quotation_number} · landed cost {money(column.landed_cost_base, baseCurrency)}
+          {column.is_lowest_cost ? ' · lowest cost' : ''}. The award goes through approval when a
+          rule requires it.
+        </Text>
+        <Table fz="sm">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th />
+              <Table.Th>Line</Table.Th>
+              <Table.Th ta="right">Quoted</Table.Th>
+              <Table.Th>Award quantity</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {quoted.map((l) => {
+              const cell = column.cells.find((x) => x.rfq_line_id === l.id)!;
+              const done = Number(l.awarded_quantity) > 0;
+              const on = chosen[l.id] !== undefined;
+              return (
+                <Table.Tr key={l.id}>
+                  <Table.Td>
+                    <Checkbox
+                      aria-label="Award this line"
+                      disabled={done}
+                      checked={on && !done}
+                      onChange={(e) => {
+                        const checked = e.currentTarget.checked;
+                        setChosen((x) => {
+                          const next = { ...x };
+                          if (checked) next[l.id] = cell.quantity ?? l.quantity;
+                          else delete next[l.id];
+                          return next;
+                        });
+                      }}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    {l.line_no}. {l.item?.code ?? l.description}
+                    {done && (
+                      <Text size="xs" c="dimmed">
+                        already awarded ({q(l.awarded_quantity)})
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td ta="right">{q(cell.quantity, l.uom)}</Table.Td>
+                  <Table.Td>
+                    {on && !done && (
+                      <NumberInput
+                        size="xs"
+                        w={110}
+                        aria-label="Award quantity"
+                        value={chosen[l.id]}
+                        onChange={(v) => setChosen((x) => ({ ...x, [l.id]: String(v) }))}
+                      />
+                    )}
+                  </Table.Td>
+                </Table.Tr>
+              );
+            })}
+          </Table.Tbody>
+        </Table>
+        <Select
+          label="Basis"
+          data={opts(SelectionBasis.options)}
+          value={basis}
+          onChange={(v) => v && setBasis(v)}
+        />
+        <TextInput
+          label="Justification"
+          required={needsReason}
+          description={
+            needsReason
+              ? 'Required: the offer is not the lowest cost, or the basis needs a reason.'
+              : undefined
+          }
+          value={justification}
+          onChange={(e) => setJustification(e.currentTarget.value)}
+        />
+        <ModalButtons
+          onClose={onClose}
+          busy={busy}
+          disabled={picked.length === 0 || (needsReason && !justification.trim())}
+          label="Select supplier"
+          onSave={() =>
+            void save(() =>
+              submit(
+                {
+                  path: `/rfqs/${rfq.id}/select`,
+                  body: {
+                    quotation_id: column.quotation_id,
+                    selection_basis: basis,
+                    justification: justification.trim() || null,
+                    ...(all
+                      ? {}
+                      : {
+                          lines: picked.map((l) => ({ rfq_line_id: l.id, quantity: chosen[l.id] })),
+                        }),
+                  },
+                },
+                'Supplier selected',
+              ),
+            )
+          }
+        />
+      </Stack>
+    </Modal>
+  );
+}
+
+/** Ask the supplier to cancel the whole outstanding quantity or chosen quantities per line. */
+function CancellationModal({ po, onClose }: { po: PurchaseOrderDetail; onClose: () => void }) {
+  const max = (l: PurchaseOrderDetail['lines'][number]) =>
+    Math.max(0, Number(l.outstanding_quantity) - Number(l.pending_receipt_quantity));
+  const lines = po.lines.filter((l) => !['cancelled', 'closed'].includes(l.status) && max(l) > 0);
+  const [reason, setReason] = useState('');
+  const [everything, setEverything] = useState(true);
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const { submit } = useProcRun();
+  const { error, busy, save } = useModalSave(onClose);
+  const partial = lines.filter((l) => Number(qty[l.id]) > 0);
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={`Request cancellation of ${po.po_number}`}
+      size="lg"
+      centered
+    >
+      <Stack>
+        {error && <Alert color="red">{error}</Alert>}
+        <Text size="sm" c="dimmed">
+          Quantities already received or waiting in a receipt cannot be cancelled. The request needs
+          approval when a rule requires it.
+        </Text>
+        <SegmentedControl
+          value={everything ? 'all' : 'lines'}
+          onChange={(v) => setEverything(v === 'all')}
+          data={[
+            { value: 'all', label: 'Everything outstanding' },
+            { value: 'lines', label: 'Chosen quantities' },
+          ]}
+        />
+        {!everything && (
+          <Table fz="sm">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Line</Table.Th>
+                <Table.Th ta="right">Can cancel</Table.Th>
+                <Table.Th>Cancel</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {lines.map((l) => (
+                <Table.Tr key={l.id}>
+                  <Table.Td>
+                    {l.line_no}. {l.item?.code ?? l.description}
+                  </Table.Td>
+                  <Table.Td ta="right">{q(String(max(l)), l.uom)}</Table.Td>
+                  <Table.Td>
+                    <NumberInput
+                      size="xs"
+                      w={110}
+                      min={0}
+                      max={max(l)}
+                      aria-label="Quantity to cancel"
+                      value={qty[l.id] ?? ''}
+                      onChange={(v) => setQty((x) => ({ ...x, [l.id]: String(v) }))}
+                    />
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+        <TextInput
+          label="Reason"
+          required
+          value={reason}
+          onChange={(e) => setReason(e.currentTarget.value)}
+        />
+        <ModalButtons
+          onClose={onClose}
+          busy={busy}
+          disabled={!reason.trim() || (!everything && partial.length === 0)}
+          label="Request cancellation"
+          onSave={() =>
+            void save(() =>
+              submit(
+                {
+                  path: `/purchase-orders/${po.id}/cancellation-requests`,
+                  version: po.version,
+                  body: {
+                    reason: reason.trim(),
+                    ...(everything
+                      ? {}
+                      : { lines: partial.map((l) => ({ po_line_id: l.id, quantity: qty[l.id] })) }),
+                  },
+                },
+                'Cancellation requested',
+              ),
+            )
+          }
+        />
+      </Stack>
+    </Modal>
   );
 }
 
@@ -978,18 +1261,58 @@ function RfqLinesModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void }
 }
 
 /** Enter a supplier's quotation: header terms, one price per RFQ line, freight. */
-function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void }) {
+/**
+ * Enter a supplier's quotation, or with `revise` record a new revision of one: the form starts
+ * from the current revision; line details the form does not show (alternatives, line lead times,
+ * comments) and charges other than freight are carried over unchanged.
+ */
+function QuotationModal({
+  rfq,
+  revise,
+  onClose,
+}: {
+  rfq: RfqDetail;
+  revise?: QuotationDetail;
+  onClose: () => void;
+}) {
   const invited = rfq.suppliers.filter((s) => s.status !== 'declined');
-  const [supplierId, setSupplierId] = useState<string | null>(invited[0]?.supplier.id ?? null);
-  const [currency, setCurrency] = useState(rfq.currency_code);
-  const [reference, setReference] = useState('');
-  const [validUntil, setValidUntil] = useState('');
-  const [leadTime, setLeadTime] = useState<string>('');
-  const [warranty, setWarranty] = useState<string>('');
-  const [freight, setFreight] = useState<string>('');
+  const [supplierId, setSupplierId] = useState<string | null>(
+    revise?.supplier.id ?? invited[0]?.supplier.id ?? null,
+  );
+  const [currency, setCurrency] = useState(revise?.currency_code ?? rfq.currency_code);
+  const [reference, setReference] = useState(revise?.supplier_reference ?? '');
+  const [validUntil, setValidUntil] = useState(revise?.valid_until ?? '');
+  const [leadTime, setLeadTime] = useState<string>(revise?.lead_time_days?.toString() ?? '');
+  const [warranty, setWarranty] = useState<string>(revise?.warranty_months?.toString() ?? '');
+  const otherCharges = (revise?.charges ?? [])
+    .filter((c) => c.charge_type !== 'freight')
+    .map((c) => ({ charge_type: c.charge_type, description: c.description, amount: c.amount }));
+  const [freight, setFreight] = useState<string>(
+    revise
+      ? revise.charges
+          .filter((c) => c.charge_type === 'freight')
+          .reduce((sum, c) => sum + Number(c.amount), 0)
+          .toString()
+          .replace(/^0$/, '')
+      : '',
+  );
+  const [reason, setReason] = useState('');
   const [prices, setPrices] = useState<
     Record<string, { price: string; discount: string; tax: string; compliance: string }>
-  >({});
+  >(() =>
+    Object.fromEntries(
+      (revise?.lines ?? []).map((l) => [
+        l.rfq_line_id,
+        {
+          price: l.unit_price,
+          discount: l.discount_percent,
+          tax: l.tax_rate_percent,
+          compliance: l.compliance,
+        },
+      ]),
+    ),
+  );
+  const original = (rfqLineId: string) => revise?.lines.find((l) => l.rfq_line_id === rfqLineId);
   const { submit } = useProcRun();
   const { error, busy, save } = useModalSave(onClose);
   const setPrice = (
@@ -1005,7 +1328,11 @@ function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void 
     <Modal
       opened
       onClose={onClose}
-      title={`Record quotation for ${rfq.rfq_number}`}
+      title={
+        revise
+          ? `Revise ${revise.quotation_number} (now rev ${revise.revision_no})`
+          : `Record quotation for ${rfq.rfq_number}`
+      }
       size="xl"
       centered
     >
@@ -1021,6 +1348,7 @@ function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void 
             }))}
             value={supplierId}
             onChange={setSupplierId}
+            disabled={Boolean(revise)}
           />
           <TextInput
             label="Supplier reference"
@@ -1107,18 +1435,29 @@ function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void 
         <Text size="xs" c="dimmed">
           Leave the price empty for lines the supplier did not quote.
         </Text>
+        {revise && (
+          <TextInput
+            label="Reason for the revision"
+            required
+            value={reason}
+            onChange={(e) => setReason(e.currentTarget.value)}
+          />
+        )}
         <ModalButtons
           onClose={onClose}
           busy={busy}
-          disabled={!supplierId || quoted.length === 0 || !currency}
-          label="Record"
+          disabled={
+            !supplierId || quoted.length === 0 || !currency || (Boolean(revise) && !reason.trim())
+          }
+          label={revise ? 'Record revision' : 'Record'}
           onSave={() =>
             void save(() =>
               submit(
                 {
-                  path: `/rfqs/${rfq.id}/quotations`,
+                  path: revise ? `/quotations/${revise.id}/revise` : `/rfqs/${rfq.id}/quotations`,
+                  version: revise?.version,
                   body: {
-                    supplier_id: supplierId,
+                    ...(revise ? { reason: reason.trim() } : { supplier_id: supplierId }),
                     supplier_reference: reference.trim() || null,
                     currency_code: currency,
                     valid_until: validUntil || null,
@@ -1130,14 +1469,29 @@ function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void 
                       discount_percent: prices[l.id]!.discount || '0',
                       tax_rate_percent: prices[l.id]!.tax || '0',
                       compliance: prices[l.id]!.compliance,
+                      lead_time_days: original(l.id)?.lead_time_days ?? null,
+                      min_order_quantity: original(l.id)?.min_order_quantity ?? null,
+                      is_alternative: original(l.id)?.is_alternative ?? false,
+                      alternative_description: original(l.id)?.alternative_description ?? null,
+                      comments: original(l.id)?.comments ?? null,
                     })),
-                    charges:
-                      freight && Number(freight) > 0
+                    charges: [
+                      ...otherCharges,
+                      ...(freight && Number(freight) > 0
                         ? [{ charge_type: 'freight', amount: freight }]
-                        : [],
+                        : []),
+                    ],
+                    ...(revise
+                      ? {
+                          payment_term_id: revise.payment_term?.id ?? null,
+                          delivery_term_id: revise.delivery_term?.id ?? null,
+                          incoterm_place: revise.incoterm_place,
+                          comments: revise.comments,
+                        }
+                      : {}),
                   },
                 },
-                'Quotation recorded',
+                revise ? 'Revision recorded' : 'Quotation recorded',
               ),
             )
           }
@@ -1149,11 +1503,11 @@ function QuotationModal({ rfq, onClose }: { rfq: RfqDetail; onClose: () => void 
 
 function QuotationModalView({
   id,
-  siteId,
+  rfq,
   onClose,
 }: {
   id: string;
-  siteId: string;
+  rfq: RfqDetail;
   onClose: () => void;
 }) {
   const quotation = useQuotation(id);
@@ -1161,6 +1515,8 @@ function QuotationModalView({
   const { submit } = useProcRun();
   const [evaluating, setEvaluating] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const siteId = rfq.site_id;
   const x = quotation.data;
   const open = x && ['received', 'under_review'].includes(x.status);
   return (
@@ -1185,6 +1541,11 @@ function QuotationModalView({
                 {open && access.can(P.RFQ_EVALUATE, siteId) && (
                   <Button size="xs" onClick={() => setEvaluating(true)}>
                     Evaluate
+                  </Button>
+                )}
+                {open && access.can(P.RFQ_MANAGE, siteId) && (
+                  <Button size="xs" variant="default" onClick={() => setRevising(true)}>
+                    Revise
                   </Button>
                 )}
                 {open && access.can(P.RFQ_MANAGE, siteId) && (
@@ -1265,6 +1626,7 @@ function QuotationModalView({
           </Stack>
         )}
       </QueryState>
+      {x && revising && <QuotationModal rfq={rfq} revise={x} onClose={() => setRevising(false)} />}
       {x && evaluating && (
         <FieldsModal
           title="Evaluate quotation"
@@ -1344,9 +1706,10 @@ const PO_ACTIONS: Record<string, ActionSpec> = {
 
 export function PurchaseOrdersPage() {
   const [siteId, setSiteId] = usePlantFilter();
-  const [status, setStatus] = useState<string | null>(null);
+  const listSearch = useSearch({ strict: false }) as ListSearch;
+  const [status, setStatus] = useState<string | null>(listSearch.status ?? null);
   const [supplierId, setSupplierId] = useState<string | null>(null);
-  const [openOnly, setOpenOnly] = useState(true);
+  const [openOnly, setOpenOnly] = useState(listSearch.view !== 'all');
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
   const [creating, setCreating] = useState(false);
@@ -1507,7 +1870,16 @@ export function PurchaseOrdersPage() {
   );
 }
 
-type PoDialog = 'lines' | 'confirm' | 'amend' | 'cancel-request' | 'delivery' | 'receive' | null;
+type PoDialog =
+  | 'details'
+  | 'lines'
+  | 'charges'
+  | 'confirm'
+  | 'amend'
+  | 'cancel-request'
+  | 'delivery'
+  | 'receive'
+  | null;
 
 export function PurchaseOrderDetailPage() {
   const { orderId } = useParams({ strict: false }) as { orderId: string };
@@ -1558,9 +1930,17 @@ export function PurchaseOrderDetailPage() {
               extra={
                 <>
                   {allowed.includes('edit') && can(P.PO_CREATE) && (
-                    <Button size="xs" variant="default" onClick={() => setDialog('lines')}>
-                      Edit lines
-                    </Button>
+                    <>
+                      <Button size="xs" variant="default" onClick={() => setDialog('details')}>
+                        Edit details
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => setDialog('lines')}>
+                        Edit lines
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => setDialog('charges')}>
+                        Edit charges
+                      </Button>
+                    </>
                   )}
                   {allowed.includes('confirm') && can(P.PO_ISSUE) && (
                     <Button size="xs" variant="default" onClick={() => setDialog('confirm')}>
@@ -1657,6 +2037,8 @@ export function PurchaseOrderDetailPage() {
               <Tabs.Tab value="confirmations">Confirmations ({o.confirmations.length})</Tabs.Tab>
               <Tabs.Tab value="revisions">Revisions ({o.revisions.length})</Tabs.Tab>
               <Tabs.Tab value="approvals">Approvals ({o.approvals.length})</Tabs.Tab>
+              <Tabs.Tab value="communication">Communication</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="lines" pt="md">
@@ -1826,36 +2208,317 @@ export function PurchaseOrderDetailPage() {
                 )}
               </Stack>
             </Tabs.Panel>
+            <Tabs.Panel value="communication" pt="md">
+              <CommunicationLog
+                supplierId={o.supplier.id}
+                relatedType="purchase_order"
+                relatedId={o.id}
+                canLog={
+                  access.can(P.PO_CREATE, o.site_id) ||
+                  access.can(P.DELIVERY, o.site_id) ||
+                  access.canAny(P.SUP_MANAGE)
+                }
+              />
+            </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_po"
+                entityId={o.id}
+                siteId={o.site_id}
+                defaultType="contract"
+                hint="Signed orders, supplier confirmations and agreements."
+              />
+            </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <DocumentTimeline type="purchase_order" id={o.id} />
             </Tabs.Panel>
           </Tabs>
           {dialog === 'lines' && <PoLinesModal po={o} onClose={() => setDialog(null)} />}
+          {dialog === 'details' && <PoDetailsModal po={o} onClose={() => setDialog(null)} />}
+          {dialog === 'charges' && (
+            <ChargesModal
+              title={`Charges of ${o.po_number}`}
+              currency={o.currency_code}
+              initial={o.charges}
+              onClose={() => setDialog(null)}
+              onSave={(charges) =>
+                submit(
+                  {
+                    path: `/purchase-orders/${o.id}/charges`,
+                    method: 'PUT',
+                    version: o.version,
+                    body: { charges },
+                  },
+                  'Charges saved',
+                )
+              }
+            />
+          )}
           {dialog === 'confirm' && <ConfirmModal po={o} onClose={() => setDialog(null)} />}
           {dialog === 'amend' && <AmendModal po={o} onClose={() => setDialog(null)} />}
           {dialog === 'delivery' && <DeliveryModal po={o} onClose={() => setDialog(null)} />}
           {dialog === 'receive' && <ReceiptModal po={o} onClose={() => setDialog(null)} />}
           {dialog === 'cancel-request' && (
-            <ReasonModal
-              title="Request cancellation"
-              message="Cancels the outstanding quantity of every line. Needs approval when a rule requires it."
-              reason="required"
-              onClose={() => setDialog(null)}
-              onSubmit={(reason) =>
-                submit(
-                  {
-                    path: `/purchase-orders/${o.id}/cancellation-requests`,
-                    version: o.version,
-                    body: { reason },
-                  },
-                  'Cancellation requested',
-                )
-              }
-            />
+            <CancellationModal po={o} onClose={() => setDialog(null)} />
           )}
         </Stack>
       )}
     </QueryState>
+  );
+}
+
+const ADDRESS_FIELDS = [
+  'name',
+  'line1',
+  'line2',
+  'city',
+  'region',
+  'postal_code',
+  'country_code',
+] as const;
+
+/** Header of a draft PO: type, dates, currency, terms, delivery address, notes, sourcing exception. */
+function PoDetailsModal({ po, onClose }: { po: PurchaseOrderDetail; onClose: () => void }) {
+  const paymentTerms = useTerms('payment');
+  const deliveryTerms = useTerms('delivery');
+  const { submit } = useProcRun();
+  const termOptions = (
+    rows: { id: string; code: string; name: string; status: string }[] | undefined,
+  ) =>
+    (rows ?? [])
+      .filter((t) => t.status === 'active')
+      .map((t) => ({ value: t.id, label: `${t.code} · ${t.name}` }));
+  const address = po.delivery_address ?? {};
+  return (
+    <FieldsModal
+      title={`Edit ${po.po_number}`}
+      siteId={po.site_id}
+      size="xl"
+      fields={[
+        {
+          name: 'procurement_type',
+          label: 'Type',
+          type: 'select',
+          options: opts(PurchaseType.options),
+          required: true,
+          initial: po.procurement_type,
+        },
+        {
+          name: 'is_emergency',
+          label: 'Emergency purchase',
+          type: 'checkbox',
+          initial: po.is_emergency,
+        },
+        {
+          name: 'order_date',
+          label: 'Order date',
+          type: 'date',
+          required: true,
+          initial: po.order_date,
+        },
+        {
+          name: 'expected_delivery_date',
+          label: 'Expected delivery',
+          type: 'date',
+          initial: po.expected_delivery_date,
+        },
+        { name: 'currency_code', label: 'Currency', required: true, initial: po.currency_code },
+        {
+          name: 'department_id',
+          label: 'Department',
+          type: 'department',
+          initial: po.department?.id ?? null,
+        },
+        {
+          name: 'payment_term_id',
+          label: 'Payment terms',
+          type: 'select',
+          options: termOptions(paymentTerms.data),
+          initial: po.payment_term?.id ?? null,
+        },
+        {
+          name: 'delivery_term_id',
+          label: 'Delivery terms',
+          type: 'select',
+          options: termOptions(deliveryTerms.data),
+          initial: po.delivery_term?.id ?? null,
+        },
+        { name: 'incoterm_place', label: 'Incoterm place', initial: po.incoterm_place },
+        {
+          name: 'sourcing_exception',
+          label: 'Sourcing exception',
+          type: 'select',
+          options: opts(SourcingException.options),
+          initial: po.sourcing_exception,
+        },
+        {
+          name: 'sourcing_justification',
+          label: 'Sourcing justification',
+          type: 'textarea',
+          initial: po.sourcing_justification,
+        },
+        { name: 'addr_name', label: 'Deliver to (name)', initial: address.name ?? null },
+        { name: 'addr_line1', label: 'Address line 1', initial: address.line1 ?? null },
+        { name: 'addr_line2', label: 'Address line 2', initial: address.line2 ?? null },
+        { name: 'addr_city', label: 'City', initial: address.city ?? null },
+        { name: 'addr_region', label: 'Region', initial: address.region ?? null },
+        { name: 'addr_postal_code', label: 'Postal code', initial: address.postal_code ?? null },
+        {
+          name: 'addr_country_code',
+          label: 'Country (ISO)',
+          initial: address.country_code ?? null,
+        },
+        {
+          name: 'terms_text',
+          label: 'Terms printed on the order',
+          type: 'textarea',
+          initial: po.terms_text,
+        },
+        { name: 'notes', label: 'Notes', type: 'textarea', initial: po.notes },
+      ]}
+      onClose={onClose}
+      onSubmit={(v) => {
+        const body: Record<string, unknown> = {};
+        const addr: Record<string, unknown> = {};
+        for (const [k, value] of Object.entries(v)) {
+          if (k.startsWith('addr_')) addr[k.slice(5)] = value;
+          else body[k] = value;
+        }
+        const touched = ADDRESS_FIELDS.some((f) => f in addr);
+        if (touched) {
+          const merged = Object.fromEntries(
+            ADDRESS_FIELDS.map((f) => [f, f in addr ? addr[f] : (address[f] ?? null)]),
+          );
+          if (typeof merged.country_code === 'string')
+            merged.country_code = merged.country_code.toUpperCase();
+          body.delivery_address = Object.values(merged).some((x) => x) ? merged : null;
+        }
+        return submit(
+          { path: `/purchase-orders/${po.id}`, method: 'PATCH', version: po.version, body },
+          'Purchase order saved',
+        );
+      }}
+    />
+  );
+}
+
+interface ChargeDraft {
+  key: number;
+  charge_type: string;
+  description: string;
+  amount: string;
+}
+
+const chargeDrafts = (
+  charges: { charge_type: string; description: string | null; amount: string }[],
+) =>
+  charges.map((c) => ({
+    key: ++draftKey,
+    charge_type: c.charge_type,
+    description: c.description ?? '',
+    amount: c.amount,
+  }));
+const chargeBody = (rows: ChargeDraft[]) =>
+  rows.map((r) => ({
+    charge_type: r.charge_type,
+    description: r.description.trim() || null,
+    amount: r.amount,
+  }));
+
+/** Editable rows of charges (type, description, amount). */
+function ChargeRows({
+  rows,
+  setRows,
+  currency,
+}: {
+  rows: ChargeDraft[];
+  setRows: (update: (rows: ChargeDraft[]) => ChargeDraft[]) => void;
+  currency: string;
+}) {
+  const set = (key: number, patch: Partial<ChargeDraft>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  return (
+    <Stack gap="xs">
+      {rows.length === 0 && <Empty>No charges.</Empty>}
+      {rows.map((r) => (
+        <Group key={r.key} align="flex-end" gap="xs">
+          <Select
+            label="Type"
+            w={150}
+            data={opts(ChargeType.options)}
+            value={r.charge_type}
+            onChange={(v) => v && set(r.key, { charge_type: v })}
+          />
+          <TextInput
+            label="Description"
+            w={200}
+            value={r.description}
+            onChange={(e) => set(r.key, { description: e.currentTarget.value })}
+          />
+          <NumberInput
+            label={`Amount (${currency})`}
+            w={130}
+            value={r.amount}
+            onChange={(v) => set(r.key, { amount: String(v) })}
+          />
+          <Button
+            variant="subtle"
+            color="red"
+            size="xs"
+            onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}
+          >
+            Remove
+          </Button>
+        </Group>
+      ))}
+      <Button
+        variant="subtle"
+        size="xs"
+        style={{ alignSelf: 'flex-start' }}
+        onClick={() =>
+          setRows((rs) => [
+            ...rs,
+            { key: ++draftKey, charge_type: 'freight', description: '', amount: '' },
+          ])
+        }
+      >
+        Add charge
+      </Button>
+    </Stack>
+  );
+}
+
+/** Freight, insurance and other charges of a document (replaces the whole list). */
+function ChargesModal({
+  title,
+  currency,
+  initial,
+  onClose,
+  onSave,
+}: {
+  title: string;
+  currency: string;
+  initial: { charge_type: string; description: string | null; amount: string }[];
+  onClose: () => void;
+  onSave: (
+    charges: { charge_type: string; description: string | null; amount: string }[],
+  ) => Promise<unknown>;
+}) {
+  const [rows, setRows] = useState<ChargeDraft[]>(() => chargeDrafts(initial));
+  const { error, busy, save } = useModalSave(onClose);
+  return (
+    <Modal opened onClose={onClose} title={title} size="lg" centered>
+      <Stack>
+        {error && <Alert color="red">{error}</Alert>}
+        <ChargeRows rows={rows} setRows={setRows} currency={currency} />
+        <ModalButtons
+          onClose={onClose}
+          busy={busy}
+          disabled={rows.some((r) => !r.amount)}
+          onSave={() => void save(() => onSave(chargeBody(rows)))}
+        />
+      </Stack>
+    </Modal>
   );
 }
 
@@ -2126,12 +2789,17 @@ function AmendModal({ po, onClose }: { po: PurchaseOrderDetail; onClose: () => v
   const [changes, setChanges] = useState<
     Record<string, { quantity?: string; unit_price?: string; requested_date?: string }>
   >({});
+  const [added, setAdded] = useState<PoLineDraft[]>([]);
+  const [changeCharges, setChangeCharges] = useState(false);
+  const [charges, setCharges] = useState<ChargeDraft[]>(() => chargeDrafts(po.charges));
   const { submit } = useProcRun();
   const { error, busy, save } = useModalSave(onClose);
   const set = (id: string, patch: Record<string, string>) =>
     setChanges((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
+  const setAddedLine = (key: number, patch: Partial<PoLineDraft>) =>
+    setAdded((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   return (
-    <Modal opened onClose={onClose} title={`Amend ${po.po_number}`} size="xl" centered>
+    <Modal opened onClose={onClose} title={`Amend ${po.po_number}`} size="90%" centered>
       <Stack>
         {error && <Alert color="red">{error}</Alert>}
         <Text size="sm" c="dimmed">
@@ -2199,6 +2867,90 @@ function AmendModal({ po, onClose }: { po: PurchaseOrderDetail; onClose: () => v
               ))}
           </Table.Tbody>
         </Table>
+        <Text fw={600} size="sm">
+          Added lines
+        </Text>
+        {added.map((l) => (
+          <Group key={l.key} align="flex-end" gap="xs">
+            <ItemPicker
+              label="Item"
+              w={240}
+              value={l.item_id}
+              onChange={(v) => setAddedLine(l.key, { item_id: v })}
+            />
+            <TextInput
+              label="or description"
+              w={170}
+              value={l.description}
+              onChange={(e) => setAddedLine(l.key, { description: e.currentTarget.value })}
+            />
+            <NumberInput
+              label="Quantity"
+              w={100}
+              value={l.quantity}
+              onChange={(v) => setAddedLine(l.key, { quantity: String(v) })}
+            />
+            <TextInput
+              label="Unit"
+              w={70}
+              value={l.uom}
+              onChange={(e) => setAddedLine(l.key, { uom: e.currentTarget.value })}
+            />
+            <NumberInput
+              label={`Price (${po.currency_code})`}
+              w={110}
+              value={l.unit_price}
+              onChange={(v) => setAddedLine(l.key, { unit_price: String(v) })}
+            />
+            <TextInput
+              label="Requested"
+              type="date"
+              w={150}
+              value={l.requested_date}
+              onChange={(e) => setAddedLine(l.key, { requested_date: e.currentTarget.value })}
+            />
+            <Button
+              variant="subtle"
+              color="red"
+              size="xs"
+              onClick={() => setAdded((ls) => ls.filter((x) => x.key !== l.key))}
+            >
+              Remove
+            </Button>
+          </Group>
+        ))}
+        <Button
+          variant="subtle"
+          size="xs"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() =>
+            setAdded((ls) => [
+              ...ls,
+              {
+                key: ++draftKey,
+                item_id: null,
+                description: '',
+                quantity: '',
+                uom: '',
+                unit_price: '',
+                discount_percent: '',
+                tax_rate_percent: '',
+                requested_date: expected,
+                requisition_line_ids: [],
+              },
+            ])
+          }
+        >
+          Add line
+        </Button>
+        <Switch
+          label="Change charges"
+          checked={changeCharges}
+          onChange={(e) => setChangeCharges(e.currentTarget.checked)}
+        />
+        {changeCharges && (
+          <ChargeRows rows={charges} setRows={setCharges} currency={po.currency_code} />
+        )}
         <ModalButtons
           onClose={onClose}
           busy={busy}
@@ -2224,6 +2976,17 @@ function AmendModal({ po, onClose }: { po: PurchaseOrderDetail; onClose: () => v
                         ...(c.requested_date ? { requested_date: c.requested_date } : {}),
                       }))
                       .filter((l) => Object.keys(l).length > 1),
+                    add_lines: added
+                      .filter((l) => Number(l.quantity) > 0)
+                      .map((l) => ({
+                        item_id: l.item_id,
+                        description: l.description.trim() || null,
+                        quantity: l.quantity,
+                        uom: l.uom.trim() || null,
+                        unit_price: l.unit_price || '0',
+                        requested_date: l.requested_date || null,
+                      })),
+                    ...(changeCharges ? { charges: chargeBody(charges) } : {}),
                   },
                 },
                 'Amendment submitted',
@@ -2388,10 +3151,13 @@ function DeliveryTable({
 
 export function DeliveriesPage() {
   const [siteId, setSiteId] = usePlantFilter();
-  const [tab, setTab] = useState<string | null>('deliveries');
+  const listSearch = useSearch({ strict: false }) as ListSearch;
+  const [tab, setTab] = useState<string | null>(listSearch.tab ?? 'deliveries');
   const [status, setStatus] = useState<string | null>(null);
   const [discrepancyStatus, setDiscrepancyStatus] = useState<string | null>('open');
-  const [view, setView] = useState<'open' | 'delayed' | 'all'>('open');
+  const [view, setView] = useState<'open' | 'delayed' | 'all'>(
+    listSearch.view === 'delayed' || listSearch.view === 'all' ? listSearch.view : 'open',
+  );
   const deliveries = useDeliveries({
     siteId,
     status,
@@ -2571,6 +3337,8 @@ export function DeliveryDetailPage() {
               <Tabs.Tab value="lines">Lines</Tabs.Tab>
               <Tabs.Tab value="tracking">Tracking ({d.events.length})</Tabs.Tab>
               <Tabs.Tab value="discrepancies">Discrepancies ({d.discrepancies.length})</Tabs.Tab>
+              <Tabs.Tab value="communication">Communication</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="lines" pt="md">
@@ -2621,6 +3389,23 @@ export function DeliveryDetailPage() {
             </Tabs.Panel>
             <Tabs.Panel value="discrepancies" pt="md">
               <DiscrepancyTable rows={d.discrepancies} siteId={d.site_id} />
+            </Tabs.Panel>
+            <Tabs.Panel value="communication" pt="md">
+              <CommunicationLog
+                supplierId={d.supplier.id}
+                relatedType="delivery"
+                relatedId={d.id}
+                canLog={canRecord || access.canAny(P.SUP_MANAGE)}
+              />
+            </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_delivery"
+                entityId={d.id}
+                siteId={d.site_id}
+                defaultType="general"
+                hint="Advance shipping notices, packing lists and transport documents."
+              />
             </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <DocumentTimeline type="delivery" id={d.id} />
@@ -2765,6 +3550,7 @@ function DiscrepancyTable({
   const access = useAccess();
   const { submit } = useProcRun();
   const [resolving, setResolving] = useState<Discrepancy | null>(null);
+  const [cancelling, setCancelling] = useState<Discrepancy | null>(null);
   if (rows.length === 0) return <Empty>No discrepancies.</Empty>;
   return (
     <>
@@ -2823,9 +3609,14 @@ function DiscrepancyTable({
               </Table.Td>
               <Table.Td>
                 {x.status === 'open' && access.can(P.DELIVERY, siteId) && (
-                  <Button size="xs" variant="subtle" onClick={() => setResolving(x)}>
-                    Resolve
-                  </Button>
+                  <Group gap={4} wrap="nowrap">
+                    <Button size="xs" variant="subtle" onClick={() => setResolving(x)}>
+                      Resolve
+                    </Button>
+                    <Button size="xs" variant="subtle" color="red" onClick={() => setCancelling(x)}>
+                      Cancel
+                    </Button>
+                  </Group>
                 )}
               </Table.Td>
             </Table.Tr>
@@ -2854,6 +3645,24 @@ function DiscrepancyTable({
                 body: v,
               },
               'Discrepancy resolved',
+            )
+          }
+        />
+      )}
+      {cancelling && (
+        <ReasonModal
+          title={`Cancel ${cancelling.discrepancy_number}`}
+          message="Use this when the discrepancy was recorded in error. A genuine problem is resolved instead."
+          reason="required"
+          onClose={() => setCancelling(null)}
+          onSubmit={(reason) =>
+            submit(
+              {
+                path: `/discrepancies/${cancelling.id}/cancel`,
+                version: cancelling.version,
+                body: { resolution_notes: reason },
+              },
+              'Discrepancy cancelled',
             )
           }
         />
@@ -2898,6 +3707,15 @@ function ReceiptModal({
     (l) => Number(l.outstanding_quantity) > 0 || receipt?.lines.some((r) => r.po_line_id === l.id),
   );
   const [note, setNote] = useState(receipt?.delivery_note_number ?? '');
+  const [packingList, setPackingList] = useState(receipt?.packing_list_number ?? '');
+  const [carrier, setCarrier] = useState(receipt?.carrier ?? '');
+  const [receivedBy, setReceivedBy] = useState<string | null>(receipt?.received_by?.id ?? null);
+  const header = {
+    delivery_note_number: note.trim() || null,
+    packing_list_number: packingList.trim() || null,
+    carrier: carrier.trim() || null,
+    received_by_employee_id: receivedBy,
+  };
   const [drafts, setDrafts] = useState<Record<string, ReceiptDraft>>(() =>
     Object.fromEntries(
       lines.map((l) => {
@@ -2950,12 +3768,33 @@ function ReceiptModal({
     >
       <Stack>
         {error && <Alert color="red">{error}</Alert>}
-        <TextInput
-          label="Delivery note number"
-          w={260}
-          value={note}
-          onChange={(e) => setNote(e.currentTarget.value)}
-        />
+        <Group align="flex-end" gap="sm">
+          <TextInput
+            label="Delivery note number"
+            w={200}
+            value={note}
+            onChange={(e) => setNote(e.currentTarget.value)}
+          />
+          <TextInput
+            label="Packing list number"
+            w={200}
+            value={packingList}
+            onChange={(e) => setPackingList(e.currentTarget.value)}
+          />
+          <TextInput
+            label="Carrier"
+            w={200}
+            value={carrier}
+            onChange={(e) => setCarrier(e.currentTarget.value)}
+          />
+          <EmployeePicker
+            label="Received by"
+            w={260}
+            siteId={po.site_id}
+            value={receivedBy}
+            onChange={setReceivedBy}
+          />
+        </Group>
         <Table fz="sm" verticalSpacing={4}>
           <Table.Thead>
             <Table.Tr>
@@ -3082,7 +3921,7 @@ function ReceiptModal({
                     path: `/goods-receipts/${receipt.id}/lines`,
                     method: 'PUT',
                     version: receipt.version,
-                    body: { lines: body, delivery_note_number: note.trim() || null },
+                    body: { lines: body, ...header },
                   },
                   'Receipt saved',
                 );
@@ -3093,7 +3932,7 @@ function ReceiptModal({
                     body: {
                       purchase_order_id: po.id,
                       delivery_id: deliveryId ?? null,
-                      delivery_note_number: note.trim() || null,
+                      ...header,
                       lines: body,
                     },
                   },
@@ -3175,9 +4014,10 @@ function ReceiptTable({
 
 export function GoodsReceiptsPage() {
   const [siteId, setSiteId] = usePlantFilter();
-  const [tab, setTab] = useState<string | null>('worklist');
-  const [status, setStatus] = useState<string | null>(null);
-  const [exceptions, setExceptions] = useState(false);
+  const listSearch = useSearch({ strict: false }) as ListSearch;
+  const [tab, setTab] = useState<string | null>(listSearch.tab ?? 'worklist');
+  const [status, setStatus] = useState<string | null>(listSearch.status ?? null);
+  const [exceptions, setExceptions] = useState(listSearch.view === 'exceptions');
   const [search, setSearch] = useState('');
   const [term] = useDebouncedValue(search, 250);
   const [receiving, setReceiving] = useState<string | null>(null);
@@ -3435,6 +4275,7 @@ export function GoodsReceiptDetailPage() {
             <Tabs.List>
               <Tabs.Tab value="lines">Lines ({g.lines.length})</Tabs.Tab>
               <Tabs.Tab value="discrepancies">Discrepancies ({g.discrepancies.length})</Tabs.Tab>
+              <Tabs.Tab value="documents">Documents</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="lines" pt="md">
@@ -3499,6 +4340,15 @@ export function GoodsReceiptDetailPage() {
             </Tabs.Panel>
             <Tabs.Panel value="discrepancies" pt="md">
               <DiscrepancyTable rows={g.discrepancies} siteId={g.site_id} />
+            </Tabs.Panel>
+            <Tabs.Panel value="documents" pt="md">
+              <AttachedDocuments
+                entityType="procurement_receipt"
+                entityId={g.id}
+                siteId={g.site_id}
+                defaultType="report"
+                hint="Delivery notes, certificates of conformity and photos of damaged goods."
+              />
             </Tabs.Panel>
             <Tabs.Panel value="history" pt="md">
               <DocumentTimeline type="goods_receipt" id={g.id} />
@@ -3745,6 +4595,9 @@ export function ProcurementReportsPage() {
   const [kind, setKind] = useState<ProcurementReportKind>('supplier-performance');
   const [siteId, setSiteId] = useState<string | null>(null);
   const [supplierId, setSupplierId] = useState<string | null>(null);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
+  const [itemId, setItemId] = useState<string | null>(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const report = useProcurementReport(kind, {
@@ -3752,6 +4605,9 @@ export function ProcurementReportsPage() {
     to: to || null,
     siteId,
     supplierId,
+    categoryId,
+    departmentId,
+    itemId,
   });
   const r = report.data;
   const download = () => {
@@ -3799,7 +4655,20 @@ export function ProcurementReportsPage() {
           onChange={setSiteId}
         />
         <SupplierPicker label="Supplier" value={supplierId} onChange={setSupplierId} />
+        <CategoryPicker label="Category" value={categoryId} onChange={setCategoryId} />
+        <DepartmentPicker
+          label="Department"
+          siteId={siteId}
+          clearable
+          value={departmentId}
+          onChange={setDepartmentId}
+        />
+        <ItemPicker label="Item" w={240} clearable value={itemId} onChange={setItemId} />
       </Group>
+      <Text size="xs" c="dimmed">
+        Each report applies the filters that fit it: department to purchase orders and requisitions,
+        category and item to their lines and price history.
+      </Text>
       <QueryState isLoading={report.isLoading} error={report.error}>
         {r && (
           <Stack>
@@ -3864,6 +4733,50 @@ export function ProcurementSettingsPage() {
   const members = useMembers();
   const { run, submit } = useProcRun();
   const [dialog, setDialog] = useState<SettingsDialog>(null);
+  const [recordEdit, setRecordEdit] = useState<{
+    title: string;
+    fields: FieldSpec[];
+    save: (v: FieldValues) => Promise<unknown>;
+  } | null>(null);
+  const patch = (path: string, version: number, success: string) => (v: FieldValues) =>
+    submit({ path, method: 'PATCH', version, body: v }, success);
+  /** Edit and deactivate/reactivate buttons for one configuration record. */
+  const recordActions = (
+    path: string,
+    rec: { version: number; status: string },
+    edit: { title: string; fields: FieldSpec[]; save?: (v: FieldValues) => Promise<unknown> },
+  ) =>
+    canConfig ? (
+      <Group key="actions" gap={4} justify="flex-end" wrap="nowrap">
+        <Button
+          size="xs"
+          variant="subtle"
+          onClick={() =>
+            setRecordEdit({ ...edit, save: edit.save ?? patch(path, rec.version, 'Saved') })
+          }
+        >
+          Edit
+        </Button>
+        <Button
+          size="xs"
+          variant="subtle"
+          color={rec.status === 'active' ? 'red' : undefined}
+          onClick={() =>
+            void run(
+              {
+                path,
+                method: 'PATCH',
+                version: rec.version,
+                body: { status: rec.status === 'active' ? 'inactive' : 'active' },
+              },
+              rec.status === 'active' ? 'Deactivated' : 'Reactivated',
+            )
+          }
+        >
+          {rec.status === 'active' ? 'Deactivate' : 'Reactivate'}
+        </Button>
+      </Group>
+    ) : null;
   const userOptions = (members.data ?? []).map((m) => ({
     value: m.user_id,
     label: m.full_name || m.email,
@@ -3963,12 +4876,69 @@ export function ProcurementSettingsPage() {
               type: 'checkbox',
               initial: p.auto_requisition_from_signals,
             },
+            {
+              name: 'allow_prospect_in_rfq',
+              label: 'Invite prospective (not yet approved) suppliers to RFQs',
+              type: 'checkbox',
+              initial: p.allow_prospect_in_rfq,
+            },
+            {
+              name: 'on_time_baseline',
+              label: 'On-time measured against',
+              type: 'select',
+              options: opts(['original_promised', 'latest_confirmed']),
+              initial: p.on_time_baseline,
+            },
+            {
+              name: 'posting_retry_minutes',
+              label: 'Stock posting retry every (minutes)',
+              type: 'int',
+              initial: String(p.posting_retry_minutes),
+            },
+            {
+              name: 'posting_max_attempts',
+              label: 'Stock posting attempts at most',
+              type: 'int',
+              initial: String(p.posting_max_attempts),
+            },
+            ...ComparisonCriterion.options.map((c): FieldSpec => ({
+              name: `weight_${c}`,
+              label: `Comparison weight: ${label(c)}`,
+              type: 'int',
+              initial:
+                p.comparison_weights[c] === undefined ? null : String(p.comparison_weights[c]),
+            })),
+            ...(
+              Object.keys(p.approval_default_levels) as (keyof typeof p.approval_default_levels)[]
+            ).map((k): FieldSpec => ({
+              name: `levels_${k}`,
+              label: `Default approval levels: ${label(k)}`,
+              type: 'int',
+              required: true,
+              initial: String(p.approval_default_levels[k]),
+            })),
           ]
         : [],
       save: (v) => {
         const { version: _v, updated_at: _u, ...current } = p!;
+        const plain: FieldValues = {};
+        const comparison_weights: Record<string, number> = {};
+        const approval_default_levels: Record<string, number> = {
+          ...current.approval_default_levels,
+        };
+        for (const [k, value] of Object.entries(v)) {
+          if (k.startsWith('weight_')) {
+            if (value !== null && value !== '') comparison_weights[k.slice(7)] = Number(value);
+          } else if (k.startsWith('levels_')) {
+            if (value !== null && value !== '') approval_default_levels[k.slice(7)] = Number(value);
+          } else plain[k] = value;
+        }
         return submit(
-          { path: '/policy', method: 'PUT', body: { ...current, ...v } },
+          {
+            path: '/policy',
+            method: 'PUT',
+            body: { ...current, ...plain, comparison_weights, approval_default_levels },
+          },
           'Policy saved',
         );
       },
@@ -4228,11 +5198,23 @@ export function ProcurementSettingsPage() {
               {addButton('category', 'New category')}
             </Group>
             {simpleTable(
-              ['Code', 'Name', 'Status'],
+              ['Code', 'Name', 'Status', ''],
               (categories.data ?? []).map((c) => [
                 c.code,
                 c.name,
                 <ProcBadge key="s" value={c.status} />,
+                recordActions(`/categories/${c.id}`, c, {
+                  title: `Edit category ${c.code}`,
+                  fields: [
+                    { name: 'name', label: 'Name', required: true, initial: c.name },
+                    {
+                      name: 'description',
+                      label: 'Description',
+                      type: 'textarea',
+                      initial: c.description,
+                    },
+                  ],
+                }),
               ]),
             )}
             <Group justify="space-between">
@@ -4240,13 +5222,37 @@ export function ProcurementSettingsPage() {
               {addButton('term', 'New term')}
             </Group>
             {simpleTable(
-              ['Type', 'Code', 'Name', 'Net days / Incoterm', 'Status'],
+              ['Type', 'Code', 'Name', 'Net days / Incoterm', 'Status', ''],
               (terms.data ?? []).map((t) => [
                 label(t.term_type),
                 t.code,
                 t.name,
                 t.net_days ?? t.incoterm ?? '–',
                 <ProcBadge key="s" value={t.status} />,
+                recordActions(`/terms/${t.id}`, t, {
+                  title: `Edit term ${t.code}`,
+                  fields: [
+                    { name: 'name', label: 'Name', required: true, initial: t.name },
+                    {
+                      name: 'description',
+                      label: 'Description',
+                      type: 'textarea',
+                      initial: t.description,
+                    },
+                    ...(t.term_type === 'payment'
+                      ? [
+                          {
+                            name: 'net_days',
+                            label: 'Net days',
+                            type: 'int',
+                            initial: t.net_days?.toString() ?? null,
+                          } as FieldSpec,
+                        ]
+                      : [
+                          { name: 'incoterm', label: 'Incoterm', initial: t.incoterm } as FieldSpec,
+                        ]),
+                  ],
+                }),
               ]),
             )}
           </Stack>
@@ -4258,12 +5264,25 @@ export function ProcurementSettingsPage() {
               {addButton('tax', 'New tax code')}
             </Group>
             {simpleTable(
-              ['Code', 'Name', 'Rate', 'Status'],
+              ['Code', 'Name', 'Rate', 'Status', ''],
               (taxes.data ?? []).map((t) => [
                 t.code,
                 t.name,
                 `${q(t.rate_percent)} %`,
                 <ProcBadge key="s" value={t.status} />,
+                recordActions(`/tax-codes/${t.id}`, t, {
+                  title: `Edit tax code ${t.code}`,
+                  fields: [
+                    { name: 'name', label: 'Name', required: true, initial: t.name },
+                    {
+                      name: 'rate_percent',
+                      label: 'Rate %',
+                      type: 'decimal',
+                      required: true,
+                      initial: t.rate_percent,
+                    },
+                  ],
+                }),
               ]),
             )}
             <Group justify="space-between">
@@ -4292,7 +5311,16 @@ export function ProcurementSettingsPage() {
               Without a match the policy default levels apply.
             </Text>
             {simpleTable(
-              ['Code', 'Applies to', 'Amount (base)', 'Conditions', 'Levels', 'Priority', 'Status'],
+              [
+                'Code',
+                'Applies to',
+                'Amount (base)',
+                'Conditions',
+                'Levels',
+                'Priority',
+                'Status',
+                '',
+              ],
               (rules.data ?? []).map((r) => [
                 r.code,
                 label(r.subject_type),
@@ -4309,20 +5337,112 @@ export function ProcurementSettingsPage() {
                 r.required_levels,
                 r.priority,
                 <ProcBadge key="s" value={r.status} />,
+                recordActions(`/approval-rules/${r.id}`, r, {
+                  title: `Edit rule ${r.code}`,
+                  fields: [
+                    { name: 'name', label: 'Name', required: true, initial: r.name },
+                    {
+                      name: 'required_levels',
+                      label: 'Approval levels (0–3)',
+                      type: 'int',
+                      required: true,
+                      initial: String(r.required_levels),
+                    },
+                    {
+                      name: 'min_amount',
+                      label: 'From amount (base)',
+                      type: 'decimal',
+                      required: true,
+                      initial: r.min_amount,
+                    },
+                    {
+                      name: 'max_amount',
+                      label: 'Below amount (base)',
+                      type: 'decimal',
+                      initial: r.max_amount,
+                    },
+                    { name: 'site_id', label: 'Plant', type: 'plant', initial: r.site_id },
+                    {
+                      name: 'category_id',
+                      label: 'Category',
+                      type: 'category',
+                      initial: r.category_id,
+                    },
+                    {
+                      name: 'procurement_type',
+                      label: 'Purchase type',
+                      type: 'select',
+                      options: opts(PurchaseType.options),
+                      initial: r.procurement_type,
+                    },
+                    {
+                      name: 'supplier_risk',
+                      label: 'Supplier risk',
+                      type: 'select',
+                      options: opts(SupplierRisk.options),
+                      initial: r.supplier_risk,
+                    },
+                    {
+                      name: 'priority',
+                      label: 'Priority (lower wins)',
+                      type: 'int',
+                      required: true,
+                      initial: String(r.priority),
+                    },
+                  ],
+                }),
               ]),
             )}
+            <RulePreview baseCurrency={p?.base_currency ?? 'USD'} />
             <Group justify="space-between">
               <Text fw={600}>Approval authorities</Text>
               {addButton('authority', 'New authority')}
             </Group>
             {simpleTable(
-              ['Approver', 'Documents', 'Up to', 'Plant', 'Status'],
+              ['Approver', 'Documents', 'Up to', 'Plant', 'Status', ''],
               (authorities.data ?? []).map((a) => [
                 a.employee?.display_name ?? userName(a.user_id),
                 a.subject_types.map(label).join(', '),
                 money(a.max_amount, p?.base_currency ?? 'USD'),
                 a.site_id ? <PlantName key="p" siteId={a.site_id} /> : 'All',
                 <ProcBadge key="s" value={a.status} />,
+                recordActions(`/approval-authorities/${a.id}`, a, {
+                  title: `Edit authority of ${a.employee?.display_name ?? userName(a.user_id)}`,
+                  fields: [
+                    {
+                      name: 'max_amount',
+                      label: 'Up to amount (base)',
+                      type: 'decimal',
+                      required: true,
+                      initial: a.max_amount,
+                    },
+                    ...ProcurementApprovalSubject.options.map((sub): FieldSpec => ({
+                      name: `subject_${sub}`,
+                      label: `Approves ${label(sub).toLowerCase()}`,
+                      type: 'checkbox',
+                      initial: a.subject_types.includes(sub),
+                    })),
+                    { name: 'notes', label: 'Notes', type: 'textarea', initial: a.notes },
+                  ],
+                  save: (v) => {
+                    const body: FieldValues = {};
+                    const subject_types: string[] = [];
+                    for (const [k, value] of Object.entries(v)) {
+                      if (k.startsWith('subject_')) {
+                        if (value === true) subject_types.push(k.slice(8));
+                      } else body[k] = value;
+                    }
+                    return submit(
+                      {
+                        path: `/approval-authorities/${a.id}`,
+                        method: 'PATCH',
+                        version: a.version,
+                        body: { ...body, subject_types },
+                      },
+                      'Authority saved',
+                    );
+                  },
+                }),
               ]),
             )}
             <Group justify="space-between">
@@ -4367,6 +5487,98 @@ export function ProcurementSettingsPage() {
           onSubmit={current.save}
         />
       )}
+      {recordEdit && (
+        <FieldsModal
+          title={recordEdit.title}
+          fields={recordEdit.fields}
+          onClose={() => setRecordEdit(null)}
+          onSubmit={recordEdit.save}
+        />
+      )}
     </Stack>
+  );
+}
+
+/** Try the approval rules: which rule (or policy default) a document with these attributes gets. */
+function RulePreview({ baseCurrency }: { baseCurrency: string }) {
+  const [subject, setSubject] = useState<string>('purchase_order');
+  const [amount, setAmount] = useState<string>('');
+  const [siteId, setSiteId] = useState<string | null>(null);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [type, setType] = useState<string | null>(null);
+  const [risk, setRisk] = useState<string | null>(null);
+  const [emergency, setEmergency] = useState(false);
+  const [debounced] = useDebouncedValue(amount, 400);
+  const result = useApprovalRuleResolve({
+    subject_type: subject,
+    amount: debounced || '0',
+    site_id: siteId,
+    category_id: categoryId,
+    procurement_type: type,
+    supplier_risk: risk,
+    is_emergency: emergency ? 'true' : undefined,
+  });
+  const r = result.data;
+  return (
+    <Card withBorder>
+      <Stack gap="xs">
+        <Text fw={600} size="sm">
+          Try the rules
+        </Text>
+        <Group align="flex-end" gap="xs">
+          <Select
+            label="Document"
+            w={190}
+            data={opts(ProcurementApprovalSubject.options)}
+            value={subject}
+            onChange={(v) => v && setSubject(v)}
+          />
+          <NumberInput
+            label={`Amount (${baseCurrency})`}
+            w={150}
+            min={0}
+            value={amount}
+            onChange={(v) => setAmount(String(v))}
+          />
+          <PlantPicker label="Plant" w={180} value={siteId} onChange={setSiteId} clearable />
+          <CategoryPicker label="Category" w={180} value={categoryId} onChange={setCategoryId} />
+          <Select
+            label="Purchase type"
+            w={150}
+            clearable
+            data={opts(PurchaseType.options)}
+            value={type}
+            onChange={setType}
+          />
+          <Select
+            label="Supplier risk"
+            w={130}
+            clearable
+            data={opts(SupplierRisk.options)}
+            value={risk}
+            onChange={setRisk}
+          />
+          <Checkbox
+            label="Emergency"
+            mb={8}
+            checked={emergency}
+            onChange={(e) => setEmergency(e.currentTarget.checked)}
+          />
+        </Group>
+        <QueryState isLoading={result.isLoading} error={result.error}>
+          {r && (
+            <Text size="sm">
+              {r.required_levels === 0
+                ? 'No approval needed'
+                : `${r.required_levels} approval level${r.required_levels === 1 ? '' : 's'}`}{' '}
+              —{' '}
+              {r.rule
+                ? `rule ${r.rule.code} (${r.rule.name})`
+                : 'no rule matches, so the policy default applies'}
+            </Text>
+          )}
+        </QueryState>
+      </Stack>
+    </Card>
   );
 }

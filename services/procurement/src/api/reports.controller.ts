@@ -36,6 +36,7 @@ const TIMELINE_PERMISSION: Record<z.output<typeof TimelineQuery>['type'], string
   purchase_order: P.PO_READ,
   delivery: P.PO_READ,
   goods_receipt: P.RECEIPT_READ,
+  supplier: P.SUPPLIER_READ,
 };
 
 @Controller(BASE)

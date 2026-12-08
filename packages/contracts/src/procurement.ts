@@ -2096,6 +2096,8 @@ export const TimelineQuery = z.object({
     'purchase_order',
     'delivery',
     'goods_receipt',
+    /** The supplier's own status history only (prospect → approved → suspended …). */
+    'supplier',
   ]),
   id: Uuid,
 });

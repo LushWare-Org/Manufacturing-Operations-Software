@@ -663,7 +663,7 @@ export async function priceHistory(
 
 // -- document timeline ---------------------------------------------------------------------------
 type DocType = z.output<typeof TimelineQuery>['type'];
-const DOC_SQL: Record<DocType, { table: string; number: string; label: string }> = {
+const DOC_SQL: Record<DocType, { table: string; number: string; label: string; site?: string }> = {
   requisition: { table: 'requisition', number: 'requisition_number', label: 'title' },
   rfq: { table: 'rfq', number: 'rfq_number', label: 'title' },
   quotation: { table: 'quotation', number: 'quotation_number', label: "'Quotation'" },
@@ -683,6 +683,8 @@ const DOC_SQL: Record<DocType, { table: string; number: string; label: string }>
     number: 'receipt_number',
     label: "COALESCE(delivery_note_number, 'Goods receipt')",
   },
+  // Organization-wide: suppliers belong to no plant.
+  supplier: { table: 'supplier', number: 'code', label: 'legal_name', site: 'NULL::uuid' },
 };
 
 async function docs(
@@ -700,7 +702,7 @@ async function docs(
     label: string | null;
   }>(
     db,
-    sql`SELECT id, ${sql.raw(d.number)} AS number, status, site_id, (${sql.raw(d.label)})::text AS label
+    sql`SELECT id, ${sql.raw(d.number)} AS number, status, ${sql.raw(d.site ?? 'site_id')} AS site_id, (${sql.raw(d.label)})::text AS label
         FROM procurement.${sql.raw(d.table)} WHERE id = ANY(${uuidArray([...new Set(ids)])})`,
   );
   return list.map((x) => ({
@@ -761,6 +763,8 @@ export async function timeline(
         db,
         sql`SELECT purchase_order_id AS id FROM procurement.goods_receipt WHERE id = ${q.id}`,
       );
+      break;
+    case 'supplier':
       break;
   }
   if (rfqIds.length) {
@@ -842,6 +846,8 @@ export async function timeline(
       )
     : [];
   const documents = [
+    // A supplier's history is its own; its orders have their own timelines.
+    ...(q.type === 'supplier' ? [root] : []),
     ...(await docs(db, 'requisition', reqIds)),
     ...(await docs(db, 'rfq', rfqIds)),
     ...(await docs(db, 'quotation', quotationIds)),

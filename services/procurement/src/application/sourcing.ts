@@ -680,11 +680,13 @@ async function rfqFor(
   id: string,
   action: RfqAction,
   permission: string = P.RFQ_MANAGE,
+  /** False when the If-Match of the request names another document (a quotation). */
+  versioned = true,
 ) {
   const r = await getRfq(ctx.tx, id, true);
   if (!r) throw notFound('RFQ_NOT_FOUND', 'RFQ not found');
   authorize(ctx.principal, permission, r.site_id);
-  checkVersion(ctx, r.version, `RFQ ${r.rfq_number}`);
+  if (versioned) checkVersion(ctx, r.version, `RFQ ${r.rfq_number}`);
   guard('rfq', action, r.status, RFQ_FROM[action]);
   return r;
 }
@@ -1186,7 +1188,8 @@ export const ReviseQuotation = defineCommand({
   async handle({ id, reason, ...b }, ctx) {
     const old = await quotationFor(ctx, id, P.RFQ_MANAGE);
     guard('quotation', 'revise', old.status, ['received', 'evaluated'] as QuotationStatus[]);
-    const r = await rfqFor(ctx, old.rfq_id, 'quote');
+    // If-Match names the quotation being revised, not its RFQ.
+    const r = await rfqFor(ctx, old.rfq_id, 'quote', P.RFQ_MANAGE, false);
     const q = await writeQuotation(ctx, r, old.supplier_id, b, old, reasonRequired(reason));
     ctx.audit({
       resourceType: 'quotation',

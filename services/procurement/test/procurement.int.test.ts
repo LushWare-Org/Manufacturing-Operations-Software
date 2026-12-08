@@ -745,6 +745,174 @@ describe('demand signals and quality outcomes', () => {
   });
 });
 
+const patch = (path: string, version: number, body: object, user = 'alice') =>
+  client.patch(url(path), body, h(user, { 'if-match': `"${version}"` }));
+
+/** Approves the pending request of `subjectType` whose subject number starts with `prefix`. */
+async function approveByNumber(subjectType: string, prefix: string, user = 'bob') {
+  const list = ok(await get(`/approvals?status=pending&subject_type=${subjectType}`, user));
+  const a = list.items.find((x: any) => x.subject_number.startsWith(prefix));
+  if (!a) return null;
+  return ok(await act(`/approvals/${a.id}/approve`, a.version, { comments: 'ok' }, user));
+}
+
+describe('requests sent by the detail screens', () => {
+  it('edits and deactivates supplier records and shows the supplier history', async () => {
+    const s = await approvedSupplier('G0');
+    const contact = ok(
+      await post(`/suppliers/${s.id}/contacts`, { name: 'Ann', email: 'ann@g0.test' }),
+      201,
+    );
+    let d = ok(await get(`/suppliers/${s.id}`));
+    const c = d.contacts.find((x: any) => x.name === 'Ann') ?? contact;
+    ok(await patch(`/supplier-contacts/${c.id}`, c.version, { job_title: 'Sales', phone: null }));
+    d = ok(await get(`/suppliers/${s.id}`));
+    const edited = d.contacts.find((x: any) => x.id === c.id);
+    expect(edited.job_title).toBe('Sales');
+    ok(await patch(`/supplier-contacts/${c.id}`, edited.version, { status: 'inactive' }));
+    d = ok(await get(`/suppliers/${s.id}`));
+    expect(d.contacts.find((x: any) => x.id === c.id).status).toBe('inactive');
+
+    const t = ok(await get(`/timeline?type=supplier&id=${s.id}`));
+    expect(t.root.number).toBe('G0');
+    expect(t.documents.map((x: any) => x.type)).toEqual(['supplier']);
+    expect(t.entries.map((e: any) => e.to_state)).toContain('approved');
+  });
+
+  it('revises a quotation and awards lines to different suppliers', async () => {
+    const s1 = await approvedSupplier('G1');
+    const s2 = await approvedSupplier('G2');
+    const rfq = ok(
+      await post('/rfqs', {
+        site_id: w.plantA,
+        title: 'Split award',
+        lines: [
+          { item_id: w.bolt, quantity: '100', uom: 'EA' },
+          { item_id: w.steel, quantity: '50', uom: 'KG' },
+        ],
+        supplier_ids: [s1.id, s2.id],
+      }),
+      201,
+    );
+    const sent = ok(await act(`/rfqs/${rfq.id}/send`, rfq.version));
+    const [bolt, steel] = sent.lines.map((l: any) => l.id);
+    const quote = (supplier: string, boltPrice: string, steelPrice: string) =>
+      post(`/rfqs/${rfq.id}/quotations`, {
+        supplier_id: supplier,
+        currency_code: 'USD',
+        lines: [
+          { rfq_line_id: bolt, unit_price: boltPrice },
+          { rfq_line_id: steel, unit_price: steelPrice },
+        ],
+      });
+    const q1 = ok(await quote(s1.id, '2.00', '9.00'), 201);
+    const q2 = ok(await quote(s2.id, '2.50', '7.00'), 201);
+
+    // Revision: a new quotation replaces the old one, which no longer counts.
+    const revised = ok(
+      await act(`/quotations/${q1.id}/revise`, q1.version, {
+        currency_code: 'USD',
+        lines: [
+          { rfq_line_id: bolt, unit_price: '1.80' },
+          { rfq_line_id: steel, unit_price: '9.00' },
+        ],
+        reason: 'Volume discount offered by phone',
+      }),
+      201,
+    );
+    expect(revised.id).not.toBe(q1.id);
+    expect(ok(await get(`/quotations/${q1.id}`)).status).toBe('superseded');
+
+    // Bolts from S1, steel from S2, each line awarded once.
+    fail(
+      await post(`/rfqs/${rfq.id}/select`, {
+        quotation_id: revised.id,
+        lines: [{ rfq_line_id: bolt, quantity: '150' }],
+        selection_basis: 'lowest_price',
+        // S2 is cheaper over the whole quotation; S1 is cheaper for bolts.
+        justification: 'Cheapest for bolts',
+      }),
+      'QUANTITY_EXCEEDS_QUOTE',
+    );
+    const d1 = ok(
+      await post(`/rfqs/${rfq.id}/select`, {
+        quotation_id: revised.id,
+        lines: [{ rfq_line_id: bolt }],
+        selection_basis: 'lowest_price',
+        // S2 is cheaper over the whole quotation; S1 is cheaper for bolts.
+        justification: 'Cheapest for bolts',
+      }),
+      201,
+    );
+    expect(d1.awards.length).toBe(1);
+    fail(
+      await post(`/rfqs/${rfq.id}/select`, {
+        quotation_id: q2.id,
+        lines: [{ rfq_line_id: bolt }],
+        selection_basis: 'best_value',
+        justification: 'Try again',
+      }),
+      'LINE_ALREADY_AWARDED',
+    );
+    const d2 = ok(
+      await post(`/rfqs/${rfq.id}/select`, {
+        quotation_id: q2.id,
+        lines: [{ rfq_line_id: steel }],
+        selection_basis: 'lowest_price',
+      }),
+      201,
+    );
+    expect(d2.awards[0].rfq_line_id).toBe(steel);
+  });
+
+  it('cancels part of an order and amends it with an added line and new charges', async () => {
+    const s = await approvedSupplier('G3');
+    let po = await issuedPo(s.id, '100', '2');
+    const line = po.lines[0];
+    fail(
+      await act(`/purchase-orders/${po.id}/cancellation-requests`, po.version, {
+        reason: 'Too much',
+        lines: [{ po_line_id: line.id, quantity: '101' }],
+      }),
+      'QUANTITY_EXCEEDS_OUTSTANDING',
+    );
+    po = ok(
+      await act(`/purchase-orders/${po.id}/cancellation-requests`, po.version, {
+        reason: 'Demand dropped',
+        lines: [{ po_line_id: line.id, quantity: '30' }],
+      }),
+    );
+    await approveByNumber('po_cancellation', po.po_number);
+    po = ok(await get(`/purchase-orders/${po.id}`));
+    expect(Number(po.lines[0].cancelled_quantity)).toBe(30);
+    expect(Number(po.lines[0].outstanding_quantity)).toBe(70);
+
+    // A bad added line is refused when the amendment is requested, not when it is approved.
+    const bad = await act(`/purchase-orders/${po.id}/amendments`, po.version, {
+      reason: 'Add steel',
+      add_lines: [{ item_id: w.steel, quantity: '5', uom: 'BOX', unit_price: '10' }],
+    });
+    fail(bad, 'UOM_MISMATCH');
+    expect(bad.body.violations[0].field).toBe('add_lines[0].uom');
+    po = ok(
+      await act(`/purchase-orders/${po.id}/amendments`, po.version, {
+        reason: 'Add steel and freight',
+        add_lines: [{ item_id: w.steel, quantity: '5', unit_price: '10' }],
+        charges: [{ charge_type: 'freight', description: 'Truck', amount: '15' }],
+      }),
+    );
+    if (po.amendment_pending) {
+      await approveByNumber('po_amendment', po.po_number);
+      po = ok(await get(`/purchase-orders/${po.id}`));
+    }
+    expect(po.lines.length).toBe(2);
+    expect(po.lines[1].item.id).toBe(w.steel);
+    expect(po.charges.map((c: any) => [c.charge_type, Number(c.amount)])).toEqual([
+      ['freight', 15],
+    ]);
+  });
+});
+
 describe('reports and isolation', () => {
   it('serves the dashboard and every report', async () => {
     const s = await approvedSupplier('ACME');

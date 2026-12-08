@@ -681,6 +681,8 @@ async function preparePoLines(
   orderDay: string,
   input: readonly z.output<typeof PoLineInput>[],
   extra: { quotation_line_id?: string | null }[] = [],
+  /** Field name of the lines in the request, for violations. */
+  field = 'lines',
 ): Promise<PreparedPoLine[]> {
   const policy = await loadPolicy(db);
   const items = await findItems(
@@ -690,7 +692,7 @@ async function preparePoLines(
   const taken = new Map<string, Decimal>();
   const out: PreparedPoLine[] = [];
   for (const [i, l] of input.entries()) {
-    const f = `lines[${i}]`;
+    const f = `${field}[${i}]`;
     let uom = l.uom ?? null;
     let category = l.category_id ?? null;
     let code = l.supplier_item_code ?? null;
@@ -1689,6 +1691,18 @@ export const AmendPurchaseOrder = defineCommand({
       lines.map((l) => l.id),
     );
     let material = a.add_lines.length > 0;
+    // Check added lines now, so the requester (not the approver) hears about a bad line.
+    if (a.add_lines.length)
+      await preparePoLines(
+        ctx.tx,
+        p.site_id,
+        p.supplier_id,
+        p.currency_code,
+        p.order_date,
+        a.add_lines,
+        [],
+        'add_lines',
+      );
     for (const [i, c] of a.lines.entries()) {
       const l = byId.get(c.po_line_id);
       if (!l)

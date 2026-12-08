@@ -30,7 +30,7 @@ import { setSession, signOut, useSession } from '../api/session';
 import { colorSchemeOf, setDisplayLocale } from '../lib/preferences';
 import { useChooseOrganization } from '../pages/OrganizationsPage';
 
-/** Navigation; an entry shows when the user holds its permission somewhere. */
+/** Navigation; an entry shows when the user holds its permission (or one of them) somewhere. */
 const NAV = [
   {
     to: '/production',
@@ -416,7 +416,12 @@ const NAV = [
     to: '/procurement/approvals',
     label: 'Procurement approvals',
     hint: 'Pending decisions',
-    permission: 'procurement.approval.decide',
+    permission: [
+      'procurement.approval.decide',
+      'procurement.requisition.approve',
+      'procurement.po.approve',
+      'procurement.supplier.approve',
+    ],
   },
   {
     to: '/procurement/orders',
@@ -621,7 +626,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const updateProfile = useUpdateProfile();
   const locale = profile.data?.locale;
   setDisplayLocale(locale);
-  const nav = session.organizationId ? NAV.filter((item) => access.canAny(item.permission)) : [];
+  const nav = session.organizationId
+    ? NAV.filter((item) => [item.permission].flat().some((p) => access.canAny(p)))
+    : [];
 
   return (
     <AppShell
