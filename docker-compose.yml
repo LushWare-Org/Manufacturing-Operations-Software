@@ -515,6 +515,60 @@ services:
     depends_on:
       procurement-migrate: { condition: service_completed_successfully }
 
+  planning-migrate:
+    build: { context: ., args: { SERVICE: planning } }
+    image: mom/planning:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &plan-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://planning_app:planning_app@postgres:5432/mom_planning
+      MOM_DATABASE_SYSTEM_URL: postgres://planning_system:planning_system@postgres:5432/mom_planning
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_planning
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  planning-api:
+    image: mom/planning:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *plan-env
+    depends_on:
+      planning-migrate: { condition: service_completed_successfully }
+
+  planning-relay:
+    image: mom/planning:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *plan-env
+    depends_on:
+      planning-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  planning-consumers:
+    image: mom/planning:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *plan-env
+    depends_on:
+      planning-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Executes queued scheduling runs, escalates priorities, flags operations that have not started.
+  planning-jobs:
+    image: mom/planning:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *plan-env
+    depends_on:
+      planning-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -538,6 +592,7 @@ services:
         maintenance-api,
         quality-api,
         procurement-api,
+        planning-api,
       ]
 
   web:

@@ -68,6 +68,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'procurement_system') THEN
     CREATE ROLE procurement_system LOGIN PASSWORD '<procurement-system-password>';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'planning_app') THEN
+    CREATE ROLE planning_app LOGIN PASSWORD '<planning-app-password>';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'planning_system') THEN
+    CREATE ROLE planning_system LOGIN PASSWORD '<planning-system-password>';
+  END IF;
 END $$;
 
 -- Service roles must not inherit Supabase's API privileges, and the Supabase API
@@ -85,7 +91,8 @@ BEGIN
                            'inventory', 'inventory_platform',
                            'maintenance', 'maintenance_platform',
                            'quality', 'quality_platform',
-                           'procurement', 'procurement_platform'] LOOP
+                           'procurement', 'procurement_platform',
+                           'planning', 'planning_platform'] LOOP
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s) THEN
       EXECUTE format('REVOKE ALL ON SCHEMA %I FROM anon, authenticated', s);
       EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM anon, authenticated', s);
@@ -104,6 +111,7 @@ WHERE table_schema IN ('organization', 'organization_platform',
                        'inventory', 'inventory_platform',
                        'maintenance', 'maintenance_platform',
                        'quality', 'quality_platform',
-                       'procurement', 'procurement_platform')
+                       'procurement', 'procurement_platform',
+                       'planning', 'planning_platform')
 GROUP BY 1, 2
 ORDER BY 1, 2;

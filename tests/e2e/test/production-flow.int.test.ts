@@ -6,14 +6,22 @@
  *   resources     work_center/workstation.state ─► product-definition, production
  *   product-def.  item/bom/routing.state ──────► production
  *   production    production_order.events ─► (a downstream subscriber)
+ *   production    production_order.state ───► planning (with all of the above)
+ *   planning      schedule.events ──────────► (a downstream subscriber)
  *
  * The production order is then confirmed against those projections only (no fixture
  * rows): its snapshot proves the BOM, routing, work centers and workstation arrived
- * intact. Skipped when Kafka or Postgres is not reachable.
+ * intact. Planning, fed only by the same topics, then schedules the released order and publishes
+ * the schedule. Skipped when Kafka or Postgres is not reachable.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { PRODUCTION_EVENTS, PRODUCTION_TOPICS } from '@mom/contracts';
+import {
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
+  PRODUCTION_EVENTS,
+  PRODUCTION_TOPICS,
+} from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
 import {
   Database,
@@ -66,12 +74,23 @@ import {
   workstationRefTable as prodWorkstationRef,
 } from '@mom/production-service/tables';
 import * as prod from '@mom/production-service/settings';
+import { createPlanningApp } from '@mom/planning-service/app';
+import { buildConsumers as planningConsumers } from '@mom/planning-service/consumers';
+import { MIGRATIONS as PLAN_MIGRATIONS } from '@mom/planning-service/migrations';
+import {
+  productionOrderRefTable as planOrderRef,
+  routingRefTable as planRoutingRef,
+  siteRefTable as planSiteRef,
+  workstationRefTable as planWorkstationRef,
+} from '@mom/planning-service/tables';
+import * as plan from '@mom/planning-service/settings';
 
 const URLS = {
   org: serviceTestDbUrls(org.DATABASE, org.ROLE_PREFIX),
   res: serviceTestDbUrls(res.DATABASE, res.ROLE_PREFIX),
   pd: serviceTestDbUrls(pd.DATABASE, pd.ROLE_PREFIX),
   prod: serviceTestDbUrls(prod.DATABASE, prod.ROLE_PREFIX),
+  plan: serviceTestDbUrls(plan.DATABASE, plan.ROLE_PREFIX),
 };
 const available = (await kafkaAvailable(TEST_KAFKA)) && (await postgresAvailable(URLS.org.owner));
 const WAIT = 45_000;
@@ -84,7 +103,7 @@ interface Service {
 }
 
 describe.skipIf(!available)('production reference data and orders over Kafka', () => {
-  const services = {} as Record<'org' | 'res' | 'pd' | 'prod', Service>;
+  const services = {} as Record<'org' | 'res' | 'pd' | 'prod' | 'plan', Service>;
   let publisher: KafkaPublisher;
   const stop = new AbortController();
   const running: Promise<void>[] = [];
@@ -96,6 +115,7 @@ describe.skipIf(!available)('production reference data and orders over Kafka', (
       ['res', res, RES_MIGRATIONS],
       ['pd', pd, PD_MIGRATIONS],
       ['prod', prod, PROD_MIGRATIONS],
+      ['plan', plan, PLAN_MIGRATIONS],
     ] as const;
     for (const [key, settings, migrations] of plans) {
       await migrateFresh({
@@ -146,12 +166,20 @@ describe.skipIf(!available)('production reference data and orders over Kafka', (
         auth: testAuth({}),
       }),
     );
+    await make('plan', (db) =>
+      createPlanningApp(plan.planningSettings(overrides('plan')), {
+        db,
+        logger: false,
+        auth: testAuth({}),
+      }),
+    );
 
     // Real consumers on fresh groups, so earlier runs' offsets never hide messages.
     const consumers: EventConsumer[] = [
       ...resourcesConsumers(services.res.db, { dlqPublisher: publisher }),
       ...pdConsumers(services.pd.db, { dlqPublisher: publisher }),
       ...productionConsumers(services.prod.db, { dlqPublisher: publisher }),
+      ...planningConsumers(services.plan.db, { dlqPublisher: publisher }),
     ];
     for (const consumer of consumers) {
       running.push(consumer.run(new KafkaSource(TEST_KAFKA, `e2e-${uuid7()}`), stop.signal));
@@ -428,7 +456,97 @@ describe.skipIf(!available)('production reference data and orders over Kafka', (
       ]),
     );
 
-    // 6. A later change follows: the workstation goes into maintenance.
+    // 6. Planning has the plant, routing, workstation and order from the same topics only; it
+    //    schedules the released order and publishes the schedule to its own topic.
+    const pl = services.plan;
+    await eventually(() => row(pl.db, planSiteRef, plant.id), WAIT);
+    await eventually(() => row(pl.db, planWorkstationRef, cnc.id), WAIT);
+    await eventually(async () => {
+      const ref = await row(pl.db, planRoutingRef, routing.id);
+      return ref?.status === 'active' ? ref : null;
+    }, WAIT);
+    await eventually(async () => {
+      const ref = await row(pl.db, planOrderRef, order.id);
+      return ref?.status === 'released' ? ref : null;
+    }, WAIT);
+    const plannable = await ok(
+      pl.client.get(`/api/v1/planning/orders/plannable?site_id=${plant.id}`, auth(tenant)),
+    );
+    expect(plannable.map((o: any) => o.id)).toContain(order.id);
+    const scheduleEvents: { type: string; data: any }[] = [];
+    running.push(
+      new KafkaSource(TEST_KAFKA, `e2e-planning-downstream-${uuid7()}`).consume(
+        [PLANNING_TOPICS.SCHEDULE_EVENTS],
+        async (message) => {
+          const event = JSON.parse(message.value) as { type: string; tenantid: string; data: any };
+          if (event.tenantid === tenant)
+            scheduleEvents.push({ type: event.type, data: event.data });
+        },
+        stop.signal,
+      ),
+    );
+    const run = await ok(
+      pl.client.post(
+        '/api/v1/planning/scheduling-runs',
+        { site_id: plant.id, production_order_ids: [order.id] },
+        h(),
+      ),
+      201,
+    );
+    expect(run).toMatchObject({ status: 'completed', unscheduled_count: 0, scheduled_count: 2 });
+    let version = await ok(
+      pl.client.get(`/api/v1/planning/schedule-versions/${run.result_version_id}`, auth(tenant)),
+    );
+    // Operation 0010 is bound to its workstation by the routing.
+    const op10 = version.operations.find((x: any) => x.operation_code === '0010');
+    expect(op10.resource).toMatchObject({ id: cnc.id, code: 'CNC-1' });
+    for (const action of ['submit', 'approve', 'publish']) {
+      version = await ok(
+        pl.client.post(
+          `/api/v1/planning/schedule-versions/${version.id}/${action}`,
+          {},
+          ifMatch(version.version),
+        ),
+      );
+    }
+    expect(version.status).toBe('published');
+    expect(await pl.relay.runOnce()).toBeGreaterThanOrEqual(1);
+    const published = await eventually(
+      async () => scheduleEvents.find((e) => e.type === PLANNING_EVENTS.SCHEDULE_PUBLISHED),
+      WAIT,
+    );
+    expect(published!.data.operations.map((x: any) => x.production_order_id)).toEqual([
+      order.id,
+      order.id,
+    ]);
+    // Production records the schedule beside its own planned dates.
+    const scheduled = await eventually(async () => {
+      const o = await ok(p.client.get(`/api/v1/production-orders/${order.id}`, auth(tenant)));
+      return o.schedule?.version_id === version.id ? o : null;
+    }, WAIT);
+    expect(scheduled!.schedule).toMatchObject({
+      schedule_number: published!.data.schedule_number,
+      start_at: op10.start_at,
+    });
+    expect(scheduled!.planned_start_at).toBe(order.planned_start_at);
+    const prodOps = await ok(
+      p.client.get(`/api/v1/production-orders/${order.id}/operations`, auth(tenant)),
+    );
+    expect(prodOps.find((x: any) => x.operation_code === '0010').schedule).toMatchObject({
+      start_at: op10.start_at,
+      resource_id: cnc.id,
+    });
+    // Its work order (not started, dates not set by hand) follows the slot.
+    const prodWos = await ok(
+      p.client.get(`/api/v1/production-orders/${order.id}/work-orders`, auth(tenant)),
+    );
+    expect(prodWos.find((x: any) => x.operation_code === '0010')).toMatchObject({
+      planned_start_at: op10.start_at,
+      planned_end_at: op10.end_at,
+      planned_dates_source: 'schedule',
+    });
+
+    // 7. A later change follows: the workstation goes into maintenance.
     await ok(
       r.client.post(
         `/api/v1/workstations/${cnc.id}/availability`,

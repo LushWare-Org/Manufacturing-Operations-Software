@@ -73,6 +73,17 @@ export interface DefinitionChoice {
   revision: number;
 }
 
+/** Where the last published planning schedule puts the order (a projection; never saved here). */
+export interface OrderSchedule {
+  scheduleId: string;
+  scheduleNumber: string;
+  versionId: string;
+  versionNo: number;
+  startAt: Date | null;
+  endAt: Date | null;
+  publishedAt: Date;
+}
+
 export interface OrderState {
   id: string;
   tenantId: string;
@@ -102,6 +113,8 @@ export interface OrderState {
   actualEndAt: Date | null;
   snapshotAt: Date | null;
   notes: string | null;
+  /** Read-only projection of the published schedule; repositories never write it back. */
+  schedule?: OrderSchedule | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -155,6 +168,7 @@ export class ProductionOrder extends AggregateRoot {
   actualEndAt: Date | null;
   snapshotAt: Date | null;
   notes: string | null;
+  readonly schedule: OrderSchedule | null;
   readonly createdAt: Date;
   updatedAt: Date;
   readonly createdBy: string | null;
@@ -188,6 +202,7 @@ export class ProductionOrder extends AggregateRoot {
     this.actualEndAt = s.actualEndAt;
     this.snapshotAt = s.snapshotAt;
     this.notes = s.notes;
+    this.schedule = s.schedule ?? null;
     this.createdAt = s.createdAt;
     this.updatedAt = s.updatedAt;
     this.createdBy = s.createdBy;
@@ -424,6 +439,12 @@ export class ProductionOrder extends AggregateRoot {
 
   isDelayed(now: Date): boolean {
     return !FINISHED.includes(this.status) && this.plannedEndAt !== null && now > this.plannedEndAt;
+  }
+
+  /** Still open after the end of its window in the published planning schedule. */
+  isBehindSchedule(now: Date): boolean {
+    const end = this.schedule?.endAt;
+    return !FINISHED.includes(this.status) && end != null && now > end;
   }
 
   /** Finished good ÷ planned × 100, two decimals. */

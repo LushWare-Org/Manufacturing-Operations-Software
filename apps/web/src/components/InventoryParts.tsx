@@ -115,6 +115,20 @@ export function q(value: string | null | undefined, uom?: string | null): string
   return uom ? `${text} ${uom}` : text;
 }
 
+/** "= 120 EA" under a quantity entered in a unit other than the item's base unit. */
+export function BaseHint({
+  line,
+}: {
+  line: { uom: string; base_uom?: string | null; base_quantity?: string | null };
+}) {
+  if (!line.base_uom || line.base_uom === line.uom) return null;
+  return (
+    <Text size="xs" c="dimmed">
+      = {q(line.base_quantity, line.base_uom)}
+    </Text>
+  );
+}
+
 export function money(value: string | null | undefined, currency = 'USD'): string {
   if (value === null || value === undefined) return '–';
   return Number(value).toLocaleString(getDisplayLocale(), {

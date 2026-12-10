@@ -92,11 +92,10 @@ async function activeExecutions(
       });
   const ids = orders.map((o) => o.id);
   const snapshots = new SnapshotRepository(db);
-  const [operations, dependencies, workOrders] = await Promise.all([
-    snapshots.operations(ids),
-    snapshots.dependencies(ids),
-    new WorkOrderRepository(db).byOrders(ids),
-  ]);
+  // One query at a time: a transaction client cannot run queries concurrently.
+  const operations = await snapshots.operations(ids);
+  const dependencies = await snapshots.dependencies(ids);
+  const workOrders = await new WorkOrderRepository(db).byOrders(ids);
   return orders.map(
     (o) =>
       new Execution(

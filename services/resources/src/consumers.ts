@@ -12,6 +12,8 @@
  *                                                   maintenance downtime is open, idle after the
  *                                                   last one ends; equipment timeline
  *            mom.maintenance.{breakdown,work_order}.events.v1 → equipment timeline
+ *            mom.planning.schedule.{published,released}.v1 → `reserved` machine availability
+ *                                                   periods (source_type planning)
  */
 import { and, eq, isNull } from 'drizzle-orm';
 import {
@@ -21,6 +23,8 @@ import {
   MaintenanceTimelineData,
   ORGANIZATION_EVENTS,
   ORGANIZATION_TOPICS,
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
   PRODUCTION_TOPICS,
   SiteStateData,
   type CloudEvent,
@@ -37,6 +41,10 @@ import {
   type Tx,
 } from '@mom/service-kit';
 import { changeStatus, flushEvents, openInterval, timeline } from './application/machine-ops';
+import {
+  mirrorPublishedSchedule,
+  releasePlanningSchedule,
+} from './application/planning-reservations';
 import { EventStream } from './domain/machine';
 import { MachineRepository } from './infrastructure/machine-repositories';
 import { assignmentTable, departmentRefTable } from './infrastructure/machine-tables';
@@ -45,6 +53,14 @@ import { siteRefTable } from './infrastructure/tables';
 export const REFERENCE_DATA_CONSUMER = 'resources.reference-data';
 export const PRODUCTION_CONSUMER = 'resources.production-activity';
 export const MAINTENANCE_CONSUMER = 'resources.maintenance-activity';
+export const PLANNING_CONSUMER = 'resources.planning-reservations';
+
+export const planningScheduleHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    event.type === PLANNING_EVENTS.SCHEDULE_RELEASED
+      ? releasePlanningSchedule(event, tx, db)
+      : mirrorPublishedSchedule(event, tx, db);
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -312,5 +328,16 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
       productionActivityHandler(db),
     ),
     maintenance,
+    new EventConsumer(db, PLANNING_CONSUMER, options)
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_PUBLISHED,
+        planningScheduleHandler(db),
+      )
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_RELEASED,
+        planningScheduleHandler(db),
+      ),
   ];
 }

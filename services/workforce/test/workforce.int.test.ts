@@ -38,6 +38,8 @@ import {
   ShiftPattern,
   SkillAssessment,
   SkillMatrix,
+  EmployeePlanningLoad,
+  PLANNING_EVENTS,
   StateTransition,
   TaskAssignment,
   TaskTimeLog,
@@ -72,6 +74,7 @@ import {
   departmentRefHandler,
   machineRefHandler,
   memberRefHandler,
+  planningScheduleHandler,
   siteRefHandler,
   workCenterRefHandler,
   workOrderHandler,
@@ -905,6 +908,346 @@ describe('maintenance task assignments', () => {
   });
 });
 
+describe('planning crew bookings (I §12.2)', () => {
+  const T = (h: number) => new Date(Date.UTC(2026, 11, 14, 6) + h * 3600_000).toISOString();
+  async function deliver(type: string, scheduleId: string, data: object, time: string) {
+    await db.tenantTx(tenant, (tx) =>
+      planningScheduleHandler(
+        { ...stateEvent(type, tenant, scheduleId, data as Record<string, unknown>), time },
+        tx,
+      ),
+    );
+  }
+  const published = (
+    s: { id: string; number: string; version: number },
+    time: string,
+    ops: { order: string; orderId?: string; code: string; crew: [string, number, number][] }[],
+  ) =>
+    deliver(
+      PLANNING_EVENTS.SCHEDULE_PUBLISHED,
+      s.id,
+      {
+        schedule_id: s.id,
+        schedule_number: s.number,
+        version_id: uuid7(),
+        version_no: s.version,
+        previous_version_id: null,
+        revision_id: null,
+        site_id: w.plantA,
+        plan_id: null,
+        operations: ops.map((o, i) => ({
+          scheduled_operation_id: uuid7(),
+          production_order_id: o.orderId ?? uuid7(),
+          order_number: o.order,
+          operation_code: o.code,
+          sequence: i,
+          work_center_id: w.wc,
+          resource_type: 'workstation',
+          resource_id: w.ws,
+          start_at: T(Math.min(...o.crew.map((c) => c[1]))),
+          end_at: T(Math.max(...o.crew.map((c) => c[2]))),
+          quantity: '10',
+          crew: o.crew.map(([employee_id, from, to]) => ({
+            employee_id,
+            skill_code: 'CNC',
+            start_at: T(from),
+            end_at: T(to),
+          })),
+        })),
+      },
+      time,
+    );
+  const load = async (id: string, from = T(0), to = T(24)) =>
+    EmployeePlanningLoad.parse(
+      ok(
+        await get(
+          `/employees/${id}/planning-load?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        ),
+      ),
+    );
+
+  it('mirrors the crew, flags clashes and follows versions and release', async () => {
+    const ada = await employee();
+    const bob = await employee({ first_name: 'Bob' });
+    // Somebody of the other plant: the schedule's plant does not know them.
+    const carl = await employee({ first_name: 'Carl', primary_site_id: w.plantB });
+    ok(
+      await post(`/employees/${ada.id}/availability-periods`, {
+        availability_type: 'training',
+        start_at: T(3),
+        end_at: T(5),
+        approve: true,
+      }),
+      201,
+    );
+    const sameOrder = uuid7();
+    const task = ok(
+      await post('/task-assignments', {
+        site_id: w.plantA,
+        employee_id: bob.id,
+        task_source: 'other',
+        external_reference: 'Kaizen workshop',
+        assignment_role: 'other',
+        planned_start_at: T(1),
+        planned_end_at: T(2),
+      }),
+      201,
+    );
+    expect(task.is_exclusive).toBe(true);
+
+    const s1 = { id: uuid7(), number: 'SCH-2026-00021', version: 1 };
+    await published(s1, '2026-12-10T10:00:00.000Z', [
+      {
+        order: 'PO-1',
+        code: '10',
+        crew: [
+          [ada.id, 0, 2],
+          [bob.id, 0, 2],
+        ],
+      },
+      {
+        order: 'PO-2',
+        orderId: sameOrder,
+        code: '20',
+        crew: [
+          [ada.id, 4, 6],
+          [carl.id, 4, 6],
+        ],
+      },
+    ]);
+    const a = await load(ada.id);
+    expect(a).toMatchObject({ booked_minutes: 240, has_clashes: true });
+    expect(
+      a.bookings.map((b) => [b.order_number, b.skill_code, b.clashes.map((c) => c.label)]),
+    ).toEqual([
+      ['PO-1', 'CNC', []],
+      ['PO-2', 'CNC', ['training']],
+    ]);
+    expect(a.bookings[1]!.clashes[0]).toMatchObject({
+      kind: 'absence',
+      start_at: T(3),
+      end_at: T(5),
+    });
+    const b = await load(bob.id);
+    expect(b.bookings[0]!.clashes).toEqual([
+      { kind: 'task', id: task.id, label: 'other', start_at: T(1), end_at: T(2) },
+    ]);
+    expect((await load(carl.id)).bookings).toEqual([]);
+    // Only the part inside the window counts.
+    expect((await load(ada.id, T(1), T(5))).booked_minutes).toBe(120);
+
+    // v2 replaces v1; a late v1 and a release of another schedule change nothing.
+    await published({ ...s1, version: 2 }, '2026-12-10T11:00:00.000Z', [
+      { order: 'PO-1', code: '10', crew: [[ada.id, 8, 9]] },
+    ]);
+    await published(s1, '2026-12-10T10:30:00.000Z', [
+      { order: 'PO-1', code: '10', crew: [[ada.id, 0, 2]] },
+    ]);
+    expect((await load(ada.id)).bookings.map((x) => [x.start_at, x.version_no])).toEqual([
+      [T(8), 2],
+    ]);
+    expect((await load(bob.id)).bookings).toEqual([]);
+
+    // An exclusive task over ada's booking takes her away from it: only with a reason.
+    const meeting = {
+      site_id: w.plantA,
+      employee_id: ada.id,
+      task_source: 'other',
+      external_reference: 'Safety briefing',
+      assignment_role: 'other',
+      planned_start_at: T(8.5),
+      planned_end_at: T(9.5),
+    };
+    const refused = await post('/task-assignments', meeting);
+    expect([refused.status, refused.body.code]).toEqual([409, 'PLANNING_BOOKING_CONFLICT']);
+    expect(refused.body.title, JSON.stringify(refused.body)).toMatch(
+      /PO-1 · 10 \(SCH-2026-00021\)/,
+    );
+    expect(refused.body.details).toMatchObject({
+      order_number: 'PO-1',
+      schedule_number: 'SCH-2026-00021',
+    });
+    const forced = ok(
+      await post('/task-assignments', { ...meeting, override_reason: 'Mandatory briefing' }),
+      201,
+    );
+    expect(forced.override_reason).toBe('Mandatory briefing');
+    expect(forced.warnings).toContain('planning_booking');
+    // Outside the booking: no reason needed.
+    ok(
+      await post('/task-assignments', {
+        ...meeting,
+        planned_start_at: T(12),
+        planned_end_at: T(13),
+      }),
+      201,
+    );
+
+    const release = (id: string, number: string) => ({
+      schedule_id: id,
+      schedule_number: number,
+      site_id: w.plantA,
+      status: 'archived',
+      reason: null,
+      published_version_id: null,
+    });
+    await deliver(
+      PLANNING_EVENTS.SCHEDULE_RELEASED,
+      s1.id,
+      release(s1.id, s1.number),
+      '2026-12-10T12:00:00.000Z',
+    );
+    expect((await load(ada.id)).bookings).toEqual([]);
+    // Published after its release: ignored.
+    await published({ ...s1, version: 3 }, '2026-12-10T13:00:00.000Z', [
+      { order: 'PO-1', code: '10', crew: [[ada.id, 10, 11]] },
+    ]);
+    expect((await load(ada.id)).bookings).toEqual([]);
+    // Unknown employee: 404; reversed window: 422.
+    expect((await get(`/employees/${uuid7()}/planning-load`)).status).toBe(404);
+    expect(
+      (
+        await get(
+          `/employees/${ada.id}/planning-load?from=${encodeURIComponent(T(2))}&to=${encodeURIComponent(T(1))}`,
+        )
+      ).status,
+    ).toBe(422);
+  });
+});
+
+/**
+ * Browser fixture (apps/web/e2e/fixtures/workforce-world.json), opt-in: run with
+ * CAPTURE_BROWSER_FIXTURES=<any file in that folder>. An employee with something in most tabs, and
+ * the response of every GET of the employee page (templates in workforce-urls.json).
+ */
+describe.runIf(Boolean(process.env.CAPTURE_BROWSER_FIXTURES))('employee page world', () => {
+  it('captures the employee page world', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const dir = path.dirname(process.env.CAPTURE_BROWSER_FIXTURES!);
+    const templates: string[] = JSON.parse(
+      fs.readFileSync(path.join(dir, 'workforce-urls.json'), 'utf8'),
+    );
+    const c = await catalogs();
+    const e = await employee({ job_title_id: c.jobTitle.id, employee_category_id: c.category.id });
+    ok(
+      await post(`/employees/${e.id}/skill-assessments`, { skill_id: c.skill.id, level_rank: 3 }),
+      201,
+    );
+    const cert = ok(
+      await post(`/employees/${e.id}/certifications`, {
+        certification_type_id: c.cert.id,
+        issued_on: '2026-01-10',
+      }),
+      201,
+    );
+    ok(await act(`/certifications/${cert.id}/verify`, cert.version));
+    const shift = ok(
+      await post('/shifts', {
+        site_id: w.plantA,
+        code: 'DAY',
+        name: 'Day',
+        start_time: '06:00',
+        end_time: '14:00',
+        breaks: [],
+      }),
+      201,
+    );
+    ok(
+      await post('/shift-instances/generate', {
+        site_id: w.plantA,
+        from: '2026-12-01',
+        to: '2026-12-31',
+      }),
+    );
+    ok(
+      await post(`/employees/${e.id}/shift-assignments`, {
+        site_id: w.plantA,
+        shift_id: shift.id,
+        effective_from: '2026-12-01',
+      }),
+      201,
+    );
+    ok(
+      await post(`/employees/${e.id}/workstation-assignments`, {
+        workstation_id: w.ws,
+        assignment_type: 'training',
+      }),
+      201,
+    );
+    ok(
+      await post(`/employees/${e.id}/availability-periods`, {
+        availability_type: 'training',
+        start_at: '2026-12-14T09:00:00Z',
+        end_at: '2026-12-14T11:00:00Z',
+        approve: true,
+      }),
+      201,
+    );
+    ok(
+      await post('/task-assignments', {
+        site_id: w.plantA,
+        employee_id: e.id,
+        task_source: 'other',
+        external_reference: 'Toolroom tidy-up',
+        assignment_role: 'other',
+        planned_start_at: '2026-12-10T06:00:00Z',
+        planned_end_at: '2026-12-10T07:00:00Z',
+      }),
+      201,
+    );
+    const scheduleId = uuid7();
+    const slots: [string, string, string][] = [
+      ['PO-1', '2026-12-14T06:00:00Z', '2026-12-14T08:00:00Z'],
+      ['PO-2', '2026-12-14T10:00:00Z', '2026-12-14T12:00:00Z'],
+    ];
+    await db.tenantTx(tenant, (tx) =>
+      planningScheduleHandler(
+        {
+          ...stateEvent(PLANNING_EVENTS.SCHEDULE_PUBLISHED, tenant, scheduleId, {
+            schedule_id: scheduleId,
+            schedule_number: 'SCH-2026-00001',
+            version_id: uuid7(),
+            version_no: 1,
+            previous_version_id: null,
+            revision_id: null,
+            site_id: w.plantA,
+            plan_id: null,
+            operations: slots.map(([order, start, end], i) => ({
+              scheduled_operation_id: uuid7(),
+              production_order_id: uuid7(),
+              order_number: order,
+              operation_code: '0010',
+              sequence: i,
+              work_center_id: w.wc,
+              resource_type: 'workstation',
+              resource_id: w.ws,
+              start_at: start,
+              end_at: end,
+              quantity: '10',
+              crew: [{ employee_id: e.id, skill_code: 'CNC', start_at: start, end_at: end }],
+            })),
+          }),
+          time: '2026-12-08T10:00:00.000Z',
+        },
+        tx,
+      ),
+    );
+    const ids: Record<string, string> = { employeeId: e.id, siteId: w.plantA };
+    const responses: Record<string, { status: number; body: unknown }> = {};
+    for (const template of templates) {
+      const concrete = template.replace(/\{(\w+)\}/g, (_, k: string) => ids[k] ?? `{${k}}`);
+      const res = await get(concrete);
+      expect(res.status, `${template}: ${JSON.stringify(res.body)}`).toBe(200);
+      responses[template] = { status: res.status, body: res.body };
+    }
+    fs.writeFileSync(
+      path.join(dir, 'workforce-world.json'),
+      `${JSON.stringify({ ids, responses }, null, 2)}\n`,
+    );
+  });
+});
+
 describe('concurrent assignment of one operator', () => {
   it('lets exactly one of two simultaneous overlapping assignments through', async () => {
     const e = await employee();
@@ -1146,6 +1489,38 @@ describe('idempotency and maintenance', () => {
     expect(
       names.filter((t: string) => t === 'mom.workforce.employee.certification_expired.v1'),
     ).toHaveLength(1);
+  });
+
+  it('publishes planning profiles only when they change', async () => {
+    const c = await catalogs();
+    const e = await employee();
+    const profiles = async () =>
+      (
+        await db.systemTx((tx) =>
+          tx.execute(
+            sql`SELECT data FROM platform.outbox_event WHERE tenant_id = ${tenant}
+                AND type = 'mom.workforce.employee.planning_profile.v1' ORDER BY seq`,
+          ),
+        )
+      ).rows.map((r: any) => r.data);
+    const first = await runWorkforceMaintenance(db, clock.now());
+    expect(first.planningProfiles).toBe(1);
+    expect((await runWorkforceMaintenance(db, clock.now())).planningProfiles).toBe(0);
+    ok(
+      await post(`/employees/${e.id}/skill-assessments`, {
+        skill_id: c.skill.id,
+        level_rank: 2,
+        valid_until: '2027-06-30',
+      }),
+      201,
+    );
+    expect((await runWorkforceMaintenance(db, clock.now())).planningProfiles).toBe(1);
+    const list = await profiles();
+    expect(list).toHaveLength(2);
+    expect(list[1]).toMatchObject({ employee_id: e.id, primary_site_id: w.plantA });
+    expect(list[1].skills).toEqual([
+      expect.objectContaining({ skill_id: c.skill.id, level: 2, valid_until: '2027-06-30' }),
+    ]);
   });
 });
 

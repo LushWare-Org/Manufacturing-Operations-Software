@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   numeric,
+  smallint,
   pgSchema,
   primaryKey,
   text,
@@ -77,6 +78,7 @@ const audit = {
   updatedBy: uuid('updated_by'),
 };
 const qty = (name: string) => numeric(name, { precision: 18, scale: 6 });
+const factor = (name: string) => numeric(name, { precision: 24, scale: 12 });
 const minutes = (name: string) => numeric(name, { precision: 12, scale: 4 });
 const day = (name: string) => date(name, { mode: 'string' });
 
@@ -145,6 +147,9 @@ export const bomItemTable = productDefinition.table('bom_item', {
   consumeAtOperation: varchar('consume_at_operation', { length: 20 }),
   issueMethod: varchar('issue_method', { length: 20 }).$type<IssueMethod>().notNull(),
   notes: text('notes'),
+  /** Null: entered in the base unit (lines from before unit conversions). */
+  baseUom: varchar('base_uom', { length: 10 }),
+  conversionFactor: factor('conversion_factor').notNull(),
 });
 
 export const bomItemAlternativeTable = productDefinition.table('bom_item_alternative', {
@@ -157,6 +162,32 @@ export const bomItemAlternativeTable = productDefinition.table('bom_item_alterna
   uom: varchar('uom', { length: 10 }).notNull(),
   priority: integer('priority').notNull(),
   notes: text('notes'),
+  baseUom: varchar('base_uom', { length: 10 }),
+  conversionFactor: factor('conversion_factor').notNull(),
+});
+
+/** Projections of inventory's unit catalog (mom.inventory.uom / uom_conversion state). */
+export const uomRefTable = productDefinition.table('uom_ref', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  code: varchar('code', { length: 10 }).notNull(),
+  name: varchar('name', { length: 200 }).notNull(),
+  dimension: varchar('dimension', { length: 10 }).notNull(),
+  decimals: smallint('decimals').notNull(),
+  status: varchar('status', { length: 10 }).notNull(),
+  version: integer('version').notNull(),
+  syncedAt: ts('synced_at').notNull(),
+});
+export const uomConversionRefTable = productDefinition.table('uom_conversion_ref', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  itemId: uuid('item_id'),
+  fromUom: varchar('from_uom', { length: 10 }).notNull(),
+  toUom: varchar('to_uom', { length: 10 }).notNull(),
+  factor: factor('factor').notNull(),
+  status: varchar('status', { length: 10 }).notNull(),
+  version: integer('version').notNull(),
+  syncedAt: ts('synced_at').notNull(),
 });
 
 export const routingTable = productDefinition.table('routing', {
@@ -209,6 +240,8 @@ export const PRODUCT_DEFINITION_TABLES = [
   bomTable,
   bomItemTable,
   bomItemAlternativeTable,
+  uomRefTable,
+  uomConversionRefTable,
   routingTable,
   routingOperationTable,
   routingDependencyTable,

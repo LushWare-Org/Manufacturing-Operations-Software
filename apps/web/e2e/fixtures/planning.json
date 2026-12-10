@@ -1,0 +1,608 @@
+{
+  "plantA": "01a25c8b-6a7d-7146-a592-485db1540a1f",
+  "machines": {
+    "m1": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+    "m2": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f"
+  },
+  "schedule": {
+    "id": "01a25c8b-6e4d-702a-8753-e84144bac003",
+    "site_id": "01a25c8b-6a7d-7146-a592-485db1540a1f",
+    "schedule_number": "SCH-000001",
+    "name": "PP-000001 Week 50",
+    "plan": {
+      "id": "01a25c8b-6d83-73b3-8153-baaebbcaae61",
+      "plan_number": "PP-000001",
+      "name": "Week 50"
+    },
+    "horizon_start": "2026-12-07T05:00:00.000Z",
+    "horizon_end": "2026-12-14T00:00:00.000Z",
+    "status": "draft",
+    "published_version_id": null,
+    "published_version_no": null,
+    "latest_version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+    "original_version_id": null,
+    "is_locked": false,
+    "locked_by": null,
+    "locked_at": null,
+    "lock_reason": null,
+    "open_exceptions": 0,
+    "allowed_actions": [
+      "lock",
+      "cancel"
+    ],
+    "version": 2,
+    "created_at": "2026-12-07T05:00:00.000Z",
+    "updated_at": "2026-12-07T05:00:00.000Z",
+    "versions": [
+      {
+        "id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+        "schedule_id": "01a25c8b-6e4d-702a-8753-e84144bac003",
+        "version_no": 1,
+        "kind": "initial",
+        "parent_version_id": null,
+        "run_id": "01a25c8b-6e52-7139-b36f-8794d9d4ba52",
+        "revision_id": null,
+        "status": "draft",
+        "is_feasible": true,
+        "analysis_only": false,
+        "hard_conflicts": 0,
+        "soft_conflicts": 2,
+        "metrics": {
+          "scheduled": 4,
+          "operations": 4,
+          "changeovers": 0,
+          "late_orders": 0,
+          "unscheduled": 0,
+          "setup_minutes": 90,
+          "hard_conflicts": 0,
+          "soft_conflicts": 2,
+          "utilization_pct": {
+            "01a25c8b-6ac9-7544-a964-7afde6d81fb2": "5.1",
+            "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f": "6.1"
+          },
+          "makespan_minutes": 295,
+          "bottleneck_resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+          "total_tardiness_minutes": 0
+        },
+        "strategy": {
+          "algorithm": "list",
+          "direction": "forward",
+          "labor_mode": "warn",
+          "overlap_pct": 0,
+          "capacity_mode": "finite",
+          "dispatch_rule": "priority",
+          "material_mode": "warn",
+          "minimize_changeovers": true
+        },
+        "validated_at": "2026-12-07T05:00:00.000Z",
+        "submitted_by": null,
+        "submitted_at": null,
+        "approved_by": null,
+        "approved_at": null,
+        "published_by": null,
+        "published_at": null,
+        "superseded_at": null,
+        "status_reason": null,
+        "operation_count": 4,
+        "allowed_actions": [
+          "simulate",
+          "submit",
+          "discard"
+        ],
+        "version": 1,
+        "created_at": "2026-12-07T05:00:00.000Z",
+        "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+      }
+    ],
+    "revisions": []
+  },
+  "version": {
+    "id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+    "schedule_id": "01a25c8b-6e4d-702a-8753-e84144bac003",
+    "version_no": 1,
+    "kind": "initial",
+    "parent_version_id": null,
+    "run_id": "01a25c8b-6e52-7139-b36f-8794d9d4ba52",
+    "revision_id": null,
+    "status": "draft",
+    "is_feasible": true,
+    "analysis_only": false,
+    "hard_conflicts": 0,
+    "soft_conflicts": 2,
+    "metrics": {
+      "scheduled": 4,
+      "operations": 4,
+      "changeovers": 0,
+      "late_orders": 0,
+      "unscheduled": 0,
+      "setup_minutes": 90,
+      "hard_conflicts": 0,
+      "soft_conflicts": 2,
+      "utilization_pct": {
+        "01a25c8b-6ac9-7544-a964-7afde6d81fb2": "5.1",
+        "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f": "6.1"
+      },
+      "makespan_minutes": 295,
+      "bottleneck_resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+      "total_tardiness_minutes": 0
+    },
+    "strategy": {
+      "algorithm": "list",
+      "direction": "forward",
+      "labor_mode": "warn",
+      "overlap_pct": 0,
+      "capacity_mode": "finite",
+      "dispatch_rule": "priority",
+      "material_mode": "warn",
+      "minimize_changeovers": true
+    },
+    "validated_at": "2026-12-07T05:00:00.000Z",
+    "submitted_by": null,
+    "submitted_at": null,
+    "approved_by": null,
+    "approved_at": null,
+    "published_by": null,
+    "published_at": null,
+    "superseded_at": null,
+    "status_reason": null,
+    "operation_count": 4,
+    "allowed_actions": [
+      "simulate",
+      "submit",
+      "discard"
+    ],
+    "version": 1,
+    "created_at": "2026-12-07T05:00:00.000Z",
+    "created_by": "65857db1-c60d-589f-975e-21e17c336301",
+    "operations": [
+      {
+        "id": "01a25c8b-6eb8-75f7-878a-069ca8d6c8a0",
+        "version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+        "production_order_id": "01a25c8b-6b63-70d2-a92a-42fe5f581736",
+        "order_number": "PO-1",
+        "item": {
+          "id": "01a25c8b-6ae1-73fe-b6e6-74a62913f377",
+          "code": "BRACKET",
+          "name": "BRACKET"
+        },
+        "op_key": "01a25c8b-6afe-7708-ae23-8fd1b2eb5d9b",
+        "operation_code": "10",
+        "sequence": 10,
+        "name": "Cut",
+        "work_center": {
+          "id": "01a25c8b-6aba-7054-9c6b-cb1ef79b5650",
+          "code": "MILL",
+          "name": "Milling"
+        },
+        "resource_type": "machine",
+        "resource": {
+          "id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+          "code": "M1",
+          "name": "M1"
+        },
+        "slot_no": 1,
+        "quantity": "40",
+        "setup_minutes": "30",
+        "run_minutes": "120",
+        "changeover_minutes": "0",
+        "start_at": "2026-12-07T06:00:00.000Z",
+        "end_at": "2026-12-07T08:30:00.000Z",
+        "status": "scheduled",
+        "is_pinned": false,
+        "predecessor_keys": [],
+        "due_at": "2026-12-12T00:00:00.000Z",
+        "priority_level": "normal",
+        "priority_score": "50.0000",
+        "material_ready_at": "2026-12-07T00:00:00.000Z",
+        "late_minutes": 0,
+        "explanation": {
+          "chosen": "M1",
+          "candidates": [
+            {
+              "note": null,
+              "outcome": "chosen",
+              "resource_id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+              "resource_code": "M1",
+              "earliest_finish": "2026-12-07T08:30:00.000Z"
+            },
+            {
+              "note": "Finishes 2026-12-07 08:30",
+              "outcome": "later_finish",
+              "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+              "resource_code": "M2",
+              "earliest_finish": "2026-12-07T08:30:00.000Z"
+            }
+          ],
+          "constraints": [
+            "Materials ready 2026-12-07 00:00"
+          ],
+          "start_detail": "Next working time of M1 starts 2026-12-07 06:00",
+          "start_reason": "calendar",
+          "chosen_reason": "Least loaded resource (same finish time)"
+        },
+        "constraint_flags": [],
+        "labor": [],
+        "actual": null,
+        "version": 1
+      },
+      {
+        "id": "01a25c8b-6ebc-73b9-8d4b-798ef64003c2",
+        "version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+        "production_order_id": "01a25c8b-6bad-7547-8de9-c45031445dea",
+        "order_number": "PO-2",
+        "item": {
+          "id": "01a25c8b-6ae1-73fe-b6e6-74a62913f377",
+          "code": "BRACKET",
+          "name": "BRACKET"
+        },
+        "op_key": "01a25c8b-6afe-7708-ae23-8fd1b2eb5d9b",
+        "operation_code": "10",
+        "sequence": 10,
+        "name": "Cut",
+        "work_center": {
+          "id": "01a25c8b-6aba-7054-9c6b-cb1ef79b5650",
+          "code": "MILL",
+          "name": "Milling"
+        },
+        "resource_type": "machine",
+        "resource": {
+          "id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+          "code": "M2",
+          "name": "M2"
+        },
+        "slot_no": 1,
+        "quantity": "50",
+        "setup_minutes": "30",
+        "run_minutes": "150",
+        "changeover_minutes": "0",
+        "start_at": "2026-12-07T06:00:00.000Z",
+        "end_at": "2026-12-07T09:00:00.000Z",
+        "status": "scheduled",
+        "is_pinned": false,
+        "predecessor_keys": [],
+        "due_at": "2026-12-12T00:00:00.000Z",
+        "priority_level": "normal",
+        "priority_score": "50.0000",
+        "material_ready_at": null,
+        "late_minutes": 0,
+        "explanation": {
+          "chosen": "M2",
+          "candidates": [
+            {
+              "note": "Finishes 2026-12-07 13:05",
+              "outcome": "later_finish",
+              "resource_id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+              "resource_code": "M1",
+              "earliest_finish": "2026-12-07T13:05:00.000Z"
+            },
+            {
+              "note": null,
+              "outcome": "chosen",
+              "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+              "resource_code": "M2",
+              "earliest_finish": "2026-12-07T09:00:00.000Z"
+            }
+          ],
+          "constraints": [],
+          "start_detail": "Next working time of M2 starts 2026-12-07 06:00",
+          "start_reason": "calendar",
+          "chosen_reason": "Earliest finish among capable resources"
+        },
+        "constraint_flags": [
+          "MATERIAL_SHORT"
+        ],
+        "labor": [],
+        "actual": null,
+        "version": 1
+      },
+      {
+        "id": "01a25c8b-6eba-72dd-880c-9bed29d913d2",
+        "version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+        "production_order_id": "01a25c8b-6b63-70d2-a92a-42fe5f581736",
+        "order_number": "PO-1",
+        "item": {
+          "id": "01a25c8b-6ae1-73fe-b6e6-74a62913f377",
+          "code": "BRACKET",
+          "name": "BRACKET"
+        },
+        "op_key": "01a25c8b-6afe-7708-ae23-936079e991e9",
+        "operation_code": "20",
+        "sequence": 20,
+        "name": "Drill",
+        "work_center": {
+          "id": "01a25c8b-6aba-7054-9c6b-cb1ef79b5650",
+          "code": "MILL",
+          "name": "Milling"
+        },
+        "resource_type": "machine",
+        "resource": {
+          "id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+          "code": "M1",
+          "name": "M1"
+        },
+        "slot_no": 1,
+        "quantity": "40",
+        "setup_minutes": "15",
+        "run_minutes": "80",
+        "changeover_minutes": "0",
+        "start_at": "2026-12-07T08:30:00.000Z",
+        "end_at": "2026-12-07T10:05:00.000Z",
+        "status": "scheduled",
+        "is_pinned": false,
+        "predecessor_keys": [
+          "01a25c8b-6afe-7708-ae23-8fd1b2eb5d9b"
+        ],
+        "due_at": "2026-12-12T00:00:00.000Z",
+        "priority_level": "normal",
+        "priority_score": "50.0000",
+        "material_ready_at": "2026-12-07T00:00:00.000Z",
+        "late_minutes": 0,
+        "explanation": {
+          "chosen": "M1",
+          "candidates": [
+            {
+              "note": null,
+              "outcome": "chosen",
+              "resource_id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+              "resource_code": "M1",
+              "earliest_finish": "2026-12-07T10:05:00.000Z"
+            },
+            {
+              "note": "Finishes 2026-12-07 10:05",
+              "outcome": "later_finish",
+              "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+              "resource_code": "M2",
+              "earliest_finish": "2026-12-07T10:05:00.000Z"
+            }
+          ],
+          "constraints": [
+            "After 10 (2026-12-07 08:30)",
+            "Materials ready 2026-12-07 00:00"
+          ],
+          "start_detail": "Predecessor 10 ends 2026-12-07 08:30",
+          "start_reason": "predecessor",
+          "chosen_reason": "Same product already on this resource (fewer changeovers)"
+        },
+        "constraint_flags": [],
+        "labor": [],
+        "actual": null,
+        "version": 1
+      },
+      {
+        "id": "01a25c8b-6ebd-7313-a452-ad56c85c55b4",
+        "version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+        "production_order_id": "01a25c8b-6bad-7547-8de9-c45031445dea",
+        "order_number": "PO-2",
+        "item": {
+          "id": "01a25c8b-6ae1-73fe-b6e6-74a62913f377",
+          "code": "BRACKET",
+          "name": "BRACKET"
+        },
+        "op_key": "01a25c8b-6afe-7708-ae23-936079e991e9",
+        "operation_code": "20",
+        "sequence": 20,
+        "name": "Drill",
+        "work_center": {
+          "id": "01a25c8b-6aba-7054-9c6b-cb1ef79b5650",
+          "code": "MILL",
+          "name": "Milling"
+        },
+        "resource_type": "machine",
+        "resource": {
+          "id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+          "code": "M2",
+          "name": "M2"
+        },
+        "slot_no": 1,
+        "quantity": "50",
+        "setup_minutes": "15",
+        "run_minutes": "100",
+        "changeover_minutes": "0",
+        "start_at": "2026-12-07T09:00:00.000Z",
+        "end_at": "2026-12-07T10:55:00.000Z",
+        "status": "scheduled",
+        "is_pinned": false,
+        "predecessor_keys": [
+          "01a25c8b-6afe-7708-ae23-8fd1b2eb5d9b"
+        ],
+        "due_at": "2026-12-12T00:00:00.000Z",
+        "priority_level": "normal",
+        "priority_score": "50.0000",
+        "material_ready_at": null,
+        "late_minutes": 0,
+        "explanation": {
+          "chosen": "M2",
+          "candidates": [
+            {
+              "note": "Finishes 2026-12-07 12:00",
+              "outcome": "later_finish",
+              "resource_id": "01a25c8b-6ac9-7544-a964-7afde6d81fb2",
+              "resource_code": "M1",
+              "earliest_finish": "2026-12-07T12:00:00.000Z"
+            },
+            {
+              "note": null,
+              "outcome": "chosen",
+              "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+              "resource_code": "M2",
+              "earliest_finish": "2026-12-07T10:55:00.000Z"
+            }
+          ],
+          "constraints": [
+            "After 10 (2026-12-07 09:00)"
+          ],
+          "start_detail": "Predecessor 10 ends 2026-12-07 09:00",
+          "start_reason": "predecessor",
+          "chosen_reason": "Earliest finish among capable resources"
+        },
+        "constraint_flags": [
+          "MATERIAL_SHORT"
+        ],
+        "labor": [],
+        "actual": null,
+        "version": 1
+      }
+    ],
+    "conflicts": [
+      {
+        "id": "01a25c8b-6ec1-7264-9328-1fbe724743c0",
+        "scheduled_operation_id": "01a25c8b-6ebc-73b9-8d4b-798ef64003c2",
+        "conflict_type": "MATERIAL_SHORT",
+        "severity": "soft",
+        "resource_type": "machine",
+        "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+        "message": "PO-2 / 10: materials are short",
+        "details": {
+          "status": "short"
+        }
+      },
+      {
+        "id": "01a25c8b-6ec3-75f1-be00-9e9b51cc347b",
+        "scheduled_operation_id": "01a25c8b-6ebd-7313-a452-ad56c85c55b4",
+        "conflict_type": "MATERIAL_SHORT",
+        "severity": "soft",
+        "resource_type": "machine",
+        "resource_id": "01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f",
+        "message": "PO-2 / 20: materials are short",
+        "details": {
+          "status": "short"
+        }
+      }
+    ]
+  },
+  "gantt": {
+    "schedule_id": "01a25c8b-6e4d-702a-8753-e84144bac003",
+    "version_id": "01a25c8b-6eb5-70e1-9917-0c59e082a1d8",
+    "version_no": 1,
+    "version_status": "draft",
+    "view": "machine",
+    "window": {
+      "start": "2026-12-07T05:00:00.000Z",
+      "end": "2026-12-14T00:00:00.000Z"
+    },
+    "rows": [
+      {
+        "key": "machine:01a25c8b-6ac9-7544-a964-7afde6d81fb2:1",
+        "label": "M1",
+        "sublabel": "M1",
+        "kind": "machine",
+        "blocks": []
+      },
+      {
+        "key": "machine:01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f:1",
+        "label": "M2",
+        "sublabel": "M2",
+        "kind": "machine",
+        "blocks": []
+      }
+    ],
+    "bars": [
+      {
+        "id": "01a25c8b-6eb8-75f7-878a-069ca8d6c8a0",
+        "row_key": "machine:01a25c8b-6ac9-7544-a964-7afde6d81fb2:1",
+        "start": "2026-12-07T06:00:00.000Z",
+        "end": "2026-12-07T08:30:00.000Z",
+        "label": "PO-1 · 10",
+        "order_number": "PO-1",
+        "operation_code": "10",
+        "status": "scheduled",
+        "is_pinned": false,
+        "late_minutes": 0,
+        "conflict": null,
+        "predecessor_ids": []
+      },
+      {
+        "id": "01a25c8b-6ebc-73b9-8d4b-798ef64003c2",
+        "row_key": "machine:01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f:1",
+        "start": "2026-12-07T06:00:00.000Z",
+        "end": "2026-12-07T09:00:00.000Z",
+        "label": "PO-2 · 10",
+        "order_number": "PO-2",
+        "operation_code": "10",
+        "status": "scheduled",
+        "is_pinned": false,
+        "late_minutes": 0,
+        "conflict": "soft",
+        "predecessor_ids": []
+      },
+      {
+        "id": "01a25c8b-6eba-72dd-880c-9bed29d913d2",
+        "row_key": "machine:01a25c8b-6ac9-7544-a964-7afde6d81fb2:1",
+        "start": "2026-12-07T08:30:00.000Z",
+        "end": "2026-12-07T10:05:00.000Z",
+        "label": "PO-1 · 20",
+        "order_number": "PO-1",
+        "operation_code": "20",
+        "status": "scheduled",
+        "is_pinned": false,
+        "late_minutes": 0,
+        "conflict": null,
+        "predecessor_ids": [
+          "01a25c8b-6eb8-75f7-878a-069ca8d6c8a0"
+        ]
+      },
+      {
+        "id": "01a25c8b-6ebd-7313-a452-ad56c85c55b4",
+        "row_key": "machine:01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f:1",
+        "start": "2026-12-07T09:00:00.000Z",
+        "end": "2026-12-07T10:55:00.000Z",
+        "label": "PO-2 · 20",
+        "order_number": "PO-2",
+        "operation_code": "20",
+        "status": "scheduled",
+        "is_pinned": false,
+        "late_minutes": 0,
+        "conflict": "soft",
+        "predecessor_ids": [
+          "01a25c8b-6ebc-73b9-8d4b-798ef64003c2"
+        ]
+      }
+    ],
+    "working": {
+      "machine:01a25c8b-6ac9-7544-a964-7afde6d81fb2:1": [
+        {
+          "start": "2026-12-07T06:00:00.000Z",
+          "end": "2026-12-07T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-08T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-09T06:00:00.000Z",
+          "end": "2026-12-09T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-10T06:00:00.000Z",
+          "end": "2026-12-10T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-11T06:00:00.000Z",
+          "end": "2026-12-11T22:00:00.000Z"
+        }
+      ],
+      "machine:01a25c8b-6ad7-736d-9b7c-d1a98aa55f9f:1": [
+        {
+          "start": "2026-12-07T06:00:00.000Z",
+          "end": "2026-12-07T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-08T06:00:00.000Z",
+          "end": "2026-12-08T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-09T06:00:00.000Z",
+          "end": "2026-12-09T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-10T06:00:00.000Z",
+          "end": "2026-12-10T22:00:00.000Z"
+        },
+        {
+          "start": "2026-12-11T06:00:00.000Z",
+          "end": "2026-12-11T22:00:00.000Z"
+        }
+      ]
+    }
+  }
+}

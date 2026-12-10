@@ -25,12 +25,15 @@ import {
   AttendanceEventQuery,
   AttendanceQuery,
   DEVICE_ACTIONS,
+  EmployeePlanningLoad,
+  EmployeePlanningLoadQuery,
   TaskAssignmentListQuery,
   WorkforceDashboardQuery,
   type AttendanceSyncLog,
 } from '@mom/contracts';
-import type { Clock } from '@mom/kernel';
+import { ValidationFailed, type Clock } from '@mom/kernel';
 import {
+  ApiResult,
   BUS,
   CLOCK,
   CurrentPrincipal,
@@ -77,6 +80,7 @@ import {
   linkedEmployee,
 } from '../application/attendance';
 import { PERMISSIONS as P, getEmployee } from '../application/common';
+import { employeePlanningLoad } from '../application/planning-reservations';
 import {
   RateLimited,
   RateLimiter,
@@ -138,6 +142,26 @@ export class OperationsController {
         await rows(tx, sql`${WS_SELECT} WHERE a.employee_id = ${id} ORDER BY a.start_at DESC`),
         this.api.now(),
       );
+    });
+  }
+
+  /** Planning's crew bookings of the employee from the published schedules (I §12.2). */
+  @Get('employees/:id/planning-load')
+  @ApiResult(EmployeePlanningLoad)
+  employeePlanningLoad(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', new UuidPipe()) id: string,
+    @Query(new ZodPipe(EmployeePlanningLoadQuery))
+    q: z.output<typeof EmployeePlanningLoadQuery>,
+  ) {
+    const from = q.from ? new Date(q.from) : this.api.now();
+    const to = q.to ? new Date(q.to) : new Date(from.getTime() + 14 * 86_400_000);
+    if (to <= from) {
+      throw new ValidationFailed('"to" must be after "from"', { code: 'INVALID_RANGE' });
+    }
+    return this.api.read(principal, P.EMPLOYEE_READ, async (tx) => {
+      await getEmployee(tx, id);
+      return employeePlanningLoad(tx, id, from, to);
     });
   }
 

@@ -33,9 +33,16 @@ import {
   type Uom,
   type UomConversion,
   type UomConversionQuery,
+  type UomConversionStateData,
+  type UomStateData,
 } from '@mom/contracts';
-import { uuid7 } from '@mom/kernel';
-import { defineCommand, type Principal, type Queryable } from '@mom/service-kit';
+import { uuid7, type JsonObject } from '@mom/kernel';
+import {
+  defineCommand,
+  type CommandContext,
+  type Principal,
+  type Queryable,
+} from '@mom/service-kit';
 import { fmt, fmtOrNull } from '../domain/quantities';
 import { CATALOG_LIFECYCLE, InventoryRecord } from '../domain/rules';
 import { csv, escapeLike, iso, isoOrNull, one, rows, where } from '../infrastructure/sql';
@@ -61,6 +68,66 @@ import { afterStockChange } from './ledger';
 import { checkVersion } from './movements';
 
 const upper = (code: string) => code.trim().toUpperCase();
+
+// -- unit catalog state (product definition and procurement convert with it) -------------------
+type CatalogEntity = 'uom' | 'uom_conversion';
+interface CatalogRow {
+  id: string;
+  tenant_id: string;
+  version: number;
+}
+
+export const uomState = (u: UomRow): UomStateData => ({
+  uom_id: u.id,
+  code: u.code,
+  name: u.name,
+  dimension: u.dimension,
+  decimals: u.decimals,
+  status: u.status,
+});
+export const conversionState = (c: ConversionRow): UomConversionStateData => ({
+  conversion_id: c.id,
+  item_id: c.item_id,
+  from_uom: c.from_uom,
+  to_uom: c.to_uom,
+  factor: fmt(c.factor),
+  status: c.status,
+});
+
+/**
+ * A unit or conversion as a state-publishing record: `row` is the row as written (its version is
+ * the one published). `created` keeps the version (a new row, or a republication).
+ */
+export function catalogRecord(
+  entity: CatalogEntity,
+  row: CatalogRow,
+  event: string,
+  snapshot: JsonObject,
+  at: Date,
+): InventoryRecord {
+  const aggregate = entity === 'uom' ? 'Uom' : 'UomConversion';
+  return InventoryRecord.of(aggregate, entity, row, { publishesState: true, created: true })
+    .event(event, at, snapshot)
+    .withSnapshot(snapshot);
+}
+
+/** Track the row's new state for the command's outbox and remember the version published. */
+async function publishCatalog(
+  ctx: CommandContext,
+  entity: CatalogEntity,
+  row: CatalogRow,
+  event: string,
+  snapshot: JsonObject,
+) {
+  ctx.track(catalogRecord(entity, row, event, snapshot, ctx.now));
+  await ctx.tx.execute(
+    sql`UPDATE ${sql.raw(`inventory.${entity}`)} SET state_published_version = ${row.version} WHERE id = ${row.id}`,
+  );
+}
+const publishUom = (ctx: CommandContext, u: UomRow, event: string) =>
+  publishCatalog(ctx, 'uom', u, event, uomState(u) as unknown as JsonObject);
+const publishConversion = (ctx: CommandContext, c: ConversionRow, event: string) =>
+  publishCatalog(ctx, 'uom_conversion', c, event, conversionState(c) as unknown as JsonObject);
 const nn = <T>(v: T | undefined | null): T | null => (v === undefined ? null : v);
 
 // -- policy --------------------------------------------------------------------------------------
@@ -97,7 +164,7 @@ export const PutPolicy = defineCommand({
 });
 
 // -- units ---------------------------------------------------------------------------------------
-interface UomRow {
+export interface UomRow {
   id: string;
   tenant_id: string;
   code: string;
@@ -158,7 +225,9 @@ export const CreateUom = defineCommand({
           ${ctx.now}, ${ctx.now}, ${ctx.principal.id}, ${ctx.principal.id})`),
     );
     ctx.audit({ resourceType: 'uom', resourceId: id });
-    return uomView(await getUom(ctx.tx, id));
+    const created = await getUom(ctx.tx, id);
+    await publishUom(ctx, created, 'created');
+    return uomView(created);
   },
 });
 
@@ -191,7 +260,9 @@ export const UpdateUom = defineCommand({
           updated_by = ${ctx.principal.id}`,
     );
     ctx.audit({ resourceType: 'uom', resourceId: id });
-    return uomView(await getUom(ctx.tx, id));
+    const updated = await getUom(ctx.tx, id);
+    await publishUom(ctx, updated, 'updated');
+    return uomView(updated);
   },
 });
 
@@ -211,7 +282,9 @@ export const ChangeUomStatus = defineCommand({
       sql`status = ${to}, version = ${u.version + 1}, updated_at = ${ctx.now}, updated_by = ${ctx.principal.id}`,
     );
     ctx.audit({ resourceType: 'uom', resourceId: id });
-    return uomView(await getUom(ctx.tx, id));
+    const changed = await getUom(ctx.tx, id);
+    await publishUom(ctx, changed, to === 'active' ? 'activated' : 'deactivated');
+    return uomView(changed);
   },
 });
 
@@ -256,7 +329,8 @@ export const SeedUoms = defineCommand({
           updated_at, created_by, updated_by)
         VALUES (${uuid7()}, ${ctx.tenantId}, ${code}, ${name}, ${dimension}, ${decimals}, 'active', 1, ${ctx.now},
           ${ctx.now}, ${ctx.principal.id}, ${ctx.principal.id})
-        ON CONFLICT ON CONSTRAINT uq_uom_code DO NOTHING`);
+        ON CONFLICT ON CONSTRAINT uq_uom_code DO NOTHING RETURNING *`);
+      for (const u of r.rows as unknown as UomRow[]) await publishUom(ctx, u, 'created');
       units += r.rowCount ?? 0;
     }
     for (const [from, to, factor] of DEFAULT_CONVERSIONS) {
@@ -266,7 +340,11 @@ export const SeedUoms = defineCommand({
         SELECT ${uuid7()}, ${ctx.tenantId}, NULL, ${from}, ${to}, ${factor}, 'active', 1, ${ctx.now}, ${ctx.now},
           ${ctx.principal.id}, ${ctx.principal.id}
         WHERE NOT EXISTS (SELECT 1 FROM inventory.uom_conversion WHERE item_id IS NULL
-          AND ((from_uom = ${from} AND to_uom = ${to}) OR (from_uom = ${to} AND to_uom = ${from})))`);
+          AND ((from_uom = ${from} AND to_uom = ${to}) OR (from_uom = ${to} AND to_uom = ${from})))
+        RETURNING *`);
+      for (const c of r.rows as unknown as ConversionRow[]) {
+        await publishConversion(ctx, c, 'created');
+      }
       conversions += r.rowCount ?? 0;
     }
     ctx.audit({ resourceType: 'uom', resourceId: null });
@@ -275,7 +353,7 @@ export const SeedUoms = defineCommand({
 });
 
 // -- conversions ---------------------------------------------------------------------------------
-interface ConversionRow {
+export interface ConversionRow {
   id: string;
   tenant_id: string;
   item_id: string | null;
@@ -365,7 +443,9 @@ export const CreateConversion = defineCommand({
           ${ctx.now}, ${ctx.now}, ${ctx.principal.id}, ${ctx.principal.id})`),
     );
     ctx.audit({ resourceType: 'uom_conversion', resourceId: id });
-    return (await conversionViews(ctx.tx, [await getConversion(ctx.tx, id)]))[0]!;
+    const created = await getConversion(ctx.tx, id);
+    await publishConversion(ctx, created, 'created');
+    return (await conversionViews(ctx.tx, [created]))[0]!;
   },
 });
 
@@ -388,7 +468,9 @@ export const UpdateConversion = defineCommand({
       resourceId: id,
       changes: { factor: { from: fmt(c.factor), to: String(changes.factor) } },
     });
-    return (await conversionViews(ctx.tx, [await getConversion(ctx.tx, id)]))[0]!;
+    const updated = await getConversion(ctx.tx, id);
+    await publishConversion(ctx, updated, 'updated');
+    return (await conversionViews(ctx.tx, [updated]))[0]!;
   },
 });
 
@@ -408,7 +490,9 @@ export const ChangeConversionStatus = defineCommand({
       sql`status = ${to}, version = ${c.version + 1}, updated_at = ${ctx.now}, updated_by = ${ctx.principal.id}`,
     );
     ctx.audit({ resourceType: 'uom_conversion', resourceId: id });
-    return (await conversionViews(ctx.tx, [await getConversion(ctx.tx, id)]))[0]!;
+    const changed = await getConversion(ctx.tx, id);
+    await publishConversion(ctx, changed, to === 'active' ? 'activated' : 'deactivated');
+    return (await conversionViews(ctx.tx, [changed]))[0]!;
   },
 });
 

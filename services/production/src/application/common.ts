@@ -69,11 +69,10 @@ export async function loadExecution(tx: Queryable, orderId: string): Promise<Exe
 /** Same without the lock, for reads. */
 export async function readExecution(tx: Queryable, order: ProductionOrder): Promise<Execution> {
   const snapshots = new SnapshotRepository(tx);
-  const [operations, dependencies, workOrders] = await Promise.all([
-    snapshots.operations([order.id]),
-    snapshots.dependencies([order.id]),
-    new WorkOrderRepository(tx).byOrders([order.id]),
-  ]);
+  // One query at a time: a transaction client cannot run queries concurrently.
+  const operations = await snapshots.operations([order.id]);
+  const dependencies = await snapshots.dependencies([order.id]);
+  const workOrders = await new WorkOrderRepository(tx).byOrders([order.id]);
   return new Execution(order, operations, dependencies, workOrders);
 }
 
@@ -137,7 +136,19 @@ export function orderView(order: ProductionOrder, now: Date): OrderView {
     actual_end_at: iso(order.actualEndAt),
     snapshot_at: iso(order.snapshotAt),
     notes: order.notes,
+    schedule: order.schedule
+      ? {
+          schedule_id: order.schedule.scheduleId,
+          schedule_number: order.schedule.scheduleNumber,
+          version_id: order.schedule.versionId,
+          version_no: order.schedule.versionNo,
+          start_at: iso(order.schedule.startAt),
+          end_at: iso(order.schedule.endAt),
+          published_at: order.schedule.publishedAt.toISOString(),
+        }
+      : null,
     is_delayed: order.isDelayed(now),
+    is_behind_schedule: order.isBehindSchedule(now),
     quantity_progress_pct: order.quantityProgressPct,
     allowed_actions: order.allowedActions,
     version: order.version,
@@ -174,7 +185,12 @@ function summary(id: string, row: { code: string; name: string; status: string }
   };
 }
 
-export function operationView(exec: Execution, op: Operation, refs: ResourceRefs): OrderOperation {
+export function operationView(
+  exec: Execution,
+  op: Operation,
+  refs: ResourceRefs,
+  now: Date,
+): OrderOperation {
   const allowed: ('complete' | 'skip')[] = [];
   if (!op.isTerminal && ['released', 'in_progress'].includes(exec.order.status)) {
     if (exec.completionProblems(op, true).length === 0) allowed.push('complete');
@@ -207,6 +223,16 @@ export function operationView(exec: Execution, op: Operation, refs: ResourceRefs
     queue_quantity: q(op.queue),
     actual_start_at: iso(op.actualStartAt),
     actual_end_at: iso(op.actualEndAt),
+    schedule: op.schedule
+      ? {
+          start_at: op.schedule.startAt.toISOString(),
+          end_at: op.schedule.endAt.toISOString(),
+          resource_type: op.schedule.resourceType,
+          resource_id: op.schedule.resourceId,
+          quantity: op.schedule.quantity ? q(op.schedule.quantity) : null,
+        }
+      : null,
+    is_behind_schedule: op.isBehindSchedule(now),
     allowed_actions: allowed,
     version: op.version,
   };
@@ -250,6 +276,7 @@ export function workOrderView(
     planned_end_at: iso(wo.plannedEndAt),
     actual_start_at: iso(wo.actualStartAt),
     actual_end_at: iso(wo.actualEndAt),
+    planned_dates_source: wo.plannedDatesSource,
     is_delayed: wo.isDelayed(now),
     priority: order.priority,
     notes: wo.notes,

@@ -4,7 +4,7 @@
  * the Machine & Asset module.
  */
 import { z } from 'zod';
-import { Decimal, DecimalString, Uuid } from './common';
+import { Decimal, DecimalString, IsoDateTime, Uuid } from './common';
 
 const Code = z.string().trim().min(1).max(40);
 const Name = z.string().trim().min(1).max(200);
@@ -168,6 +168,45 @@ export const WorkstationListQuery = ResourceListQuery.extend({
   availability: WorkstationAvailability.optional(),
 });
 export type WorkstationListQuery = z.input<typeof WorkstationListQuery>;
+
+/** GET /workstations/{id}/planning-load: window to read (default: now to 14 days ahead). */
+export const PlanningLoadQuery = z.object({
+  from: IsoDateTime.optional(),
+  to: IsoDateTime.optional(),
+});
+export type PlanningLoadQuery = z.input<typeof PlanningLoadQuery>;
+
+/** One operation of a published planning schedule booked on the workstation. */
+export const WorkstationPlanningBooking = z.object({
+  id: Uuid,
+  schedule_id: Uuid,
+  schedule_number: z.string(),
+  version_no: z.number().int(),
+  scheduled_operation_id: Uuid,
+  production_order_id: Uuid,
+  order_number: z.string(),
+  operation_code: z.string().nullable(),
+  quantity: z.string(),
+  start_at: z.string(),
+  end_at: z.string(),
+  /** Most bookings (this one included) running at the same time during this one. */
+  concurrent: z.number().int(),
+  /** `concurrent` exceeds the workstation's capacity units. */
+  over_capacity: z.boolean(),
+});
+export type WorkstationPlanningBooking = z.infer<typeof WorkstationPlanningBooking>;
+
+/** Planning's bookings on a workstation (read model of the published schedules). */
+export const WorkstationPlanningLoad = z.object({
+  workstation_id: Uuid,
+  capacity_units: z.number().int(),
+  from: z.string(),
+  to: z.string(),
+  booked_minutes: z.number().int(),
+  over_capacity: z.boolean(),
+  bookings: z.array(WorkstationPlanningBooking),
+});
+export type WorkstationPlanningLoad = z.infer<typeof WorkstationPlanningLoad>;
 
 /** Transition-log entry (status/availability history). */
 export const StateTransition = z.object({

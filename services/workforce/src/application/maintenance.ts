@@ -7,7 +7,8 @@
  *  2. reconcile attendance and working time for the last RECONCILE_DAYS (absences appear once
  *     a shift has ended without a clock-in);
  *  3. publish certification `expiring` / `expired` once per certificate (flag columns);
- *  4. lapse skills whose validity has passed.
+ *  4. lapse skills whose validity has passed;
+ *  5. publish changed planning profiles (Module I feed).
  */
 import { sql } from 'drizzle-orm';
 import type { Database, Queryable } from '@mom/service-kit';
@@ -16,6 +17,7 @@ import { addDays, localDate } from '../domain/time';
 import { day, dayOrNull, rows } from '../infrastructure/sql';
 import { reconcileEmployee } from './attendance';
 import { OutboxSink } from './events';
+import { publishPlanningProfiles } from './planning-feed';
 import { generateInstances, rebuildRoster } from './shifts';
 
 export const GENERATION_DAYS = 14;
@@ -30,6 +32,7 @@ export interface WorkforceMaintenanceResult {
   certificationsExpiring: number;
   certificationsExpired: number;
   skillsLapsed: number;
+  planningProfiles: number;
   failures: number;
 }
 
@@ -46,6 +49,7 @@ export async function runWorkforceMaintenance(
     certificationsExpiring: 0,
     certificationsExpired: 0,
     skillsLapsed: 0,
+    planningProfiles: 0,
     failures: 0,
   };
   const tenants = await db.systemTx((tx) =>
@@ -134,6 +138,12 @@ async function maintainTenant(
     const outbox = new OutboxSink();
     await certificationExpiry(tx, tenantId, now, outbox, result);
     await lapseSkills(tx, now, outbox, result);
+    await outbox.flush(tx, db, { tenantId }, now);
+  });
+  // 5. Planning profiles (after rosters and skills changed above).
+  await db.tenantTx(tenantId, async (tx) => {
+    const outbox = new OutboxSink();
+    result.planningProfiles += await publishPlanningProfiles(tx, tenantId, now, outbox);
     await outbox.flush(tx, db, { tenantId }, now);
   });
 }

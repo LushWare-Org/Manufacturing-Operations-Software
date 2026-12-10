@@ -5,7 +5,7 @@
  * integration, maintenance job, plant scope and RLS.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ORGANIZATION_EVENTS } from '@mom/contracts';
+import { ORGANIZATION_EVENTS, PLANNING_EVENTS, PLANNING_TOPICS } from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
 import { Database, verifySchema, type ServiceApp } from '@mom/service-kit';
 import {
@@ -24,6 +24,8 @@ import {
 import { createResourcesApp } from '../src/app';
 import { runTelemetryMaintenance } from '../src/application/maintenance';
 import {
+  PLANNING_CONSUMER,
+  buildConsumers,
   departmentRefHandler,
   maintenanceActivityHandler,
   productionActivityHandler,
@@ -1100,5 +1102,289 @@ describe('integration with production and organization', () => {
     );
     expect(bad.status).toBe(422);
     expect(await verifySchema(URLS.owner, RESOURCES_TABLES)).toEqual([]);
+  });
+});
+
+describe('planning reservations on the machine calendar (I §12.2)', () => {
+  let offset = 0;
+  const T = (h: number) => new Date(Date.UTC(2026, 11, 14, 6) + h * 3600_000).toISOString();
+
+  async function deliver(type: string, scheduleId: string, data: object, time: string) {
+    const consumer = buildConsumers(db, {
+      dlqPublisher: { publish: async () => {} },
+      maxAttempts: 1,
+      log: { warn() {}, error() {}, info() {} },
+    }).find((c) => c.name === PLANNING_CONSUMER)!;
+    offset += 1;
+    return consumer.handle({
+      topic: PLANNING_TOPICS.SCHEDULE_EVENTS,
+      key: scheduleId,
+      value: JSON.stringify({
+        ...stateEvent(type, tenant, scheduleId, data as Record<string, unknown>),
+        time,
+      }),
+      headers: [],
+      partition: 0,
+      offset: String(offset),
+    });
+  }
+
+  const published = (
+    schedule: { id: string; number: string; version: number },
+    time: string,
+    ops: {
+      machine: string;
+      order: string;
+      code: string;
+      from: number;
+      to: number;
+      type?: string;
+    }[],
+  ) =>
+    deliver(
+      PLANNING_EVENTS.SCHEDULE_PUBLISHED,
+      schedule.id,
+      {
+        schedule_id: schedule.id,
+        schedule_number: schedule.number,
+        version_id: uuid7(),
+        version_no: schedule.version,
+        previous_version_id: null,
+        revision_id: null,
+        site_id: plantA,
+        plan_id: null,
+        operations: ops.map((o, i) => ({
+          scheduled_operation_id: uuid7(),
+          production_order_id: uuid7(),
+          order_number: o.order,
+          operation_code: o.code,
+          sequence: i,
+          work_center_id: null,
+          resource_type: o.type ?? 'machine',
+          resource_id: o.machine,
+          start_at: T(o.from),
+          end_at: T(o.to),
+          quantity: '10',
+        })),
+      },
+      time,
+    );
+
+  const periods = (machineId: string) =>
+    ownerQuery<{
+      start_at: Date;
+      end_at: Date;
+      status: string;
+      reason: string;
+      source_reference: string;
+    }>(
+      URLS.owner,
+      `SELECT start_at, end_at, status, reason, source_reference FROM resources.machine_availability_period
+        WHERE machine_id = $1 AND source_type = 'planning' ORDER BY status, start_at`,
+      [machineId],
+    );
+  const active = async (machineId: string) =>
+    (await periods(machineId))
+      .filter((p) => p.status === 'active')
+      .map((p) => [p.start_at.toISOString(), p.end_at.toISOString()]);
+
+  it('mirrors published versions, merges parallel slots, keeps clear of blocked time and releases', async () => {
+    const m1 = await activate(await machine(plantA, 'cnc-1'));
+    const m2 = await activate(await machine(plantA, 'cnc-2'));
+    // Planned maintenance already blocks cnc-2 from +3 h to +4 h.
+    await ok(
+      await client.post(
+        `/api/v1/machines/${m2.id}/availability-periods`,
+        { availability_type: 'planned_maintenance', start_at: T(3), end_at: T(4) },
+        H(),
+      ),
+      201,
+    );
+    const s1 = { id: uuid7(), number: 'SCH-2026-00001', version: 1 };
+    expect(
+      await published(s1, '2026-12-10T10:00:00.000Z', [
+        // Two parallel slots on cnc-1 overlap: one period.
+        { machine: m1.id, order: 'PO-1', code: '10', from: 0, to: 2 },
+        { machine: m1.id, order: 'PO-2', code: '10', from: 1, to: 3 },
+        // Adjacent: a period of its own.
+        { machine: m1.id, order: 'PO-1', code: '20', from: 3, to: 4 },
+        // Across the maintenance window on cnc-2: split around it.
+        { machine: m2.id, order: 'PO-3', code: '10', from: 2, to: 5 },
+        // Not a machine known here: skipped.
+        { machine: uuid7(), order: 'PO-4', code: '10', from: 0, to: 1 },
+      ]),
+    ).toBe('processed');
+    expect(await active(m1.id)).toEqual([
+      [T(0), T(3)],
+      [T(3), T(4)],
+    ]);
+    expect((await periods(m1.id))[0]).toMatchObject({
+      reason: 'Planning SCH-2026-00001 v1: PO-1 · 10, PO-2 · 10',
+      source_reference: s1.id,
+    });
+    expect(await active(m2.id)).toEqual([
+      [T(2), T(3)],
+      [T(4), T(5)],
+    ]);
+    const clash = await ownerQuery<{ summary: string; details: any }>(
+      URLS.owner,
+      `SELECT summary, details FROM resources.machine_event WHERE machine_id = $1
+        AND event_type = 'availability.planning_reserved'`,
+      [m2.id],
+    );
+    expect(clash[0]!.summary).toMatch(/1 operation\(s\) overlap time already blocked/);
+    expect(clash[0]!.details.overlapping_operations).toEqual(['PO-3 · 10']);
+    // The machine calendar shows the bookings: no free time while cnc-1 is reserved.
+    const avail = await ok(
+      await client.get(`/api/v1/machines/${m1.id}/availability?from=${T(0)}&to=${T(5)}`, A()),
+    );
+    expect(avail.free_windows).toEqual([{ start_at: T(4), end_at: T(5) }]);
+    const events = await ownerQuery<{ type: string }>(
+      URLS.owner,
+      `SELECT type FROM platform.outbox_event WHERE tenant_id = $1 AND type = 'mom.resources.machine.availability_changed.v1'
+        AND data->>'source_type' = 'planning'`,
+      [tenant],
+    );
+    expect(events).toHaveLength(4);
+
+    // v2 replaces v1; a late v1 and a redelivery change nothing.
+    await published({ ...s1, version: 2 }, '2026-12-10T11:00:00.000Z', [
+      { machine: m1.id, order: 'PO-1', code: '10', from: 6, to: 7 },
+    ]);
+    await published(s1, '2026-12-10T10:30:00.000Z', [
+      { machine: m1.id, order: 'PO-1', code: '10', from: 0, to: 2 },
+    ]);
+    expect(await active(m1.id)).toEqual([[T(6), T(7)]]);
+    expect(await active(m2.id)).toEqual([]);
+    const cancelled = (await periods(m1.id)).filter((p) => p.status === 'cancelled');
+    expect(cancelled).toHaveLength(2);
+
+    // Released: everything goes; a publication after the release is ignored.
+    const release = {
+      schedule_id: s1.id,
+      schedule_number: s1.number,
+      site_id: plantA,
+      status: 'archived',
+      reason: null,
+      published_version_id: null,
+    };
+    expect(
+      await deliver(PLANNING_EVENTS.SCHEDULE_RELEASED, s1.id, release, '2026-12-10T12:00:00.000Z'),
+    ).toBe('processed');
+    expect(await active(m1.id)).toEqual([]);
+    await published({ ...s1, version: 3 }, '2026-12-10T13:00:00.000Z', [
+      { machine: m1.id, order: 'PO-1', code: '10', from: 8, to: 9 },
+    ]);
+    expect(await active(m1.id)).toEqual([]);
+  });
+  it('keeps workstation bookings with their load against the capacity units', async () => {
+    const wc = await ok(
+      await client.post(
+        '/api/v1/work-centers',
+        { site_id: plantA, code: 'asm', name: 'Assembly' },
+        H(),
+      ),
+      201,
+    );
+    const ws = await ok(
+      await client.post(
+        '/api/v1/workstations',
+        {
+          site_id: plantA,
+          work_center_id: wc.id,
+          code: 'asm-1',
+          name: 'Bench 1',
+          capacity_units: 2,
+        },
+        H(),
+      ),
+      201,
+    );
+    const load = async (from = T(0), to = T(10)) =>
+      ok(
+        await client.get(
+          `/api/v1/workstations/${ws.id}/planning-load?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+          A(),
+        ),
+      );
+    const s1 = { id: uuid7(), number: 'SCH-2026-00011', version: 1 };
+    const s2 = { id: uuid7(), number: 'SCH-2026-00012', version: 1 };
+    await published(s1, '2026-12-10T10:00:00.000Z', [
+      { machine: ws.id, type: 'workstation', order: 'PO-1', code: '10', from: 0, to: 2 },
+      { machine: ws.id, type: 'workstation', order: 'PO-2', code: '10', from: 1, to: 3 },
+      // Unknown workstation: left out.
+      { machine: uuid7(), type: 'workstation', order: 'PO-9', code: '10', from: 0, to: 1 },
+    ]);
+    let l = await load();
+    expect(l).toMatchObject({ capacity_units: 2, booked_minutes: 240, over_capacity: false });
+    expect(l.bookings.map((b: any) => [b.order_number, b.concurrent, b.over_capacity])).toEqual([
+      ['PO-1', 2, false],
+      ['PO-2', 2, false],
+    ]);
+    // Another schedule books a third job at the same time: over the two units.
+    await published(s2, '2026-12-10T10:05:00.000Z', [
+      { machine: ws.id, type: 'workstation', order: 'PO-3', code: '20', from: 1, to: 2 },
+    ]);
+    l = await load();
+    expect(l.over_capacity).toBe(true);
+    expect(l.bookings.map((b: any) => [b.order_number, b.concurrent, b.over_capacity])).toEqual([
+      ['PO-1', 3, true],
+      ['PO-2', 3, true],
+      ['PO-3', 3, true],
+    ]);
+    // Browser fixture (apps/web/e2e/fixtures/resources.json), opt-in: CAPTURE_BROWSER_FIXTURES=<file>.
+    if (process.env.CAPTURE_BROWSER_FIXTURES) {
+      const fs = await import('node:fs');
+      const station = await ok(await client.get(`/api/v1/workstations/${ws.id}`, A()));
+      fs.writeFileSync(
+        process.env.CAPTURE_BROWSER_FIXTURES,
+        `${JSON.stringify({ plantA, workstation: station, planningLoad: l }, null, 2)}
+`,
+      );
+    }
+    // A booking starting before the window still counts inside it.
+    l = await load(T(2.5), T(10));
+    expect(l.bookings.map((b: any) => b.order_number)).toEqual(['PO-2']);
+    expect(l.booked_minutes).toBe(30);
+
+    // A new version of s1 replaces its bookings; a late v1 changes nothing.
+    await published({ ...s1, version: 2 }, '2026-12-10T11:00:00.000Z', [
+      { machine: ws.id, type: 'workstation', order: 'PO-1', code: '10', from: 5, to: 6 },
+    ]);
+    await published(s1, '2026-12-10T10:30:00.000Z', [
+      { machine: ws.id, type: 'workstation', order: 'PO-1', code: '10', from: 0, to: 2 },
+    ]);
+    l = await load();
+    expect(l.over_capacity).toBe(false);
+    expect(l.bookings.map((b: any) => [b.order_number, b.schedule_number, b.version_no])).toEqual([
+      ['PO-3', s2.number, 1],
+      ['PO-1', s1.number, 2],
+    ]);
+
+    // Released schedules leave nothing behind.
+    await deliver(
+      PLANNING_EVENTS.SCHEDULE_RELEASED,
+      s2.id,
+      {
+        schedule_id: s2.id,
+        schedule_number: s2.number,
+        site_id: plantA,
+        status: 'archived',
+        reason: null,
+        published_version_id: null,
+      },
+      '2026-12-10T12:00:00.000Z',
+    );
+    l = await load();
+    expect(l.bookings.map((b: any) => b.order_number)).toEqual(['PO-1']);
+    // An empty or reversed window is refused.
+    expect(
+      (
+        await client.get(
+          `/api/v1/workstations/${ws.id}/planning-load?from=${encodeURIComponent(T(2))}&to=${encodeURIComponent(T(1))}`,
+          A(),
+        )
+      ).status,
+    ).toBe(422);
   });
 });

@@ -1599,8 +1599,34 @@ export const WarehouseStateData = z.object({
 });
 export type WarehouseStateData = z.infer<typeof WarehouseStateData>;
 
+/**
+ * The unit catalog, published (compacted) so services that accept quantities in other units
+ * (product definition, procurement) convert exactly as inventory does (@mom/kernel `uom`).
+ */
+export const UomStateData = z.object({
+  uom_id: Uuid,
+  code: z.string(),
+  name: z.string(),
+  dimension: UomDimension,
+  decimals: z.number().int(),
+  status: InventoryCatalogStatus,
+});
+export type UomStateData = z.infer<typeof UomStateData>;
+/** `1 from_uom = factor × to_uom`, for one item or (item_id null) every item. */
+export const UomConversionStateData = z.object({
+  conversion_id: Uuid,
+  item_id: Uuid.nullable(),
+  from_uom: z.string(),
+  to_uom: z.string(),
+  factor: z.string(),
+  status: InventoryCatalogStatus,
+});
+export type UomConversionStateData = z.infer<typeof UomConversionStateData>;
+
 export const INVENTORY_EVENTS = {
   WAREHOUSE_STATE: 'mom.inventory.warehouse.state.v1',
+  UOM_STATE: 'mom.inventory.uom.state.v1',
+  UOM_CONVERSION_STATE: 'mom.inventory.uom_conversion.state.v1',
   ITEM_SETTINGS_UPDATED: 'mom.inventory.item.settings_updated.v1',
   STOCK_RECEIVED: 'mom.inventory.stock.received.v1',
   STOCK_ISSUED: 'mom.inventory.stock.issued.v1',
@@ -1635,6 +1661,8 @@ export const INVENTORY_EVENTS = {
 export const INVENTORY_TOPICS = {
   WAREHOUSE_EVENTS: 'mom.inventory.warehouse.events.v1',
   WAREHOUSE_STATE: 'mom.inventory.warehouse.state.v1',
+  UOM_STATE: 'mom.inventory.uom.state.v1',
+  UOM_CONVERSION_STATE: 'mom.inventory.uom_conversion.state.v1',
   ITEM_EVENTS: 'mom.inventory.item.events.v1',
   STOCK_EVENTS: 'mom.inventory.stock.events.v1',
   RESERVATION_EVENTS: 'mom.inventory.reservation.events.v1',

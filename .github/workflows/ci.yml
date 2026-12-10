@@ -29,6 +29,8 @@ jobs:
         run: pnpm typecheck
       - name: Unit tests
         run: pnpm test:unit
+      - name: Browser tests (web, stubbed API, Google Chrome)
+        run: pnpm test:browser
       - name: Build
         run: pnpm build
 
@@ -95,6 +97,8 @@ jobs:
             args: --build-arg SERVICE=quality .
           - name: procurement
             args: --build-arg SERVICE=procurement .
+          - name: planning
+            args: --build-arg SERVICE=planning .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

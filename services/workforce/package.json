@@ -8,6 +8,7 @@
     "./settings": "./src/settings.ts",
     "./migrations": "./src/migrations/index.ts",
     "./consumers": "./src/consumers.ts",
+    "./maintenance": "./src/application/maintenance.ts",
     "./tables": "./src/infrastructure/tables.ts"
   },
   "scripts": {

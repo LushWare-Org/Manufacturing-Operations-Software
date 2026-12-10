@@ -1,6 +1,6 @@
 /** One employee: profile, employment, qualifications, schedule, time and assignments (plan §6). */
 import { useState, type ReactNode } from 'react';
-import { useParams } from '@tanstack/react-router';
+import { useNavigate, useParams } from '@tanstack/react-router';
 import {
   Alert,
   Anchor,
@@ -39,6 +39,7 @@ import {
   useEmployeeAvailability,
   useEmployeeCertifications,
   useEmployeeHistory,
+  useEmployeePlanningLoad,
   useEmployeePrivate,
   useEmployeeSkills,
   useEmployeeTasks,
@@ -1787,7 +1788,96 @@ function TasksTab({
       <QueryState isLoading={tasks.isLoading} error={tasks.error}>
         <TaskTable rows={tasks.data ?? []} can={can} />
       </QueryState>
+      <PlanningBookings employee={e} />
     </Card>
+  );
+}
+
+/** Operations a published planning schedule booked the employee for (next 14 days). */
+function PlanningBookings({ employee: e }: { employee: Employee }) {
+  const navigate = useNavigate();
+  const load = useEmployeePlanningLoad(e.id);
+  const l = load.data;
+  return (
+    <Stack gap="xs" mt="lg">
+      <Group gap="xs">
+        <Text fw={600} size="sm">
+          Booked by planning
+        </Text>
+        {l && (
+          <Text size="xs" c="dimmed">
+            {Math.round(l.booked_minutes / 6) / 10} h in the next 14 days
+          </Text>
+        )}
+        {l?.has_clashes && <Badge color="orange">clashes</Badge>}
+      </Group>
+      <QueryState isLoading={load.isLoading} error={load.error}>
+        {l && l.bookings.length === 0 ? (
+          <Text size="sm" c="dimmed">
+            No published schedule books this employee.
+          </Text>
+        ) : (
+          <Table verticalSpacing={4}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Order · operation</Table.Th>
+                <Table.Th>Schedule</Table.Th>
+                <Table.Th>Skill</Table.Th>
+                <Table.Th>From</Table.Th>
+                <Table.Th>To</Table.Th>
+                <Table.Th>Clashes with</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {(l?.bookings ?? []).map((b) => (
+                <Table.Tr key={b.id} bg={b.clashes.length ? 'orange.0' : undefined}>
+                  <Table.Td>
+                    <Anchor
+                      size="sm"
+                      onClick={() =>
+                        void navigate({
+                          to: '/production-orders/$orderId',
+                          params: { orderId: b.production_order_id },
+                        })
+                      }
+                    >
+                      {b.order_number}
+                    </Anchor>{' '}
+                    · {b.operation_code ?? ''}
+                  </Table.Td>
+                  <Table.Td>
+                    <Anchor
+                      size="sm"
+                      onClick={() =>
+                        void navigate({
+                          to: '/planning/schedules/$scheduleId',
+                          params: { scheduleId: b.schedule_id },
+                        })
+                      }
+                    >
+                      {b.schedule_number} v{b.version_no}
+                    </Anchor>
+                  </Table.Td>
+                  <Table.Td>{b.skill_code ?? '–'}</Table.Td>
+                  <Table.Td>{dateTime(b.start_at)}</Table.Td>
+                  <Table.Td>{dateTime(b.end_at)}</Table.Td>
+                  <Table.Td>
+                    {b.clashes.length === 0
+                      ? '–'
+                      : b.clashes
+                          .map(
+                            (c) =>
+                              `${c.kind === 'absence' ? label(c.label) : `task (${label(c.label)})`} ${dateTime(c.start_at)} – ${dateTime(c.end_at)}`,
+                          )
+                          .join('; ')}
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        )}
+      </QueryState>
+    </Stack>
   );
 }
 

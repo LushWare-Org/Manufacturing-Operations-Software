@@ -1079,6 +1079,12 @@ export interface RequisitionLine {
   category: CodeName | null;
   quantity: string;
   uom: string;
+  /** The quantity in the item's base unit (`quantity × conversion_factor`). */
+  base_quantity: string;
+  /** The item's base unit; the line's own unit for free-text lines. */
+  base_uom: string;
+  /** 1 line unit = factor × base unit, fixed when the line was saved. */
+  conversion_factor: string;
   needed_by: string | null;
   preferred_supplier: CodeName | null;
   specification: string | null;
@@ -1706,6 +1712,12 @@ export interface PurchaseOrderLine {
   supplier_item_code: string | null;
   quantity: string;
   uom: string;
+  /** The quantity in the item's base unit (`quantity × conversion_factor`). */
+  base_quantity: string;
+  /** The item's base unit; the line's own unit for free-text lines. */
+  base_uom: string;
+  /** 1 line unit = factor × base unit, fixed when the line was saved. */
+  conversion_factor: string;
   unit_price: string;
   discount_percent: string;
   tax_code: CodeName | null;

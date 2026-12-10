@@ -106,6 +106,10 @@ import {
   touch,
   withConflicts,
   type SupplierRow,
+  baseQuantityOf,
+  lineUnit,
+  OWN_UNIT,
+  type LineUnit,
 } from './common';
 import { commandEnv, type Env } from './events';
 import {
@@ -188,6 +192,8 @@ export interface PoLineRow {
   supplier_item_code: string | null;
   quantity: string;
   uom: string;
+  base_uom: string | null;
+  conversion_factor: string;
   unit_price: string;
   discount_percent: string;
   tax_code_id: string | null;
@@ -220,7 +226,7 @@ const PO_COLS =
   created_at, updated_at`);
 const LINE_COLS =
   sql.raw(`id, site_id, purchase_order_id, line_no, item_id, description, category_id,
-  supplier_item_code, quantity::text, uom, unit_price::text, discount_percent::text, tax_code_id,
+  supplier_item_code, quantity::text, uom, base_uom, conversion_factor::text, unit_price::text, discount_percent::text, tax_code_id,
   tax_rate_percent::text, amount::text, tax_amount::text, requested_date::text, original_promised_date::text,
   confirmed_date::text, confirmed_quantity::text, received_quantity::text, accepted_quantity::text,
   rejected_quantity::text, cancelled_quantity::text, status, quotation_line_id, notes, version`);
@@ -446,6 +452,7 @@ export async function poLineViews(
       supplier_item_code: l.supplier_item_code,
       quantity: fmtNum(l.quantity),
       uom: l.uom,
+      ...baseQuantityOf(l),
       unit_price: fmtPrice(l.unit_price),
       discount_percent: D(l.discount_percent).toFixed(),
       tax_code: taxes(l.tax_code_id),
@@ -621,6 +628,8 @@ export interface PreparedPoLine {
   supplier_item_code: string | null;
   quantity: string;
   uom: string;
+  base_uom: string | null;
+  conversion_factor: string;
   unit_price: string;
   discount_percent: string;
   tax_code_id: string | null;
@@ -637,6 +646,7 @@ async function allocate(
   siteId: string,
   reqLineIds: readonly string[],
   quantity: Decimal,
+  uom: string,
   field: string,
   taken: Map<string, Decimal>,
 ) {
@@ -655,6 +665,13 @@ async function allocate(
       );
     const req = (await getRequisition(db, rl.requisition_id))!;
     assertOrderable(req);
+    if (rl.uom !== uom) {
+      throw invalid(
+        'UOM_MISMATCH',
+        `Line ${rl.line_no} of ${req.requisition_number} is requested in ${rl.uom}: order it in that unit`,
+        field,
+      );
+    }
     const open = requisitionLineOutstanding(rl).minus(taken.get(id) ?? ZERO);
     if (!open.greaterThan(0)) {
       throw conflict(
@@ -696,18 +713,18 @@ async function preparePoLines(
     let uom = l.uom ?? null;
     let category = l.category_id ?? null;
     let code = l.supplier_item_code ?? null;
+    let unit: LineUnit = OWN_UNIT;
+    // Ordering requisition lines: their unit, unless another is given.
+    if (!uom && l.requisition_line_ids.length > 0) {
+      uom = (await requisitionLinesById(db, [l.requisition_line_ids[0]!]))[0]?.uom ?? null;
+    }
     if (l.item_id) {
       const item = items.get(l.item_id);
       if (!item) throw invalid('ITEM_NOT_FOUND', 'Item not found', `${f}.item_id`);
       if (item.status !== 'active')
         throw invalid('ITEM_NOT_ACTIVE', `Item ${item.code} is ${item.status}`, `${f}.item_id`);
       uom = uom ?? item.base_uom;
-      if (uom !== item.base_uom)
-        throw invalid(
-          'UOM_MISMATCH',
-          `Item ${item.code} is ordered in ${item.base_uom}`,
-          `${f}.uom`,
-        );
+      unit = await lineUnit(db, item, uom, l.quantity, f);
       category = category ?? (await defaultCategory(db, item.item_type));
       if (!code)
         code = (await catalogEntry(db, supplierId, item.id, orderDay))?.supplier_item_code ?? null;
@@ -732,6 +749,7 @@ async function preparePoLines(
       supplier_item_code: code,
       quantity: l.quantity,
       uom: uom!,
+      ...unit,
       unit_price: l.unit_price,
       discount_percent: l.discount_percent,
       tax_code_id: l.tax_code_id ?? null,
@@ -744,6 +762,7 @@ async function preparePoLines(
         siteId,
         l.requisition_line_ids,
         D(l.quantity),
+        uom!,
         `${f}.requisition_line_ids`,
         taken,
       ),
@@ -783,10 +802,12 @@ async function writeLines(
     const a = lineAmounts(l);
     await env.tx.execute(sql`
       INSERT INTO procurement.purchase_order_line (id, tenant_id, site_id, purchase_order_id, line_no, item_id,
-        description, category_id, supplier_item_code, quantity, uom, unit_price, discount_percent, tax_code_id,
-        tax_rate_percent, amount, tax_amount, requested_date, status, quotation_line_id, notes, version)
+        description, category_id, supplier_item_code, quantity, uom, base_uom, conversion_factor, unit_price,
+        discount_percent, tax_code_id, tax_rate_percent, amount, tax_amount, requested_date, status,
+        quotation_line_id, notes, version)
       VALUES (${id}, ${env.tenantId}, ${p.site_id}, ${p.id}, ${startNo + i}, ${l.item_id}, ${l.description},
-        ${l.category_id}, ${l.supplier_item_code}, ${l.quantity}, ${l.uom}, ${l.unit_price}, ${l.discount_percent},
+        ${l.category_id}, ${l.supplier_item_code}, ${l.quantity}, ${l.uom}, ${l.base_uom},
+        ${l.conversion_factor}, ${l.unit_price}, ${l.discount_percent},
         ${l.tax_code_id}, ${l.tax_rate_percent}, ${a.net.toFixed(2)}, ${a.tax.toFixed(2)},
         ${l.requested_date ?? p.expected_delivery_date}, 'open', ${l.quotation_line_id}, ${l.notes}, 1)`);
     for (const k of l.links) {

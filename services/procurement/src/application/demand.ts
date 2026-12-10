@@ -33,6 +33,8 @@ import {
   requireActiveSite,
   requireDepartment,
   employeeOfUser,
+  lineUnit,
+  OWN_UNIT,
 } from './common';
 import { commandEnv, type Env } from './events';
 import { insertRequisition, type PreparedLine } from './requisitions';
@@ -292,6 +294,9 @@ async function convert(
       category_id: await defaultCategory(env.tx, item?.item_type ?? null),
       quantity: D(s.quantity).toFixed(),
       uom: s.uom,
+      ...(item
+        ? await lineUnit(env.tx, item, s.uom, D(s.quantity).toFixed(), 'signal_ids')
+        : OWN_UNIT),
       needed_by: dayOrNull(s.needed_by),
       preferred_supplier_id: null,
       specification: null,

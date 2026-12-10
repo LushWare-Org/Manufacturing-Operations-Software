@@ -10,6 +10,10 @@
  *   mom.product_definition.routing.state.v1  → production.routing_ref (full revision content)
  *   mom.resources.work_center.state.v1       → production.work_center_ref
  *   mom.resources.workstation.state.v1       → production.workstation_ref
+ * Consumed (planning, consumer production.planning):
+ *   mom.planning.schedule.published.v1       → schedule_* columns of orders and operations
+ *                                              (production's own planned dates stay untouched)
+ *   mom.planning.schedule.released.v1        → those columns cleared (archived / cancelled)
  */
 import {
   BomStateData,
@@ -18,6 +22,8 @@ import {
   MANUFACTURING_DEFINITION_TOPICS,
   ORGANIZATION_EVENTS,
   ORGANIZATION_TOPICS,
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
   PRODUCT_DEFINITION_EVENTS,
   PRODUCT_DEFINITION_TOPICS,
   RESOURCES_EVENTS,
@@ -32,7 +38,9 @@ import {
   referenceHandler,
   type Database,
   type EventConsumerOptions,
+  type EventHandler,
 } from '@mom/service-kit';
+import { applyPublishedSchedule, releaseSchedule } from './application/planning-schedule';
 import {
   bomRefTable,
   itemRefTable,
@@ -43,6 +51,16 @@ import {
 } from './infrastructure/tables';
 
 export const REFERENCE_DATA_CONSUMER = 'production.reference-data';
+export const PLANNING_CONSUMER = 'production.planning';
+
+export const schedulePublishedHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    applyPublishedSchedule(event, tx, db);
+export const scheduleReleasedHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    releaseSchedule(event, tx, db);
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -140,6 +158,17 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
         RESOURCES_TOPICS.WORKSTATION_STATE,
         RESOURCES_EVENTS.WORKSTATION_STATE,
         workstationRefHandler,
+      ),
+    new EventConsumer(db, PLANNING_CONSUMER, options)
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_PUBLISHED,
+        schedulePublishedHandler(db),
+      )
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_RELEASED,
+        scheduleReleasedHandler(db),
       ),
   ];
 }

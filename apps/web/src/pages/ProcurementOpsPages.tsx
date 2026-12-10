@@ -85,7 +85,7 @@ import {
   useTerms,
   useApprovalRuleResolve,
 } from '../api/procurement';
-import { LocationPicker } from '../components/InventoryParts';
+import { BaseHint, LocationPicker } from '../components/InventoryParts';
 import { DepartmentPicker } from '../components/MachineForms';
 import { EmployeePicker } from '../components/WorkforceParts';
 import { ItemPicker, PlantPicker } from '../components/Pickers';
@@ -2076,7 +2076,10 @@ export function PurchaseOrderDetailPage() {
                             </Text>
                           )}
                         </Table.Td>
-                        <Table.Td ta="right">{q(l.quantity, l.uom)}</Table.Td>
+                        <Table.Td ta="right">
+                          {q(l.quantity, l.uom)}
+                          <BaseHint line={l} />
+                        </Table.Td>
                         <Table.Td ta="right">
                           {money(l.unit_price, o.currency_code)}
                           {Number(l.discount_percent) > 0 && (

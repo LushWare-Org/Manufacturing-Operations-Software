@@ -612,6 +612,7 @@ the approval or read permission.
 | `site_ref` | `mom.organization.site.state.v1` | code, name, time_zone, status |
 | `department_ref` | `mom.organization.department.state.v1` | code, name, site_id, status |
 | `item_ref` | `mom.product_definition.item.state.v1` | code, name, item_type, base_uom, tracking, procurement, status |
+| `uom_conversion_ref` | `mom.inventory.uom_conversion.state.v1` | item_id (NULL = global), from_uom, to_uom, factor, status (§12.5) |
 | `employee_ref` | `mom.workforce.employee.state.v1` | employee_number, display_name, employment_status, primary_site_id, site_ids, user_id, department_id |
 
 ### 5.4 Configuration
@@ -648,7 +649,7 @@ the approval or read permission.
 |---|---|---|
 | `demand_signal` | id, site_id, source_type (`inventory_reorder, production_shortage, maintenance_shortage, other_shortage`), source_key, item_id, quantity, uom, needed_by, reference_type, reference_id, reference_number, status (`open, converted, dismissed`), requisition_id, requisition_line_id, data jsonb, occurrences, first_seen_at, last_seen_at, resolved_at, resolved_by, version | **`uq (tenant_id, source_key)`**; **partial `uq (tenant_id, site_id, item_id) WHERE status = 'open' AND source_type = 'inventory_reorder'`** |
 | `requisition` | id, site_id, requisition_number, title, requisition_type, priority, status (9), source_type, source_reference, department_id, requester_employee_id, requested_by, needed_by, justification, emergency_justification, currency_code, estimated_total, estimated_total_base, approval_request_id, submitted_at, approved_at, approved_by, rejection_reason, return_reason, cancel_reason, closed_at, close_reason, attributes, version, audit | `uq (tenant_id, requisition_number)`; `ck emergency ⇒ emergency_justification`; `ix (tenant_id, site_id, status)` |
-| `requisition_line` | id, site_id, requisition_id, line_no, item_id, description, category_id, quantity, uom, needed_by, preferred_supplier_id, specification, estimated_unit_price, currency_code, estimated_amount, ordered_quantity, status (`open, partially_ordered, ordered, cancelled, closed`), source_type, source_reference_id, source_reference_number, demand_signal_id, notes, version | `uq (requisition_id, line_no)`; `ck quantity > 0`, `ck ordered_quantity ≥ 0`, `ck item_id or description`; `ix (item_id)` |
+| `requisition_line` | id, site_id, requisition_id, line_no, item_id, description, category_id, quantity, uom, base_uom, conversion_factor, needed_by, preferred_supplier_id, specification, estimated_unit_price, currency_code, estimated_amount, ordered_quantity, status (`open, partially_ordered, ordered, cancelled, closed`), source_type, source_reference_id, source_reference_number, demand_signal_id, notes, version | `uq (requisition_id, line_no)`; `ck quantity > 0`, `ck ordered_quantity ≥ 0`, `ck item_id or description`; `ix (item_id)` |
 | `rfq` | id, site_id, rfq_number, title, status (`draft, sent, closed, awarded, cancelled`), requisition_id, currency_code, response_due_at, delivery_site_note, terms, notes, sent_at, closed_at, awarded_at, cancel_reason, version, audit | `uq (tenant_id, rfq_number)` |
 | `rfq_line` | id, site_id, rfq_id, line_no, requisition_line_id, item_id, description, quantity, uom, needed_by, specification | `uq (rfq_id, line_no)`; `ck quantity > 0` |
 | `rfq_supplier` | id, site_id, rfq_id, supplier_id, contact_id, status (`invited, sent, responded, declined, no_response`), invited_at, sent_at, responded_at, decline_reason, external_reference | **`uq (rfq_id, supplier_id)`** |
@@ -671,7 +672,7 @@ the approval or read permission.
 | Table | Columns | Constraints / rules |
 |---|---|---|
 | `purchase_order` | id, site_id, po_number, revision_no, status (12), supplier_id, supplier_code, supplier_name, procurement_type, is_emergency, buyer_user_id, department_id, order_date, expected_delivery_date, currency_code, exchange_rate, payment_term_id, payment_terms_text, delivery_term_id, delivery_terms_text, incoterm_place, delivery_address jsonb, billing_address jsonb, terms_text, notes, source_type, sourcing_decision_id, sourcing_exception, sourcing_justification, subtotal, discount_total, tax_total, charges_total, total, total_base, approval_request_id, approved_at, approved_by, issued_at, issued_by, acknowledged_at, confirmed_at, closed_at, closed_by, close_reason, cancel_reason, hold_reason, status_before_hold, reissue_required, amendment_pending, attributes, version, audit | `uq (tenant_id, po_number)`; `ck exchange_rate > 0`; `ix (tenant_id, site_id, status)`, `ix (supplier_id, order_date)` |
-| `purchase_order_line` | id, site_id, purchase_order_id, line_no, item_id, description, category_id, supplier_item_code, quantity, uom, unit_price, discount_percent, tax_code_id, tax_rate_percent, amount, tax_amount, requested_date, original_promised_date, confirmed_date, confirmed_quantity, received_quantity, accepted_quantity, rejected_quantity, cancelled_quantity, status, quotation_line_id, notes, version | `uq (purchase_order_id, line_no)`; `ck quantity > 0`; **`ck cancelled + accepted ≤ quantity + over-delivery`** is a command rule (tolerance); `ck received = accepted + rejected`; `ix (item_id)` |
+| `purchase_order_line` | id, site_id, purchase_order_id, line_no, item_id, description, category_id, supplier_item_code, quantity, uom, base_uom, conversion_factor, unit_price, discount_percent, tax_code_id, tax_rate_percent, amount, tax_amount, requested_date, original_promised_date, confirmed_date, confirmed_quantity, received_quantity, accepted_quantity, rejected_quantity, cancelled_quantity, status, quotation_line_id, notes, version | `uq (purchase_order_id, line_no)`; `ck quantity > 0`; **`ck cancelled + accepted ≤ quantity + over-delivery`** is a command rule (tolerance); `ck received = accepted + rejected`; `ix (item_id)` |
 | `po_line_requisition` | id, site_id, po_line_id, requisition_line_id, quantity, created_at | `uq (po_line_id, requisition_line_id)`; `ck quantity ≥ 0` |
 | `purchase_order_charge` | id, site_id, purchase_order_id, charge_type, description, amount | `ck amount ≥ 0` |
 | `purchase_order_revision` | id, site_id, purchase_order_id, revision_no, kind (`issue, amendment`), status (`pending_approval, applied, rejected, cancelled`), reason, changes jsonb, snapshot jsonb, is_material, total_before, total_after, approval_request_id, created_by, created_at, applied_at | `uq (purchase_order_id, revision_no, kind)`; partial `uq (purchase_order_id) WHERE status = 'pending_approval'` |
@@ -1085,3 +1086,32 @@ reversal); organization RBAC test; e2e shared database.
 - M11 items (supplier portal, invoices and three-way match, contracts and blanket orders,
   notifications, supplier projections in inventory and quality, e-mailed RFQs and POs, AI sourcing
   recommendations) remain open.
+
+### 12.5 Purchase units (added 2026-12-10)
+
+Requisition and order lines for catalog items were refused unless they used the item's base unit
+(`UOM_MISMATCH` "Item BOLT is ordered in EA"). They may now use any unit inventory can convert.
+
+- **Projection.** Consumer `procurement.units` projects `mom.inventory.uom_conversion.state.v1`
+  into `uom_conversion_ref` (migration `0003_unit_conversions`). The lookup and precision rule is
+  the shared one in `@mom/kernel` (`uom.ts`), the same as inventory and product definition use.
+- **Fixed when saved.** Requisition and order lines store `base_uom` and `conversion_factor`
+  (`numeric(24,12)`, default 1; NULL `base_uom` = the line's own unit, as for free-text lines and
+  every line saved before). Views add `base_quantity`, `base_uom` and `conversion_factor`, and the
+  requisition and order screens show "= 120 EA" under a line in another unit.
+- **Refusals.** No conversion → `UOM_MISMATCH` ("No conversion from PAL to BOLT's base unit EA:
+  define one in Inventory → Settings → Conversions"); a base quantity needing more than six
+  decimals → `QUANTITY_PRECISION`. An order line linked to requisition lines takes their unit when
+  none is given; a different unit is refused (`UOM_MISMATCH` "requested in BOX: order it in that
+  unit"), because allocation compares quantities in the requisition line's unit.
+- **Planning and inventory.** The supply feed to planning sends outstanding quantities in the base
+  unit (`outstanding × factor`, `uom` = base unit), so planning nets them unchanged. Receipts are
+  still posted in the order unit; inventory converts quantity and unit cost itself with its own
+  current conversion. Demand signals converted to requisitions keep their unit, with its factor.
+- **Tests.** `procurement.int.test.ts` "purchase units": a unit with no conversion is refused; 10
+  BOX of bolts (1 BOX = 12 EA) are requested and ordered as 120 EA in base units; the supply feed
+  publishes 120 EA, the posting instruction for a 2-box receipt carries 2 BOX, and after
+  inventory's answer the feed publishes 96 EA. Procurement integration: 20 tests pass.
+- **Limits.** Prices, price history and supplier catalog entries stay per order unit (prices in
+  different units of one item are not compared). If inventory changes a factor between ordering
+  and receiving, inventory posts with the new factor while the order keeps the old one.

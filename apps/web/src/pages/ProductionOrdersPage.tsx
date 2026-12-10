@@ -246,6 +246,11 @@ export function ProductionOrdersPage() {
                             late
                           </Badge>
                         )}
+                        {o.is_behind_schedule && (
+                          <Badge color="orange" size="xs">
+                            behind schedule
+                          </Badge>
+                        )}
                       </Group>
                     </Table.Td>
                     <Table.Td>

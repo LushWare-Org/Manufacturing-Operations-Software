@@ -1,0 +1,304 @@
+{
+  "ids": {
+    "routingId": "01a25d66-ea09-74cd-88ae-612862388539",
+    "bomId": "01a25d66-eae4-71bf-9e0f-8677bcbeb76d",
+    "bodyId": "01a25d66-e933-7422-99ed-702c768176ae",
+    "plateId": "01a25d66-e9ad-7706-b2ba-6f074aa87836",
+    "plateBId": "01a25d66-e9c7-748e-b3f5-4fe5085a79e1",
+    "lineId": "01a25d66-eae4-71bf-9e0f-8b25d93dc79c",
+    "cut": "01a25d66-ea09-74cd-88ae-67188bc25553",
+    "weld": "01a25d66-ea0a-7155-a779-0886bad1edd0",
+    "paint": "01a25d66-ea0a-7155-a779-0f0e86804ded",
+    "final": "01a25d66-ea0a-7155-a779-12d5446e5bc4"
+  },
+  "responses": {
+    "/routings/{routingId}": {
+      "status": 200,
+      "body": {
+        "id": "01a25d66-ea09-74cd-88ae-612862388539",
+        "item": {
+          "id": "01a25d66-e933-7422-99ed-702c768176ae",
+          "code": "BODY",
+          "name": "BODY",
+          "base_uom": "EA",
+          "item_type": "finished"
+        },
+        "site_id": null,
+        "routing_number": "RT-BODY",
+        "revision": 1,
+        "name": "Body",
+        "description": null,
+        "sequencing": "network",
+        "status": "draft",
+        "effective_from": null,
+        "effective_to": null,
+        "approved_at": null,
+        "approved_by": null,
+        "activated_at": null,
+        "operation_count": 4,
+        "operations": [
+          {
+            "id": "01a25d66-ea09-74cd-88ae-67188bc25553",
+            "operation_code": "CUT",
+            "sequence": 10,
+            "name": "Cut",
+            "description": null,
+            "instructions": null,
+            "work_center": {
+              "id": "01a25d66-e9d3-7113-9d59-2ca0ead06bcb",
+              "code": "MACH",
+              "name": "MACH",
+              "status": "active"
+            },
+            "workstation": null,
+            "setup_minutes": "0",
+            "run_minutes_per_unit": "0",
+            "is_mandatory": true,
+            "document_id": null,
+            "predecessor_ids": []
+          },
+          {
+            "id": "01a25d66-ea0a-7155-a779-0886bad1edd0",
+            "operation_code": "WELD",
+            "sequence": 20,
+            "name": "Weld",
+            "description": null,
+            "instructions": null,
+            "work_center": {
+              "id": "01a25d66-e9d3-7113-9d59-2ca0ead06bcb",
+              "code": "MACH",
+              "name": "MACH",
+              "status": "active"
+            },
+            "workstation": null,
+            "setup_minutes": "0",
+            "run_minutes_per_unit": "0",
+            "is_mandatory": true,
+            "document_id": null,
+            "predecessor_ids": [
+              "01a25d66-ea09-74cd-88ae-67188bc25553"
+            ]
+          },
+          {
+            "id": "01a25d66-ea0a-7155-a779-0f0e86804ded",
+            "operation_code": "PAINT",
+            "sequence": 30,
+            "name": "Paint",
+            "description": null,
+            "instructions": null,
+            "work_center": {
+              "id": "01a25d66-e9d3-7113-9d59-32d0b04e16b3",
+              "code": "ASSY",
+              "name": "ASSY",
+              "status": "active"
+            },
+            "workstation": null,
+            "setup_minutes": "0",
+            "run_minutes_per_unit": "0",
+            "is_mandatory": true,
+            "document_id": null,
+            "predecessor_ids": [
+              "01a25d66-ea09-74cd-88ae-67188bc25553"
+            ]
+          },
+          {
+            "id": "01a25d66-ea0a-7155-a779-12d5446e5bc4",
+            "operation_code": "FINAL",
+            "sequence": 40,
+            "name": "Final",
+            "description": null,
+            "instructions": null,
+            "work_center": {
+              "id": "01a25d66-e9d3-7113-9d59-32d0b04e16b3",
+              "code": "ASSY",
+              "name": "ASSY",
+              "status": "active"
+            },
+            "workstation": null,
+            "setup_minutes": "0",
+            "run_minutes_per_unit": "0",
+            "is_mandatory": true,
+            "document_id": null,
+            "predecessor_ids": [
+              "01a25d66-ea0a-7155-a779-0886bad1edd0",
+              "01a25d66-ea0a-7155-a779-0f0e86804ded"
+            ]
+          }
+        ],
+        "allowed_actions": [
+          "archive",
+          "submit"
+        ],
+        "version": 2,
+        "created_at": "2026-12-10T00:42:35.396Z",
+        "updated_at": "2026-12-10T00:42:35.502Z",
+        "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+      }
+    },
+    "/routings/{routingId}/revisions": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25d66-ea09-74cd-88ae-612862388539",
+          "item": {
+            "id": "01a25d66-e933-7422-99ed-702c768176ae",
+            "code": "BODY",
+            "name": "BODY",
+            "base_uom": "EA",
+            "item_type": "finished"
+          },
+          "site_id": null,
+          "routing_number": "RT-BODY",
+          "revision": 1,
+          "name": "Body",
+          "description": null,
+          "sequencing": "network",
+          "status": "draft",
+          "effective_from": null,
+          "effective_to": null,
+          "approved_at": null,
+          "approved_by": null,
+          "activated_at": null,
+          "operation_count": 4,
+          "allowed_actions": [
+            "archive",
+            "submit"
+          ],
+          "version": 2,
+          "created_at": "2026-12-10T00:42:35.396Z",
+          "updated_at": "2026-12-10T00:42:35.502Z",
+          "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+        }
+      ]
+    },
+    "/routings/{routingId}/validate": {
+      "status": 200,
+      "body": {
+        "valid": true,
+        "problems": []
+      }
+    },
+    "/boms/{bomId}": {
+      "status": 200,
+      "body": {
+        "id": "01a25d66-eae4-71bf-9e0f-8677bcbeb76d",
+        "item": {
+          "id": "01a25d66-e933-7422-99ed-702c768176ae",
+          "code": "BODY",
+          "name": "BODY",
+          "base_uom": "EA",
+          "item_type": "finished"
+        },
+        "site_id": null,
+        "bom_number": "BOM-BODY",
+        "revision": 1,
+        "name": "Body",
+        "description": null,
+        "bom_type": "production",
+        "base_quantity": "1",
+        "status": "draft",
+        "effective_from": null,
+        "effective_to": null,
+        "approved_at": null,
+        "approved_by": null,
+        "activated_at": null,
+        "line_count": 1,
+        "lines": [
+          {
+            "id": "01a25d66-eae4-71bf-9e0f-8b25d93dc79c",
+            "line_no": 10,
+            "component": {
+              "id": "01a25d66-e9ad-7706-b2ba-6f074aa87836",
+              "code": "PLATE",
+              "name": "PLATE",
+              "base_uom": "EA",
+              "item_type": "raw"
+            },
+            "quantity": "2",
+            "uom": "EA",
+            "base_quantity": "2",
+            "base_uom": "EA",
+            "conversion_factor": "1",
+            "scrap_percentage": "0",
+            "is_optional": false,
+            "consume_at_operation": null,
+            "issue_method": "manual",
+            "notes": null,
+            "has_bom": false,
+            "alternatives": [
+              {
+                "id": "01a25d66-eae4-71bf-9e0f-8c1828972db0",
+                "item": {
+                  "id": "01a25d66-e9c7-748e-b3f5-4fe5085a79e1",
+                  "code": "PLATE-B",
+                  "name": "PLATE-B",
+                  "base_uom": "EA",
+                  "item_type": "raw"
+                },
+                "quantity": "2",
+                "uom": "EA",
+                "base_quantity": "2",
+                "base_uom": "EA",
+                "conversion_factor": "1",
+                "priority": 1,
+                "notes": "Only when PLATE is short"
+              }
+            ]
+          }
+        ],
+        "allowed_actions": [
+          "archive",
+          "submit"
+        ],
+        "version": 1,
+        "created_at": "2026-12-10T00:42:35.614Z",
+        "updated_at": "2026-12-10T00:42:35.614Z",
+        "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+      }
+    },
+    "/boms/{bomId}/revisions": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25d66-eae4-71bf-9e0f-8677bcbeb76d",
+          "item": {
+            "id": "01a25d66-e933-7422-99ed-702c768176ae",
+            "code": "BODY",
+            "name": "BODY",
+            "base_uom": "EA",
+            "item_type": "finished"
+          },
+          "site_id": null,
+          "bom_number": "BOM-BODY",
+          "revision": 1,
+          "name": "Body",
+          "description": null,
+          "bom_type": "production",
+          "base_quantity": "1",
+          "status": "draft",
+          "effective_from": null,
+          "effective_to": null,
+          "approved_at": null,
+          "approved_by": null,
+          "activated_at": null,
+          "line_count": 1,
+          "allowed_actions": [
+            "archive",
+            "submit"
+          ],
+          "version": 1,
+          "created_at": "2026-12-10T00:42:35.614Z",
+          "updated_at": "2026-12-10T00:42:35.614Z",
+          "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+        }
+      ]
+    },
+    "/boms/{bomId}/validate": {
+      "status": 200,
+      "body": {
+        "valid": true,
+        "problems": []
+      }
+    }
+  }
+}

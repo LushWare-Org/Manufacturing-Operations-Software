@@ -75,6 +75,7 @@ import {
 } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
+import { RoutingFlow, flowPredecessors } from '../components/RoutingFlow';
 import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { formatOptionalDateTime, qty } from '../lib/labels';
 
@@ -556,7 +557,7 @@ interface AlternativeRow {
   label: string | null;
   quantity: number | string;
   priority: number | string;
-  /** Kept as stored: the editor does not change an alternative's unit or notes. */
+  /** Empty: the component's base unit; another unit needs a conversion in Inventory. */
   uom: string | null;
   notes: string | null;
 }
@@ -579,8 +580,8 @@ const alternativesBody = (rows: AlternativeRow[]) =>
       item_id: r.itemId ?? '',
       quantity: String(r.quantity || 0),
       priority: Number(r.priority) || 1,
-      uom: r.uom,
-      notes: r.notes,
+      uom: r.uom?.trim().toUpperCase() || null,
+      notes: r.notes?.trim() || null,
     }));
 
 /** Substitute components: used instead of the line's component, lowest priority number first. */
@@ -629,41 +630,61 @@ function AlternativesEditor({
         </Text>
       )}
       {rows.map((r) => (
-        <Group key={r.key} gap="xs" align="flex-end" wrap="nowrap">
-          {r.label ? (
-            <TextInput label="Component" value={r.label} disabled style={{ flex: 1 }} />
-          ) : (
-            <ItemPicker
-              label="Component"
-              value={r.itemId}
-              onChange={(v) => set(r.key, { itemId: v })}
-              style={{ flex: 1 }}
+        <Stack key={r.key} gap={4}>
+          <Group gap="xs" align="flex-end" wrap="nowrap">
+            {r.label ? (
+              <TextInput label="Component" value={r.label} disabled style={{ flex: 1 }} />
+            ) : (
+              <ItemPicker
+                label="Component"
+                value={r.itemId}
+                onChange={(v) => set(r.key, { itemId: v })}
+                style={{ flex: 1 }}
+              />
+            )}
+            <NumberInput
+              label="Quantity"
+              min={0}
+              w={110}
+              value={r.quantity}
+              onChange={(v) => set(r.key, { quantity: v })}
             />
-          )}
-          <NumberInput
-            label="Quantity"
-            min={0}
-            w={110}
-            value={r.quantity}
-            onChange={(v) => set(r.key, { quantity: v })}
-          />
-          <NumberInput
-            label="Priority"
-            min={1}
-            max={99}
-            allowDecimal={false}
-            w={90}
-            value={r.priority}
-            onChange={(v) => set(r.key, { priority: v })}
-          />
-          <Button
-            variant="subtle"
-            color="red"
-            onClick={() => onChange(rows.filter((x) => x.key !== r.key))}
-          >
-            Remove
-          </Button>
-        </Group>
+            <NumberInput
+              label="Priority"
+              min={1}
+              max={99}
+              allowDecimal={false}
+              w={90}
+              value={r.priority}
+              onChange={(v) => set(r.key, { priority: v })}
+            />
+            <Button
+              variant="subtle"
+              color="red"
+              onClick={() => onChange(rows.filter((x) => x.key !== r.key))}
+            >
+              Remove
+            </Button>
+          </Group>
+          <Group gap="xs" wrap="nowrap">
+            <TextInput
+              aria-label="Alternative unit"
+              placeholder="Unit (base unit)"
+              maxLength={10}
+              w={140}
+              value={r.uom ?? ''}
+              onChange={(e) => set(r.key, { uom: e.currentTarget.value || null })}
+            />
+            <TextInput
+              aria-label="Alternative notes"
+              placeholder="Notes, e.g. when to use it"
+              maxLength={1000}
+              style={{ flex: 1 }}
+              value={r.notes ?? ''}
+              onChange={(e) => set(r.key, { notes: e.currentTarget.value || null })}
+            />
+          </Group>
+        </Stack>
       ))}
       {error && (
         <Text size="xs" c="red">
@@ -693,6 +714,8 @@ function LineModal({
   const [scrap, setScrap] = useState<number | string>(
     existing ? Number(existing.scrap_percentage) : 0,
   );
+  /** Empty: the component's base unit. */
+  const [uom, setUom] = useState(existing?.uom ?? '');
   const [operation, setOperation] = useState(existing?.consume_at_operation ?? '');
   const [backflush, setBackflush] = useState(existing?.issue_method === 'backflush');
   const [optional, setOptional] = useState(existing?.is_optional ?? false);
@@ -705,6 +728,8 @@ function LineModal({
         const changes: UpdateBomLineBody = {};
         if (Number(lineNo) && Number(lineNo) !== existing.line_no) changes.line_no = Number(lineNo);
         if (Number(quantity) !== Number(existing.quantity)) changes.quantity = String(quantity);
+        const unit = uom.trim().toUpperCase() || existing.base_uom || existing.uom;
+        if (unit !== existing.uom) changes.uom = unit;
         if (Number(scrap || 0) !== Number(existing.scrap_percentage))
           changes.scrap_percentage = String(scrap || 0);
         if ((operation.trim() || null) !== existing.consume_at_operation)
@@ -716,6 +741,14 @@ function LineModal({
         const alts = alternativesBody(alternatives);
         const before = alternativesBody(toAlternativeRows(existing));
         if (JSON.stringify(alts) !== JSON.stringify(before)) changes.alternatives = alts;
+        // Saving a converted line unchanged takes inventory's current conversion factor.
+        if (
+          !Object.keys(changes).length &&
+          existing.base_uom &&
+          existing.uom !== existing.base_uom
+        ) {
+          changes.quantity = existing.quantity;
+        }
         if (Object.keys(changes).length) {
           await line.mutateAsync({ bom, updateLineId: existing.id, changes });
         }
@@ -727,6 +760,7 @@ function LineModal({
             component_item_id: itemId ?? '',
             line_no: Number(lineNo) || null,
             quantity: String(quantity),
+            uom: uom.trim().toUpperCase() || null,
             scrap_percentage: String(scrap || 0),
             consume_at_operation: operation.trim() || null,
             issue_method: backflush ? 'backflush' : 'manual',
@@ -744,6 +778,7 @@ function LineModal({
           'component_item_id',
           'line_no',
           'quantity',
+          'uom',
           'scrap_percentage',
           'consume_at_operation',
           'notes',
@@ -775,7 +810,7 @@ function LineModal({
             error={errors.component_item_id}
           />
         )}
-        <SimpleGrid cols={3}>
+        <SimpleGrid cols={4}>
           <NumberInput
             label="Line"
             placeholder="next"
@@ -792,6 +827,19 @@ function LineModal({
             value={quantity}
             onChange={setQuantity}
             error={errors.quantity}
+          />
+          <TextInput
+            label="Unit"
+            placeholder={existing?.base_uom ?? 'base unit'}
+            description={
+              existing?.base_uom && existing.uom !== existing.base_uom
+                ? `= ${qty(existing.base_quantity)} ${existing.base_uom}`
+                : undefined
+            }
+            maxLength={10}
+            value={uom}
+            onChange={(e) => setUom(e.currentTarget.value)}
+            error={errors.uom}
           />
           <NumberInput
             label="Scrap %"
@@ -1149,6 +1197,11 @@ export function BomDetailPage() {
                         </Table.Td>
                         <Table.Td ta="right">
                           {qty(l.quantity)} {l.uom}
+                          {l.base_uom && l.uom !== l.base_uom && (
+                            <Text size="xs" c="dimmed">
+                              = {qty(l.base_quantity)} {l.base_uom}
+                            </Text>
+                          )}
                         </Table.Td>
                         <Table.Td ta="right">{qty(l.scrap_percentage)}</Table.Td>
                         <Table.Td>{l.consume_at_operation ?? '–'}</Table.Td>
@@ -1159,6 +1212,15 @@ export function BomDetailPage() {
                             : l.alternatives.map((a) => (
                                 <Text key={a.id} size="sm">
                                   {a.priority}. {a.item.code} × {qty(a.quantity)} {a.uom}
+                                  {a.base_uom &&
+                                    a.uom !== a.base_uom &&
+                                    ` (= ${qty(a.base_quantity)} ${a.base_uom})`}
+                                  {a.notes && (
+                                    <Text span size="xs" c="dimmed">
+                                      {' '}
+                                      · {a.notes}
+                                    </Text>
+                                  )}
                                 </Text>
                               ))}
                         </Table.Td>
@@ -1431,6 +1493,15 @@ function DependenciesModal({ routing, onClose }: { routing: Routing; onClose: ()
     Object.fromEntries(operations.map((o) => [o.id, o.predecessor_ids])),
   );
   const [error, setError] = useState<string | null>(null);
+  // Diagram edit: an arrow from → to adds `from` to `to`'s predecessors, or removes it.
+  const toggle = (from: string, to: string) =>
+    setPredecessors((prev) => {
+      const list = prev[to] ?? [];
+      return {
+        ...prev,
+        [to]: list.includes(from) ? list.filter((p) => p !== from) : [...list, from],
+      };
+    });
   const submit = async () => {
     setError(null);
     try {
@@ -1449,12 +1520,13 @@ function DependenciesModal({ routing, onClose }: { routing: Routing; onClose: ()
     }
   };
   return (
-    <Modal opened onClose={onClose} title="Operation dependencies" centered size="lg">
+    <Modal opened onClose={onClose} title="Operation dependencies" centered size="xl">
       <Stack>
         <Text size="sm" c="dimmed">
           An operation can start once all of its predecessors have produced output. Operations
           without predecessors start first; operations may run in parallel.
         </Text>
+        <RoutingFlow operations={operations} predecessors={predecessors} onToggle={toggle} />
         {operations.map((o) => (
           <MultiSelect
             key={o.id}
@@ -1580,6 +1652,7 @@ export function RoutingDetailPage() {
           <Tabs defaultValue="operations" keepMounted={false}>
             <Tabs.List>
               <Tabs.Tab value="operations">Operations ({r.operation_count})</Tabs.Tab>
+              <Tabs.Tab value="flow">Flow</Tabs.Tab>
               <Tabs.Tab value="revisions">Revisions</Tabs.Tab>
               <Tabs.Tab value="history">History</Tabs.Tab>
             </Tabs.List>
@@ -1672,6 +1745,20 @@ export function RoutingDetailPage() {
                     ))}
                   </Table.Tbody>
                 </Table>
+              </Stack>
+            </Tabs.Panel>
+            <Tabs.Panel value="flow" pt="md">
+              <Stack gap="xs">
+                <Text size="xs" c="dimmed">
+                  {r.sequencing === 'network'
+                    ? 'Each arrow runs from an operation to one that waits for it; operations in the same column may run in parallel.'
+                    : 'Sequential: each operation follows the previous one by sequence.'}{' '}
+                  Dashed: optional.
+                </Text>
+                <RoutingFlow
+                  operations={r.operations ?? []}
+                  predecessors={flowPredecessors(r.operations ?? [], r.sequencing)}
+                />
               </Stack>
             </Tabs.Panel>
             <Tabs.Panel value="revisions" pt="md">

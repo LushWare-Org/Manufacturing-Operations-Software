@@ -5,15 +5,21 @@
  * Consumed:  mom.organization.site.state.v1       → product_definition.site_ref
  *            mom.resources.work_center.state.v1    → product_definition.work_center_ref
  *            mom.resources.workstation.state.v1    → product_definition.workstation_ref
+ *            mom.inventory.uom.state.v1            → product_definition.uom_ref
+ *            mom.inventory.uom_conversion.state.v1 → product_definition.uom_conversion_ref
  *
  *   pnpm --filter @mom/product-definition-service consumers
  */
 import {
+  INVENTORY_EVENTS,
+  INVENTORY_TOPICS,
   ORGANIZATION_EVENTS,
   ORGANIZATION_TOPICS,
   RESOURCES_EVENTS,
   RESOURCES_TOPICS,
   SiteStateData,
+  UomConversionStateData,
+  UomStateData,
   WorkCenterStateData,
   WorkstationStateData,
 } from '@mom/contracts';
@@ -23,9 +29,39 @@ import {
   type Database,
   type EventConsumerOptions,
 } from '@mom/service-kit';
-import { siteRefTable, workCenterRefTable, workstationRefTable } from './infrastructure/tables';
+import {
+  siteRefTable,
+  uomConversionRefTable,
+  uomRefTable,
+  workCenterRefTable,
+  workstationRefTable,
+} from './infrastructure/tables';
 
 export const REFERENCE_DATA_CONSUMER = 'product-definition.reference-data';
+/** Inventory's unit catalog: BOM lines in another unit convert with it. */
+export const UNITS_CONSUMER = 'product-definition.units';
+
+export const uomRefHandler = referenceHandler(uomRefTable, (data) => {
+  const u = UomStateData.parse(data);
+  return {
+    code: u.code,
+    name: u.name,
+    dimension: u.dimension,
+    decimals: u.decimals,
+    status: u.status,
+  };
+});
+
+export const uomConversionRefHandler = referenceHandler(uomConversionRefTable, (data) => {
+  const c = UomConversionStateData.parse(data);
+  return {
+    itemId: c.item_id,
+    fromUom: c.from_uom,
+    toUom: c.to_uom,
+    factor: c.factor,
+    status: c.status,
+  };
+});
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -62,5 +98,12 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
       RESOURCES_EVENTS.WORKSTATION_STATE,
       workstationRefHandler,
     );
-  return [referenceData];
+  const units = new EventConsumer(db, UNITS_CONSUMER, options)
+    .on(INVENTORY_TOPICS.UOM_STATE, INVENTORY_EVENTS.UOM_STATE, uomRefHandler)
+    .on(
+      INVENTORY_TOPICS.UOM_CONVERSION_STATE,
+      INVENTORY_EVENTS.UOM_CONVERSION_STATE,
+      uomConversionRefHandler,
+    );
+  return [referenceData, units];
 }

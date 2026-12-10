@@ -11,8 +11,12 @@ import {
   DomainError,
   NotFound,
   PermissionDenied,
+  QUANTITY_SCALE,
   ValidationFailed,
   VersionConflict,
+  resolveFactor,
+  toBase,
+  type UomConversionRow,
 } from '@mom/kernel';
 import {
   pgError,
@@ -225,6 +229,62 @@ export const findItems = (db: Queryable, values: readonly (string | null | undef
     'id, code, name, item_type, base_uom, tracking, procurement, status',
     values,
   );
+
+// -- purchase units ------------------------------------------------------------------------------
+/** A line's unit against its item's base unit: the factor is fixed when the line is saved. */
+export interface LineUnit {
+  /** NULL for free-text lines: their unit is their own. */
+  base_uom: string | null;
+  conversion_factor: string;
+}
+
+export const OWN_UNIT: LineUnit = { base_uom: null, conversion_factor: '1' };
+
+/**
+ * The factor from `uom` to the item's base unit, from inventory's conversions (projected).
+ * Refused when there is none, or when the base quantity needs more than six decimals.
+ */
+export async function lineUnit(
+  db: Queryable,
+  item: ItemRow,
+  uom: string,
+  quantity: string,
+  field: string,
+): Promise<LineUnit> {
+  if (uom === item.base_uom) return { base_uom: item.base_uom, conversion_factor: '1' };
+  const conversions = await rows<UomConversionRow>(
+    db,
+    sql`SELECT item_id, from_uom, to_uom, factor::text AS factor FROM procurement.uom_conversion_ref
+        WHERE status = 'active' AND (item_id = ${item.id} OR item_id IS NULL)`,
+  );
+  const factor = resolveFactor(conversions, item.id, uom, item.base_uom);
+  if (!factor) {
+    throw invalid(
+      'UOM_MISMATCH',
+      `No conversion from ${uom} to ${item.code}'s base unit ${item.base_uom}: define one in Inventory → Settings → Conversions`,
+      `${field}.uom`,
+    );
+  }
+  const text = factor.toDecimalPlaces(12).toFixed();
+  toBase(quantity, text, QUANTITY_SCALE, `${field}.quantity`);
+  return { base_uom: item.base_uom, conversion_factor: text };
+}
+
+/** The base-unit fields of a line view. */
+export const baseQuantityOf = (l: {
+  quantity: string;
+  uom: string;
+  base_uom: string | null;
+  conversion_factor: string;
+}) => ({
+  base_quantity: inBaseUnit(l.quantity, l.conversion_factor),
+  base_uom: l.base_uom ?? l.uom,
+  conversion_factor: D(l.conversion_factor).toFixed(),
+});
+
+/** A line quantity in the item's base unit (six decimals, as stored). */
+export const inBaseUnit = (quantity: string, factor: string) =>
+  D(quantity).times(D(factor)).toDecimalPlaces(QUANTITY_SCALE).toFixed();
 
 export async function requireItem(db: Queryable, itemId: string, field = 'item_id') {
   const i = (await findItems(db, [itemId])).get(itemId);

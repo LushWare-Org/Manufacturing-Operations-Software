@@ -1,0 +1,76 @@
+{
+  "plantA": "01a25c39-96a1-7452-87a9-e63a97917034",
+  "workstation": {
+    "id": "01a25c39-9713-71aa-b0fe-ba6c9cc74272",
+    "site_id": "01a25c39-96a1-7452-87a9-e63a97917034",
+    "work_center_id": "01a25c39-96eb-757c-8b87-b45e757c5c02",
+    "production_line_id": null,
+    "code": "ASM-1",
+    "name": "Bench 1",
+    "description": null,
+    "workstation_type": "other",
+    "capacity_units": 2,
+    "status": "active",
+    "availability": "available",
+    "availability_reason": null,
+    "allowed_actions": ["deactivate", "retire"],
+    "version": 1,
+    "created_at": "2026-12-09T19:13:27.817Z",
+    "updated_at": "2026-12-09T19:13:27.817Z"
+  },
+  "planningLoad": {
+    "workstation_id": "01a25c39-9713-71aa-b0fe-ba6c9cc74272",
+    "capacity_units": 2,
+    "from": "2026-12-14T06:00:00.000Z",
+    "to": "2026-12-14T16:00:00.000Z",
+    "booked_minutes": 300,
+    "over_capacity": true,
+    "bookings": [
+      {
+        "id": "01a25c39-973a-70bc-bafc-3a0d1434e4de",
+        "schedule_id": "01a25c39-9724-756b-90b3-1929cbb35357",
+        "schedule_number": "SCH-2026-00011",
+        "version_no": 1,
+        "scheduled_operation_id": "01a25c39-9724-756b-90b3-293a4047dc40",
+        "production_order_id": "01a25c39-9724-756b-90b3-2c6b60245893",
+        "order_number": "PO-1",
+        "operation_code": "10",
+        "quantity": "10",
+        "start_at": "2026-12-14T06:00:00.000Z",
+        "end_at": "2026-12-14T08:00:00.000Z",
+        "concurrent": 3,
+        "over_capacity": true
+      },
+      {
+        "id": "01a25c39-973a-70bc-bafc-3efeb1de5f60",
+        "schedule_id": "01a25c39-9724-756b-90b3-1929cbb35357",
+        "schedule_number": "SCH-2026-00011",
+        "version_no": 1,
+        "scheduled_operation_id": "01a25c39-9724-756b-90b3-30cabaf6dfec",
+        "production_order_id": "01a25c39-9724-756b-90b3-3500cb1a9714",
+        "order_number": "PO-2",
+        "operation_code": "10",
+        "quantity": "10",
+        "start_at": "2026-12-14T07:00:00.000Z",
+        "end_at": "2026-12-14T09:00:00.000Z",
+        "concurrent": 3,
+        "over_capacity": true
+      },
+      {
+        "id": "01a25c39-9765-7426-9cce-4c0ab8ff7402",
+        "schedule_id": "01a25c39-9724-756b-90b3-1db5cf4e0e4a",
+        "schedule_number": "SCH-2026-00012",
+        "version_no": 1,
+        "scheduled_operation_id": "01a25c39-975a-7315-9b52-d20cc24d749d",
+        "production_order_id": "01a25c39-975a-7315-9b52-d604bbbe872b",
+        "order_number": "PO-3",
+        "operation_code": "20",
+        "quantity": "10",
+        "start_at": "2026-12-14T07:00:00.000Z",
+        "end_at": "2026-12-14T08:00:00.000Z",
+        "concurrent": 3,
+        "over_capacity": true
+      }
+    ]
+  }
+}

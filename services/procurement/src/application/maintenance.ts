@@ -5,7 +5,8 @@
  *  2. escalate approvals past their due time;
  *  3. close RFQs whose response deadline passed;
  *  4. flag deliveries that are late against their expected arrival;
- *  5. expire supplier certifications past their expiry date.
+ *  5. expire supplier certifications past their expiry date;
+ *  6. publish changed purchase-order supply for planning (supply feed).
  */
 import { sql } from 'drizzle-orm';
 import type { Database } from '@mom/service-kit';
@@ -16,6 +17,7 @@ import { OutboxSink, systemEnv, type Env } from './events';
 import { retryPostings } from './receipts';
 import { closeDueRfqs } from './sourcing';
 import { expireCertifications } from './suppliers';
+import { publishSupply } from './supply-feed';
 
 export interface ProcurementMaintenanceResult {
   tenants: number;
@@ -24,6 +26,7 @@ export interface ProcurementMaintenanceResult {
   rfqsClosed: number;
   deliveriesDelayed: number;
   certificationsExpired: number;
+  supplyPublished: number;
   failures: number;
 }
 
@@ -38,6 +41,7 @@ export async function runProcurementMaintenance(
     rfqsClosed: 0,
     deliveriesDelayed: 0,
     certificationsExpired: 0,
+    supplyPublished: 0,
     failures: 0,
   };
   const tenants = await db.systemTx((tx) =>
@@ -88,4 +92,5 @@ export async function maintainTenant(
       expireCertifications(env, now.toISOString().slice(0, 10)),
     )) ?? 0,
   );
+  result.supplyPublished += await step(db, tenantId, now, publishSupply);
 }

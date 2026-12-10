@@ -372,6 +372,30 @@ const procurementRoutes = [
   machinePage('/procurement/settings', procOps, 'ProcurementSettingsPage'),
 ] as const;
 
+// -- Planning & Scheduling (docs/DEV_SECTIONS/I), loaded on first visit --------------------------
+const plan = () => import('./pages/PlanningPages');
+const planOps = () => import('./pages/PlanningOpsPages');
+const planningRoutes = [
+  machinePage('/planning', plan, 'PlanningDashboardPage'),
+  listPage('/planning/plans', plan, 'ProductionPlansPage'),
+  machinePage('/planning/plans/$planId', plan, 'ProductionPlanDetailPage'),
+  listPage('/planning/runs', plan, 'SchedulingRunsPage'),
+  machinePage('/planning/runs/$runId', plan, 'SchedulingRunDetailPage'),
+  listPage('/planning/schedules', plan, 'SchedulesPage'),
+  machinePage('/planning/schedules/$scheduleId', plan, 'ScheduleDetailPage'),
+  listPage('/planning/revisions', planOps, 'RevisionsPage'),
+  machinePage('/planning/revisions/$revisionId', planOps, 'RevisionDetailPage'),
+  listPage('/planning/exceptions', planOps, 'ExceptionsPage'),
+  machinePage('/planning/exceptions/$exceptionId', planOps, 'ExceptionDetailPage'),
+  machinePage('/planning/capacity', planOps, 'CapacityPlansPage'),
+  machinePage('/planning/capacity/$capacityPlanId', planOps, 'CapacityPlanDetailPage'),
+  listPage('/planning/resources', planOps, 'ResourceAvailabilityPage'),
+  listPage('/planning/materials', planOps, 'MaterialPlanningPage'),
+  machinePage('/planning/priorities', planOps, 'PrioritiesPage'),
+  machinePage('/planning/reports', planOps, 'PlanningReportsPage'),
+  machinePage('/planning/settings', planOps, 'PlanningSettingsPage'),
+] as const;
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -441,6 +465,7 @@ export const router = createRouter({
       ...maintenanceRoutes,
       ...qualityRoutes,
       ...procurementRoutes,
+      ...planningRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

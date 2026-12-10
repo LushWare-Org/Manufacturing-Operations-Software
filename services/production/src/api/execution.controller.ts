@@ -50,6 +50,7 @@ import { dashboard, wip } from '../application/queries';
 import {
   ChangeWorkOrderStatus,
   CreateWorkOrder,
+  FollowPlanning,
   RecordProduction,
   ReverseRecord,
   UpdateWorkOrder,
@@ -163,6 +164,20 @@ export class ExecutionController {
   ) {
     const payload = { ...(body as object), work_order_id: id };
     return runCommand(this.bus, RecordProduction, payload, principal, request, reply);
+  }
+
+  /** Hand the work order's dates back to planning (schedule slot, else the order's dates). */
+  @Post('work-orders/:id/follow-planning')
+  @ApiCommand({ response: WorkOrder })
+  async followPlanning(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', new UuidPipe()) id: string,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return runCommand(this.bus, FollowPlanning, { work_order_id: id }, principal, request, reply, {
+      versioned: true,
+    });
   }
 
   /** POST /work-orders/{id}/start | pause | resume | complete | hold | release-hold | cancel | reject. */

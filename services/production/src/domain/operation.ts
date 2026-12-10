@@ -32,6 +32,15 @@ export interface OperationDefinition {
   isMandatory: boolean;
 }
 
+/** The operation's slot in the last published planning schedule (a projection; never saved here). */
+export interface OperationSchedule {
+  startAt: Date;
+  endAt: Date;
+  resourceType: string | null;
+  resourceId: string | null;
+  quantity: Decimal | null;
+}
+
 export interface OperationState extends OperationDefinition {
   id: string;
   tenantId: string;
@@ -45,6 +54,8 @@ export interface OperationState extends OperationDefinition {
   reworkQuantity: Decimal;
   actualStartAt: Date | null;
   actualEndAt: Date | null;
+  /** Read-only projection of the published schedule; repositories never write it back. */
+  schedule?: OperationSchedule | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -69,6 +80,7 @@ export class Operation extends AggregateRoot {
   reworkQuantity: Decimal;
   actualStartAt: Date | null;
   actualEndAt: Date | null;
+  readonly schedule: OperationSchedule | null;
   readonly createdAt: Date;
   updatedAt: Date;
 
@@ -99,6 +111,7 @@ export class Operation extends AggregateRoot {
     this.reworkQuantity = s.reworkQuantity;
     this.actualStartAt = s.actualStartAt;
     this.actualEndAt = s.actualEndAt;
+    this.schedule = s.schedule ?? null;
     this.createdAt = s.createdAt;
     this.updatedAt = s.updatedAt;
   }
@@ -144,6 +157,11 @@ export class Operation extends AggregateRoot {
 
   get isTerminal(): boolean {
     return TERMINAL_OPERATION.includes(this.status);
+  }
+
+  /** Not finished after the end of its slot in the published planning schedule. */
+  isBehindSchedule(now: Date): boolean {
+    return !this.isTerminal && this.schedule !== null && now > this.schedule.endAt;
   }
 
   /** Units available here and not yet processed; nothing once the operation is finished. */

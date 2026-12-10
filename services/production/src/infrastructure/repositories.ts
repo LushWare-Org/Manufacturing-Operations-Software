@@ -183,6 +183,18 @@ type OrderRow = typeof productionOrderTable.$inferSelect;
 function toOrder(r: OrderRow): ProductionOrder {
   return ProductionOrder.rehydrate({
     ...r,
+    schedule:
+      r.scheduleId && r.scheduleVersionId && r.schedulePublishedAt
+        ? {
+            scheduleId: r.scheduleId,
+            scheduleNumber: r.scheduleNumber ?? '',
+            versionId: r.scheduleVersionId,
+            versionNo: r.scheduleVersionNo ?? 0,
+            startAt: r.scheduledStartAt,
+            endAt: r.scheduledEndAt,
+            publishedAt: r.schedulePublishedAt,
+          }
+        : null,
     plannedQuantity: d(r.plannedQuantity),
     releasedQuantity: dn(r.releasedQuantity),
     finishedGoodQuantity: d(r.finishedGoodQuantity),
@@ -323,6 +335,16 @@ type OperationRow = typeof operationTable.$inferSelect;
 function toOperation(r: OperationRow): Operation {
   return Operation.rehydrate({
     ...r,
+    schedule:
+      r.scheduledStartAt && r.scheduledEndAt
+        ? {
+            startAt: r.scheduledStartAt,
+            endAt: r.scheduledEndAt,
+            resourceType: r.scheduledResourceType,
+            resourceId: r.scheduledResourceId,
+            quantity: dn(r.scheduledQuantity),
+          }
+        : null,
     setupMinutes: d(r.setupMinutes).toFixed(),
     runMinutesPerUnit: d(r.runMinutesPerUnit).toFixed(),
     plannedDurationMinutes: d(r.plannedDurationMinutes).toFixed(),
@@ -544,6 +566,7 @@ export class WorkOrderRepository {
       assignedBy: wo.assignedBy,
       assignedAt: wo.assignedAt,
       notes: wo.notes,
+      plannedDatesSource: wo.plannedDatesSource,
       version: wo.version,
       updatedAt: wo.updatedAt,
       updatedBy: wo.updatedBy,

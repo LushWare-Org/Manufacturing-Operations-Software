@@ -2,11 +2,18 @@
  * Lookups used by BOM/routing validation: items, plants, work-center and workstation
  * projections, and the recursive BOM structure queries (cycle check, where-used).
  */
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { DefinitionStatus, ItemStatus, ItemType, ProcurementType } from '@mom/contracts';
+import type { UomConversionRow } from '@mom/kernel';
 import type { Queryable } from '@mom/service-kit';
 import { LIVE_STATUSES } from '../domain/definition';
-import { itemTable, siteRefTable, workCenterRefTable, workstationRefTable } from './tables';
+import {
+  itemTable,
+  siteRefTable,
+  uomConversionRefTable,
+  workCenterRefTable,
+  workstationRefTable,
+} from './tables';
 
 export interface ItemFacts {
   id: string;
@@ -52,6 +59,30 @@ export class ReferenceRepository {
       .from(itemTable)
       .where(inArray(itemTable.id, [...new Set(ids)]));
     return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** Active conversions (inventory's catalog) for these items and every item. */
+  async conversions(itemIds: readonly string[]): Promise<UomConversionRow[]> {
+    const rows = await this.db
+      .select({
+        item_id: uomConversionRefTable.itemId,
+        from_uom: uomConversionRefTable.fromUom,
+        to_uom: uomConversionRefTable.toUom,
+        factor: uomConversionRefTable.factor,
+      })
+      .from(uomConversionRefTable)
+      .where(
+        and(
+          eq(uomConversionRefTable.status, 'active'),
+          itemIds.length > 0
+            ? or(
+                isNull(uomConversionRefTable.itemId),
+                inArray(uomConversionRefTable.itemId, [...new Set(itemIds)]),
+              )
+            : isNull(uomConversionRefTable.itemId),
+        ),
+      );
+    return rows;
   }
 
   async site(id: string): Promise<{ id: string; status: string } | null> {

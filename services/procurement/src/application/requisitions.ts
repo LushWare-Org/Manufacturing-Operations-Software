@@ -87,6 +87,9 @@ import {
   supplierNames,
   touch,
   employeeOfUser,
+  lineUnit,
+  OWN_UNIT,
+  baseQuantityOf,
 } from './common';
 import { commandEnv, type Env } from './events';
 
@@ -136,6 +139,8 @@ export interface RequisitionLineRow {
   category_id: string | null;
   quantity: string;
   uom: string;
+  base_uom: string | null;
+  conversion_factor: string;
   needed_by: unknown;
   preferred_supplier_id: string | null;
   specification: string | null;
@@ -153,7 +158,7 @@ export interface RequisitionLineRow {
 }
 
 const LINE_COLUMN_LIST = `id, tenant_id, site_id, requisition_id, line_no, item_id, description, category_id,
-  quantity::text, uom, needed_by::text, preferred_supplier_id, specification, estimated_unit_price::text,
+  quantity::text, uom, base_uom, conversion_factor::text, needed_by::text, preferred_supplier_id, specification, estimated_unit_price::text,
   currency_code, estimated_amount::text, ordered_quantity::text, status, source_type, source_reference_id,
   source_reference_number, demand_signal_id, notes, version`;
 const LINE_COLUMNS = sql.raw(LINE_COLUMN_LIST);
@@ -277,6 +282,7 @@ async function lineViews(db: Queryable, lines: RequisitionLineRow[]): Promise<Re
     category: cats(l.category_id),
     quantity: fmtNum(l.quantity),
     uom: l.uom,
+    ...baseQuantityOf(l),
     needed_by: dayOrNull(l.needed_by),
     preferred_supplier: sups(l.preferred_supplier_id),
     specification: l.specification,
@@ -472,6 +478,8 @@ export interface PreparedLine {
   category_id: string | null;
   quantity: string;
   uom: string;
+  base_uom: string | null;
+  conversion_factor: string;
   needed_by: string | null;
   preferred_supplier_id: string | null;
   specification: string | null;
@@ -501,19 +509,14 @@ export async function prepareRequisitionLines(
     const field = `lines[${i}]`;
     let category = l.category_id ?? null;
     let uom = l.uom ?? null;
+    let unit = OWN_UNIT;
     if (l.item_id) {
       const item = items.get(l.item_id);
       if (!item) throw invalid('ITEM_NOT_FOUND', 'Item not found', `${field}.item_id`);
       if (item.status !== 'active')
         throw invalid('ITEM_NOT_ACTIVE', `Item ${item.code} is ${item.status}`, `${field}.item_id`);
       uom = uom ?? item.base_uom;
-      if (uom !== item.base_uom) {
-        throw invalid(
-          'UOM_MISMATCH',
-          `Item ${item.code} is ordered in ${item.base_uom}`,
-          `${field}.uom`,
-        );
-      }
+      unit = await lineUnit(db, item, uom, l.quantity, field);
       category = category ?? (await defaultCategory(db, item.item_type));
     } else {
       if (!policy.allow_non_catalog_items) {
@@ -562,6 +565,7 @@ export async function prepareRequisitionLines(
       category_id: category,
       quantity: l.quantity,
       uom: uom!,
+      ...unit,
       needed_by: l.needed_by ?? null,
       preferred_supplier_id: l.preferred_supplier_id ?? null,
       specification: l.specification ?? null,
@@ -586,11 +590,11 @@ export async function insertRequisitionLines(env: Env, req: RequisitionRow, line
   for (const [i, l] of lines.entries()) {
     await env.tx.execute(sql`
       INSERT INTO procurement.requisition_line (id, tenant_id, site_id, requisition_id, line_no, item_id, description,
-        category_id, quantity, uom, needed_by, preferred_supplier_id, specification, estimated_unit_price,
-        currency_code, estimated_amount, ordered_quantity, status, source_type, source_reference_id,
-        source_reference_number, demand_signal_id, notes, version)
+        category_id, quantity, uom, base_uom, conversion_factor, needed_by, preferred_supplier_id, specification,
+        estimated_unit_price, currency_code, estimated_amount, ordered_quantity, status, source_type,
+        source_reference_id, source_reference_number, demand_signal_id, notes, version)
       VALUES (${uuid7()}, ${env.tenantId}, ${req.site_id}, ${req.id}, ${i + 1}, ${l.item_id}, ${l.description},
-        ${l.category_id}, ${l.quantity}, ${l.uom}, ${l.needed_by}, ${l.preferred_supplier_id}, ${l.specification},
+        ${l.category_id}, ${l.quantity}, ${l.uom}, ${l.base_uom}, ${l.conversion_factor}, ${l.needed_by}, ${l.preferred_supplier_id}, ${l.specification},
         ${l.estimated_unit_price}, ${l.currency_code}, ${l.estimated_amount}, 0, 'open', ${l.source_type},
         ${l.source_reference_id}, ${l.source_reference_number}, ${l.demand_signal_id}, ${l.notes}, 1)`);
   }

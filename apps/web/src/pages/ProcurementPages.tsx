@@ -2,6 +2,7 @@
  * Procurement screens, part 1 (docs/DEV_SECTIONS/H §3): overview dashboard, suppliers,
  * purchase requisitions, demand signals and the approvals inbox.
  */
+import { BaseHint } from '../components/InventoryParts';
 import { useState } from 'react';
 import {
   ActionIcon,
@@ -1903,7 +1904,10 @@ export function RequisitionDetailPage() {
                             </Text>
                           )}
                         </Table.Td>
-                        <Table.Td ta="right">{q(l.quantity, l.uom)}</Table.Td>
+                        <Table.Td ta="right">
+                          {q(l.quantity, l.uom)}
+                          <BaseHint line={l} />
+                        </Table.Td>
                         <Table.Td ta="right">{q(l.ordered_quantity)}</Table.Td>
                         <Table.Td ta="right">{q(l.outstanding_quantity)}</Table.Td>
                         <Table.Td>{day(l.needed_by)}</Table.Td>

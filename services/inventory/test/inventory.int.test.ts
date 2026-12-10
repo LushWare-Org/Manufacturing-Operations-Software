@@ -410,6 +410,69 @@ describe('units and items', () => {
     expect(detail.item?.code ?? detail.code).toBe('STEEL');
   });
 
+  it('publishes the unit catalog as state, and republishes what was never published', async () => {
+    const states = async (type: string) =>
+      (
+        await db.systemTx((tx) =>
+          tx.execute(
+            sql`SELECT aggregate_id, aggregate_version, data FROM platform.outbox_event
+                WHERE tenant_id = ${tenant} AND type = ${type} ORDER BY seq`,
+          ),
+        )
+      ).rows as { aggregate_id: string; aggregate_version: number; data: any }[];
+    // The world seeded the defaults: one state per unit and conversion.
+    const units = await states('mom.inventory.uom.state.v1');
+    expect(units.map((u) => u.data.code)).toEqual(expect.arrayContaining(['EA', 'KG', 'BOX']));
+    expect(units.find((u) => u.data.code === 'EA')!.data).toMatchObject({
+      decimals: 0,
+      dimension: 'count',
+      status: 'active',
+    });
+    const seeded = await states('mom.inventory.uom_conversion.state.v1');
+    expect(seeded.find((c) => c.data.from_uom === 'KG')!.data).toMatchObject({
+      item_id: null,
+      to_uom: 'G',
+      factor: '1000',
+    });
+
+    // An item conversion: created, its factor changed, deactivated — each a new state version.
+    const box = ok(
+      await post('/uom-conversions', {
+        item_id: w.bolt,
+        from_uom: 'BOX',
+        to_uom: 'EA',
+        factor: '24',
+      }),
+      201,
+    );
+    const changed = ok(
+      await client.patch(url(`/uom-conversions/${box.id}`), { factor: '20' }, ifMatch(1)),
+    );
+    ok(await act(`/uom-conversions/${box.id}/deactivate`, changed.version));
+    const mine = (await states('mom.inventory.uom_conversion.state.v1')).filter(
+      (c) => c.aggregate_id === box.id,
+    );
+    expect(mine.map((c) => [c.aggregate_version, c.data.factor, c.data.status])).toEqual([
+      [1, '24', 'active'],
+      [2, '20', 'active'],
+      [3, '20', 'inactive'],
+    ]);
+    expect(mine[0]!.data).toMatchObject({ item_id: w.bolt, from_uom: 'BOX', to_uom: 'EA' });
+
+    // Nothing left to publish; a row from before the catalog was published is published once.
+    expect((await runInventoryMaintenance(db, clock.now())).unitStatesPublished).toBe(0);
+    await db.tenantTx(tenant, (tx) =>
+      tx.execute(sql`UPDATE inventory.uom SET state_published_version = NULL WHERE code = 'PAL'`),
+    );
+    expect((await runInventoryMaintenance(db, clock.now())).unitStatesPublished).toBe(1);
+    expect((await runInventoryMaintenance(db, clock.now())).unitStatesPublished).toBe(0);
+    const pallets = (await states('mom.inventory.uom.state.v1')).filter(
+      (u) => u.data.code === 'PAL',
+    );
+    expect(pallets).toHaveLength(2);
+    expect(pallets[1]!.aggregate_version).toBe(pallets[0]!.aggregate_version);
+  });
+
   it('builds the location hierarchy and refuses a bin under a bin', async () => {
     const locations = ok(await get(`/warehouses/${w.rm.id}/locations`));
     expect(locations.map((l: any) => l.full_code)).toEqual(

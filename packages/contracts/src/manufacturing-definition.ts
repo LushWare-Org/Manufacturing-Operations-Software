@@ -113,11 +113,20 @@ export const DuplicateBomBody = z.strictObject({
 });
 export type DuplicateBomBody = z.input<typeof DuplicateBomBody>;
 
+/** As entered, and in the item's base unit (`quantity × conversion_factor`). */
+const ConvertedQuantity = {
+  quantity: DecimalString,
+  uom: z.string(),
+  base_quantity: DecimalString,
+  base_uom: z.string(),
+  /** 1 `uom` = factor × `base_uom`, fixed when the line was saved (1 in the base unit). */
+  conversion_factor: DecimalString,
+};
+
 export const BomAlternative = z.object({
   id: Uuid,
   item: ItemSummary,
-  quantity: DecimalString,
-  uom: z.string(),
+  ...ConvertedQuantity,
   priority: z.number().int(),
   notes: z.string().nullable(),
 });
@@ -126,8 +135,7 @@ export const BomLine = z.object({
   id: Uuid,
   line_no: z.number().int(),
   component: ItemSummary,
-  quantity: DecimalString,
-  uom: z.string(),
+  ...ConvertedQuantity,
   scrap_percentage: DecimalString,
   is_optional: z.boolean(),
   consume_at_operation: z.string().nullable(),
@@ -375,12 +383,18 @@ export const ItemStateData = z.object({
 });
 export type ItemStateData = z.infer<typeof ItemStateData>;
 
+/**
+ * BOM content for downstream services. `quantity` / `uom` are in the component's base unit;
+ * `entered_*` keep what the engineer typed (absent in snapshots from before unit conversions).
+ */
 export const BomStateLine = z.object({
   id: Uuid,
   line_no: z.number().int(),
   component_item_id: Uuid,
   quantity: z.string(),
   uom: z.string(),
+  entered_quantity: z.string().optional(),
+  entered_uom: z.string().optional(),
   scrap_percentage: z.string(),
   is_optional: z.boolean(),
   consume_at_operation: z.string().nullable(),
@@ -390,6 +404,8 @@ export const BomStateLine = z.object({
       item_id: Uuid,
       quantity: z.string(),
       uom: z.string(),
+      entered_quantity: z.string().optional(),
+      entered_uom: z.string().optional(),
       priority: z.number().int(),
     }),
   ),

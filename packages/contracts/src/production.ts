@@ -129,6 +129,35 @@ export const OrderProgress = z.object({
 });
 export type OrderProgress = z.infer<typeof OrderProgress>;
 
+/** Where a work order's planned dates come from (order at creation, published schedule, user). */
+export const PLANNED_DATES_SOURCES = ['order', 'schedule', 'user'] as const;
+export type PlannedDatesSource = (typeof PLANNED_DATES_SOURCES)[number];
+
+/**
+ * The order's place in the schedule planning published last (read-only here: production keeps
+ * its own planned dates; these follow `mom.planning.schedule.published.v1`).
+ */
+export const OrderScheduleRef = z.object({
+  schedule_id: Uuid,
+  schedule_number: z.string(),
+  version_id: Uuid,
+  version_no: z.number().int(),
+  start_at: z.string().nullable(),
+  end_at: z.string().nullable(),
+  published_at: z.string(),
+});
+export type OrderScheduleRef = z.infer<typeof OrderScheduleRef>;
+
+/** An operation's slot in the published schedule (see OrderScheduleRef). */
+export const OperationScheduleRef = z.object({
+  start_at: z.string(),
+  end_at: z.string(),
+  resource_type: z.string().nullable(),
+  resource_id: Uuid.nullable(),
+  quantity: DecimalString.nullable(),
+});
+export type OperationScheduleRef = z.infer<typeof OperationScheduleRef>;
+
 export const ProductionOrder = z.object({
   id: Uuid,
   site_id: Uuid,
@@ -151,7 +180,10 @@ export const ProductionOrder = z.object({
   actual_end_at: z.string().nullable(),
   snapshot_at: z.string().nullable(),
   notes: z.string().nullable(),
+  schedule: OrderScheduleRef.nullable(),
   is_delayed: z.boolean(),
+  /** Still open after the end of its window in the published schedule. */
+  is_behind_schedule: z.boolean(),
   quantity_progress_pct: DecimalString,
   allowed_actions: z.array(z.enum(ORDER_ACTIONS)),
   version: z.number().int(),
@@ -226,6 +258,9 @@ export const OrderOperation = z.object({
   queue_quantity: DecimalString,
   actual_start_at: z.string().nullable(),
   actual_end_at: z.string().nullable(),
+  schedule: OperationScheduleRef.nullable(),
+  /** Not finished after the end of its slot in the published schedule. */
+  is_behind_schedule: z.boolean(),
   allowed_actions: z.array(z.enum(OPERATION_ACTIONS)),
   version: z.number().int(),
 });
@@ -283,6 +318,8 @@ export const WorkOrder = z.object({
   planned_end_at: z.string().nullable(),
   actual_start_at: z.string().nullable(),
   actual_end_at: z.string().nullable(),
+  /** Where the planned dates come from; `schedule` dates follow each published schedule. */
+  planned_dates_source: z.enum(PLANNED_DATES_SOURCES),
   is_delayed: z.boolean(),
   priority: z.number().int(),
   notes: z.string().nullable(),

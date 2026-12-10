@@ -41,6 +41,8 @@ services/
                         batch quality, approvals (docs/DEV_SECTIONS/G-…)
   procurement/          suppliers, requisitions, RFQs, approvals, purchase    → :8109
                         orders, deliveries, goods receipts (docs/DEV_SECTIONS/H-…)
+  planning/             production plans, capacity, materials, scheduling      → :8110
+                        runs, Gantt, revisions, priorities (docs/DEV_SECTIONS/I-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -93,6 +95,9 @@ pnpm --filter @mom/quality-service maintain           # inventory instruction re
 pnpm --filter @mom/procurement-service dev            # API :8109
 pnpm --filter @mom/procurement-service consumers      # projections, demand signals, receipt answers, quality
 pnpm --filter @mom/procurement-service maintain       # posting retries, escalations, RFQ closing, delays
+pnpm --filter @mom/planning-service dev               # API :8110
+pnpm --filter @mom/planning-service consumers         # orders, machines, maintenance, stock, supply, profiles
+pnpm --filter @mom/planning-service maintain          # queued runs, priority escalation, delay detection
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 
@@ -123,10 +128,31 @@ pnpm format:check        # Prettier
 pnpm typecheck           # TypeScript strict, every package
 pnpm test:unit           # unit tests, no Docker needed
 pnpm test                # + integration, messaging, e2e (needs docker compose up)
+pnpm test:browser        # web app in Google Chrome against a stubbed API (Playwright)
+pnpm test:live           # web app against the running services (needs postgres + redpanda)
 pnpm build               # service bundles (tsup) + web app (Vite)
 ```
 
 Integration tests include a **schema drift check** (migrations vs. Drizzle model) per service.
+
+The browser tests replay API responses recorded from the integration tests
+(`apps/web/e2e/fixtures`). After a contract change, record them again (Docker Postgres running):
+
+```bash
+F=$PWD/apps/web/e2e/fixtures
+# planning-world.json and planning.json (the Gantt draft)
+(cd services/planning   && CAPTURE_BROWSER_FIXTURES=$F/planning-world.json pnpm vitest run test/planning.int.test.ts -t "browser fixtures")
+(cd services/production && CAPTURE_BROWSER_FIXTURES=$F/production.json pnpm vitest run test/production.int.test.ts -t "browser fixture")
+(cd services/resources  && CAPTURE_BROWSER_FIXTURES=$F/resources.json pnpm vitest run test/machines.int.test.ts -t "workstation bookings")
+(cd services/workforce  && CAPTURE_BROWSER_FIXTURES=$F/workforce-world.json pnpm vitest run test/workforce.int.test.ts -t "employee page world")
+(cd services/product-definition && CAPTURE_BROWSER_FIXTURES=$F/definition-world.json pnpm vitest run test/definitions.int.test.ts -t "browser fixtures")
+```
+
+`pnpm test:live` needs no recordings: `tests/e2e/src/live-stack.ts` starts organization, product
+definition, resources, production, workforce and planning on their usual ports (8101–8110) against
+the Docker test databases and Redpanda, seeds a released order with a published schedule through
+their APIs, and the browser reaches them through the Vite proxy. Stop any services already on
+those ports first. Set `MOM_TEST_DB_HOST` / `TEST_KAFKA` as for the integration tests.
 
 ## Adding a service
 

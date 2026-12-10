@@ -150,7 +150,8 @@ export class OrdersController {
         exec.operations.map((o) => o.def.workCenterId),
         exec.operations.map((o) => o.def.workstationId),
       );
-      return exec.operations.map((op) => operationView(exec, op, refs));
+      const now = new Date();
+      return exec.operations.map((op) => operationView(exec, op, refs, now));
     });
   }
 

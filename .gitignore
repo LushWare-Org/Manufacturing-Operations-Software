@@ -5,6 +5,8 @@ coverage/
 .turbo/
 *.tsbuildinfo
 *.log
+test-results/
+playwright-report/
 
 # Env & secrets
 .env
@@ -17,3 +19,6 @@ coverage/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Written by the live browser stack (tests/e2e/src/live-stack.ts)
+apps/web/e2e/live/.stack.json

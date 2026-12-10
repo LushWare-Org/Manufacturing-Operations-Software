@@ -1022,3 +1022,24 @@ Still open:
 - **Browser test coverage:** the browser test is a script kept outside the repository, run once by hand. It is not in CI. It covered one user (the owner), so permission-gated hiding of buttons for the other roles was not checked in the browser; it is covered only by the API tests. Not covered in the browser: transfers, count-sheet adjustments, returns, lot traceability through production receipts, CSV export, and a document upload with real file storage.
 - **Test data in the dev database:** the browser runs left test data in the local HMFM and SMOKE12410 organizations (in SMOKE12410: warehouses `WS-…`, units `T…`, the two test items, receipts, serials, lots, reservations and an adjustment). In HMFM: warehouses `WH-T…`, receipts, reservations `RS-…`, adjustments, a quarantined lot and a consumption record. Postings are append-only, so remove it only by resetting the local database.
 - **M7:** the M7 items in §9.2 are not started: inter-plant transfers with in-transit stock, procurement on-order quantities, the maintenance and quality services, async exports, import jobs, label printing and scanning, cycle-count scheduling, and FIFO or landed costing.
+
+### 10.7 Unit catalog published to other modules (added 2026-12-10)
+
+Product definition (BOM lines) and procurement (requisition and order lines) now accept units
+other than an item's base unit, converted with this module's catalog (Module B §8.8, Module H
+§12.5). Inventory stays the owner:
+
+- **State topics.** Every change to a unit or conversion (create, update, activate, deactivate,
+  seed) publishes `mom.inventory.uom.state.v1` or `mom.inventory.uom_conversion.state.v1`
+  (compacted). `factor` is sent as a string, `item_id` NULL for a global conversion.
+- **Catch-up.** Migration `0002_unit_catalog_state` adds `state_published_version` to `uom` and
+  `uom_conversion`. Maintenance step 5 (`publishUnitCatalog`, run first) publishes every row whose
+  version was never published, which covers units and conversions created before this change; the
+  result reports `unitStatesPublished`.
+- **One rule.** The lookup order and the precision rule moved to `@mom/kernel` (`uom.ts`);
+  `domain/quantities.ts` re-exports them, so inventory's own behaviour is unchanged.
+- **Tests.** "publishes the unit catalog as state, and republishes what was never published":
+  seeded units and conversions appear as state; an item conversion BOX → EA goes through versions
+  1 (24), 2 (20) and 3 (inactive); maintenance publishes nothing when up to date, republishes a row
+  marked unpublished with the same version, then nothing again. Inventory integration: 35 tests
+  pass.

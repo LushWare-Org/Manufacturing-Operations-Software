@@ -5,9 +5,17 @@
  * submit / approve / activate and `GET …/validate`.
  */
 import type { BomLineInput, RoutingOperationInput } from '@mom/contracts';
-import { NotFound, ValidationFailed, type Violation } from '@mom/kernel';
+import Decimal from 'decimal.js';
+import {
+  NotFound,
+  ValidationFailed,
+  resolveFactor,
+  toBase,
+  type UomConversionRow,
+  type Violation,
+} from '@mom/kernel';
 import type { z } from 'zod';
-import type { Bom, BomLineData, BomLineState } from '../domain/bom';
+import type { Bom, BomLineData, BomLineState, Converted } from '../domain/bom';
 import type { Routing, RoutingOperationData, RoutingOperationState } from '../domain/routing';
 import { type ReferenceRepository, type ItemFacts } from '../infrastructure/reference.repository';
 
@@ -108,21 +116,90 @@ export async function resolveAlternatives(
 }
 type AlternativeInputs = LineInput['alternatives'];
 
-/** Item and cycle problems of the given lines (default: all lines of the BOM). */
+/** The component and each alternative of a line, with the quantity entered for it. */
+const usesOf = (line: BomLineState): [string, Converted][] => [
+  [line.componentItemId, line],
+  ...line.alternatives.map((a): [string, Converted] => [a.itemId, a]),
+];
+
+/** 12 decimals, as numeric(24,12) stores a factor. */
+const factorText = (factor: Decimal) => factor.toDecimalPlaces(12).toFixed();
+
+/**
+ * Fix the factor of each changed line and alternative to its item's base unit, from inventory's
+ * unit catalog (projected). A unit without a conversion keeps factor 1 and is reported by
+ * `bomLineProblems`; a converted quantity the six stored decimals cannot hold is refused.
+ */
+export async function applyConversions(
+  ref: ReferenceRepository,
+  lines: BomLineState[],
+): Promise<Violation[]> {
+  const ids = lines.flatMap((l) => usesOf(l).map(([id]) => id));
+  const items = await ref.items(ids);
+  const conversions = await ref.conversions(ids);
+  const problems: Violation[] = [];
+  for (const line of lines) {
+    for (const [itemId, use] of usesOf(line)) {
+      const base = items.get(itemId)?.baseUom;
+      if (!base) continue;
+      const factor = resolveFactor(conversions, itemId, use.uom, base);
+      use.baseUom = factor ? base : use.uom;
+      use.conversionFactor = factor ? factorText(factor) : '1';
+      if (!factor) continue;
+      try {
+        toBase(use.quantity, use.conversionFactor);
+      } catch (error) {
+        if (!(error instanceof ValidationFailed)) throw error;
+        problems.push({
+          field: `lines[${line.lineNo}]`,
+          message: error.message,
+          code: 'QUANTITY_PRECISION',
+        });
+      }
+    }
+  }
+  return problems;
+}
+
+/** A unit the item cannot be converted from, or a conversion changed since the line was saved. */
+function unitProblem(
+  item: { code: string; baseUom: string },
+  use: Converted,
+  conversions: UomConversionRow[],
+  itemId: string,
+  at: string,
+): Violation | null {
+  if (use.uom === item.baseUom) return null;
+  const factor = resolveFactor(conversions, itemId, use.uom, item.baseUom);
+  if (!factor) {
+    return {
+      field: at,
+      message: `No conversion from ${use.uom} to ${item.code}'s base unit ${item.baseUom}: define one in Inventory → Settings → Conversions`,
+      code: 'COMPONENT_UOM_MISMATCH',
+    };
+  }
+  if (use.baseUom !== item.baseUom || !new Decimal(use.conversionFactor).eq(factorText(factor))) {
+    return {
+      field: at,
+      message: `The conversion ${use.uom} → ${item.baseUom} for ${item.code} is now ${factorText(factor)}, not ${use.conversionFactor} as when the line was saved: save the line again`,
+      code: 'CONVERSION_CHANGED',
+    };
+  }
+  return null;
+}
+
+/** Item, unit and cycle problems of the given lines (default: all lines of the BOM). */
 export async function bomLineProblems(
   ref: ReferenceRepository,
   bom: Bom,
   lines: BomLineState[] = bom.lines,
 ): Promise<Violation[]> {
   const items = await ref.items(bom.referencedItemIds());
+  const conversions = await ref.conversions(bom.referencedItemIds());
   const problems: Violation[] = [];
   for (const line of lines) {
     const at = `lines[${line.lineNo}]`;
-    const uses: [string, string][] = [
-      [line.componentItemId, line.uom],
-      ...line.alternatives.map((a): [string, string] => [a.itemId, a.uom]),
-    ];
-    for (const [itemId, uom] of uses) {
+    for (const [itemId, use] of usesOf(line)) {
       const item = items.get(itemId);
       if (!item) {
         problems.push({ field: at, message: `Item ${itemId} not found`, code: 'ITEM_NOT_FOUND' });
@@ -135,13 +212,8 @@ export async function bomLineProblems(
           code: 'COMPONENT_OBSOLETE',
         });
       }
-      if (item.baseUom !== uom) {
-        problems.push({
-          field: at,
-          message: `Unit ${uom} differs from ${item.code}'s base unit ${item.baseUom} (conversions are not supported yet)`,
-          code: 'COMPONENT_UOM_MISMATCH',
-        });
-      }
+      const unit = unitProblem(item, use, conversions, itemId, at);
+      if (unit) problems.push(unit);
       const path = await ref.pathToParent(itemId, bom.itemId, bom.id);
       if (path) {
         const codes = [bom.itemId, ...path].map((id) => items.get(id)?.code ?? id);
@@ -173,7 +245,10 @@ export async function checkBomLines(
   lines: BomLineState[],
 ): Promise<void> {
   await ref.lockBomStructure(bom.tenantId);
-  const problems = await bomLineProblems(ref, bom, lines);
+  const problems = [
+    ...(await applyConversions(ref, lines)),
+    ...(await bomLineProblems(ref, bom, lines)),
+  ];
   if (problems.length > 0) {
     const code = problems.some((p) => p.code === 'BOM_CYCLE') ? 'BOM_CYCLE' : problems[0]!.code;
     fail(code, problems[0]!.message, problems);

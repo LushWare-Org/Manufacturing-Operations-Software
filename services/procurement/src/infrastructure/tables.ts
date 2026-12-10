@@ -62,6 +62,19 @@ export const itemRefTable = proc.table('item_ref', {
   syncedAt: ts('synced_at').notNull(),
 });
 
+/** Inventory's conversions (mom.inventory.uom_conversion.state.v1); item NULL = global. */
+export const uomConversionRefTable = proc.table('uom_conversion_ref', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  itemId: uuid('item_id'),
+  fromUom: varchar('from_uom', { length: 10 }).notNull(),
+  toUom: varchar('to_uom', { length: 10 }).notNull(),
+  factor: numeric('factor', { precision: 24, scale: 12 }).notNull(),
+  status: varchar('status', { length: 10 }).notNull(),
+  version: integer('version').notNull(),
+  syncedAt: ts('synced_at').notNull(),
+});
+
 export const employeeRefTable = proc.table('employee_ref', {
   id: uuid('id').primaryKey(),
   tenantId: uuid('tenant_id').notNull(),
@@ -429,6 +442,11 @@ export const requisitionLineTable = proc.table('requisition_line', {
   categoryId: uuid('category_id'),
   quantity: numeric('quantity', { precision: 18, scale: 6 }).notNull(),
   uom: varchar('uom', { length: 10 }).notNull(),
+  /** NULL: entered in the base unit. */
+  baseUom: varchar('base_uom', { length: 10 }),
+  conversionFactor: numeric('conversion_factor', { precision: 24, scale: 12 })
+    .notNull()
+    .default('1'),
   neededBy: day('needed_by'),
   preferredSupplierId: uuid('preferred_supplier_id'),
   specification: text('specification'),
@@ -760,6 +778,11 @@ export const purchaseOrderLineTable = proc.table('purchase_order_line', {
   supplierItemCode: varchar('supplier_item_code', { length: 60 }),
   quantity: numeric('quantity', { precision: 18, scale: 6 }).notNull(),
   uom: varchar('uom', { length: 10 }).notNull(),
+  /** NULL: entered in the base unit. */
+  baseUom: varchar('base_uom', { length: 10 }),
+  conversionFactor: numeric('conversion_factor', { precision: 24, scale: 12 })
+    .notNull()
+    .default('1'),
   unitPrice: numeric('unit_price', { precision: 20, scale: 6 }).notNull(),
   discountPercent: numeric('discount_percent', { precision: 9, scale: 4 }).notNull(),
   taxCodeId: uuid('tax_code_id'),
@@ -1018,6 +1041,7 @@ export const PROCUREMENT_TABLES = [
   siteRefTable,
   departmentRefTable,
   itemRefTable,
+  uomConversionRefTable,
   employeeRefTable,
   numberSequenceTable,
   procurementPolicyTable,

@@ -8,11 +8,13 @@
  *   mom.organization.department.state.v1    → procurement.department_ref
  *   mom.product_definition.item.state.v1    → procurement.item_ref
  *   mom.workforce.employee.state.v1         → procurement.employee_ref
+ *   mom.inventory.uom_conversion.state.v1   → procurement.uom_conversion_ref
  *   mom.inventory.stock.below_reorder_level.v1        → demand signal (inventory_reorder)
  *   mom.inventory.reservation.shortage_detected.v1    → demand signals (production / maintenance shortage)
  *   mom.inventory.stock.procurement_receipt_processed.v1 → goods receipt posted / failed / reversed
  *   mom.quality.inspection.completed.v1     → supplier quality record (+ receipt line result)
  *   mom.quality.non_conformance.created.v1  → supplier quality record (NCR)
+ *   mom.planning.material.procurement_requested.v1 → demand signal (production_shortage)
  *
  * All handlers are idempotent: projections are version-guarded upserts, signals upsert by source
  * key, receipt answers act only in the matching receipt state, quality records upsert by source.
@@ -25,12 +27,15 @@ import {
   ItemStateData,
   ORGANIZATION_EVENTS,
   ORGANIZATION_TOPICS,
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
   PRODUCT_DEFINITION_EVENTS,
   PRODUCT_DEFINITION_TOPICS,
   ProcurementReceiptProcessedData,
   QUALITY_EVENTS,
   QUALITY_TOPICS,
   SiteStateData,
+  UomConversionStateData,
   WORKFORCE_EVENTS,
   WORKFORCE_TOPICS,
   type CloudEvent,
@@ -46,17 +51,33 @@ import {
 import { onBelowReorder, onShortage } from './application/demand';
 import { OutboxSink, systemEnv, type Env } from './application/events';
 import { onQualityOutcome, onReceiptProcessed } from './application/receipts';
+import { onPlanningRequest } from './application/supply-feed';
 import {
   departmentRefTable,
   employeeRefTable,
   itemRefTable,
   siteRefTable,
+  uomConversionRefTable,
 } from './infrastructure/tables';
 
 export const REFERENCE_DATA_CONSUMER = 'procurement.reference-data';
 export const DEMAND_CONSUMER = 'procurement.demand';
 export const RECEIPT_ANSWER_CONSUMER = 'procurement.receipt-answers';
 export const QUALITY_CONSUMER = 'procurement.supplier-quality';
+export const PLANNING_CONSUMER = 'procurement.planning-requests';
+/** Inventory's conversions: lines in a purchase unit other than the item's base unit. */
+export const UNITS_CONSUMER = 'procurement.units';
+
+export const uomConversionRefHandler = referenceHandler(uomConversionRefTable, (data) => {
+  const c = UomConversionStateData.parse(data);
+  return {
+    itemId: c.item_id,
+    fromUom: c.from_uom,
+    toUom: c.to_uom,
+    factor: c.factor,
+    status: c.status,
+  };
+});
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -127,6 +148,9 @@ export const inspectionHandler = (db: Database) =>
 export const ncrHandler = (db: Database) =>
   withOutbox(db, (env, e) => onQualityOutcome(env, 'ncr', e.data, e.siteid, new Date(e.time)));
 
+export const planningRequestHandler = (db: Database) =>
+  withOutbox(db, (env, e) => onPlanningRequest(env, e.data));
+
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
   return [
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
@@ -165,5 +189,15 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
         inspectionHandler(db),
       )
       .on(QUALITY_TOPICS.NCR_EVENTS, QUALITY_EVENTS.NCR_CREATED, ncrHandler(db)),
+    new EventConsumer(db, PLANNING_CONSUMER, options).on(
+      PLANNING_TOPICS.MATERIAL_EVENTS,
+      PLANNING_EVENTS.MATERIAL_PROCUREMENT_REQUESTED,
+      planningRequestHandler(db),
+    ),
+    new EventConsumer(db, UNITS_CONSUMER, options).on(
+      INVENTORY_TOPICS.UOM_CONVERSION_STATE,
+      INVENTORY_EVENTS.UOM_CONVERSION_STATE,
+      uomConversionRefHandler,
+    ),
   ];
 }

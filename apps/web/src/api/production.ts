@@ -27,6 +27,7 @@ import {
   WorkCenter,
   WorkOrder,
   Workstation,
+  WorkstationPlanningLoad,
   page,
   type BomLineInput,
   type CreateBomBody,
@@ -211,6 +212,15 @@ export function useUpdateWorkstation() {
         version: input.station.version,
       }),
     ['workstations', 'work-centers', 'workstation-history'],
+  );
+}
+
+/** Planning's bookings on a workstation from the published schedules (next 14 days). */
+export function useWorkstationPlanningLoad(id: string | null) {
+  return useTenantQuery(
+    ['workstation-planning-load', id],
+    () => api(`/api/v1/workstations/${id}/planning-load`, { schema: WorkstationPlanningLoad }),
+    Boolean(id),
   );
 }
 
@@ -726,6 +736,21 @@ export function useUpdateWorkOrder() {
         schema: WorkOrder,
         command: true,
         version: input.workOrder.version,
+      }),
+    PRODUCTION_KEYS,
+  );
+}
+
+/** Hand a user-dated work order's dates back to planning (schedule slot, else the order's). */
+export function useFollowPlanning() {
+  return useInvalidatingMutation(
+    (workOrder: WorkOrder) =>
+      api(`/api/v1/work-orders/${workOrder.id}/follow-planning`, {
+        method: 'POST',
+        body: {},
+        schema: WorkOrder,
+        command: true,
+        version: workOrder.version,
       }),
     PRODUCTION_KEYS,
   );

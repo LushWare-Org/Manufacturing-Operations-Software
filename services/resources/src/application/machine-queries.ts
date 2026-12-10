@@ -78,49 +78,48 @@ export async function machineNames(db: Queryable, machines: Machine[]): Promise<
   const ids = (f: (m: Machine) => string | null) => [
     ...new Set(machines.map(f).filter((x): x is string => !!x)),
   ];
-  const [cats, mans, locs] = await Promise.all([
-    ids((m) => m.categoryId).length
-      ? db
-          .select({
-            id: machineCategoryTable.id,
-            code: machineCategoryTable.code,
-            name: machineCategoryTable.name,
-          })
-          .from(machineCategoryTable)
-          .where(
-            inArray(
-              machineCategoryTable.id,
-              ids((m) => m.categoryId),
-            ),
-          )
-      : [],
-    ids((m) => m.manufacturerId).length
-      ? db
-          .select({ id: machineManufacturerTable.id, name: machineManufacturerTable.name })
-          .from(machineManufacturerTable)
-          .where(
-            inArray(
-              machineManufacturerTable.id,
-              ids((m) => m.manufacturerId),
-            ),
-          )
-      : [],
-    ids((m) => m.locationId).length
-      ? db
-          .select({
-            id: assetLocationTable.id,
-            code: assetLocationTable.code,
-            name: assetLocationTable.name,
-          })
-          .from(assetLocationTable)
-          .where(
-            inArray(
-              assetLocationTable.id,
-              ids((m) => m.locationId),
-            ),
-          )
-      : [],
-  ]);
+  // One query at a time: a transaction client cannot run queries concurrently.
+  const cats = await (ids((m) => m.categoryId).length
+    ? db
+        .select({
+          id: machineCategoryTable.id,
+          code: machineCategoryTable.code,
+          name: machineCategoryTable.name,
+        })
+        .from(machineCategoryTable)
+        .where(
+          inArray(
+            machineCategoryTable.id,
+            ids((m) => m.categoryId),
+          ),
+        )
+    : []);
+  const mans = await (ids((m) => m.manufacturerId).length
+    ? db
+        .select({ id: machineManufacturerTable.id, name: machineManufacturerTable.name })
+        .from(machineManufacturerTable)
+        .where(
+          inArray(
+            machineManufacturerTable.id,
+            ids((m) => m.manufacturerId),
+          ),
+        )
+    : []);
+  const locs = await (ids((m) => m.locationId).length
+    ? db
+        .select({
+          id: assetLocationTable.id,
+          code: assetLocationTable.code,
+          name: assetLocationTable.name,
+        })
+        .from(assetLocationTable)
+        .where(
+          inArray(
+            assetLocationTable.id,
+            ids((m) => m.locationId),
+          ),
+        )
+    : []);
   return {
     categories: new Map(cats.map((c) => [c.id, c])),
     manufacturers: new Map(mans.map((c) => [c.id, c])),

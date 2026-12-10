@@ -15,6 +15,7 @@ const inventory = process.env.MOM_INVENTORY_URL ?? 'http://localhost:8106';
 const maintenance = process.env.MOM_MAINTENANCE_URL ?? 'http://localhost:8107';
 const quality = process.env.MOM_QUALITY_URL ?? 'http://localhost:8108';
 const procurement = process.env.MOM_PROCUREMENT_URL ?? 'http://localhost:8109';
+const planning = process.env.MOM_PLANNING_URL ?? 'http://localhost:8110';
 
 export default defineConfig({
   plugins: [react()],
@@ -64,6 +65,8 @@ export default defineConfig({
       '/api/v1/quality': quality,
       // Procurement Management (Module H): every route lives under /api/v1/procurement.
       '/api/v1/procurement': procurement,
+      // Planning & Scheduling (Module I): every route lives under /api/v1/planning.
+      '/api/v1/planning': planning,
     },
   },
   // Back-office app: ~250 KB gzipped, mostly Mantine. Split routes when modules grow.

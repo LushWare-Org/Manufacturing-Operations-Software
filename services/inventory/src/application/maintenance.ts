@@ -5,15 +5,25 @@
  *  2. publish `lot.expiring` once per lot inside the warning window;
  *  3. publish `lot.expired` once per expired lot and, with `auto_block_expired`, move its
  *     available stock to `blocked` with a system status-change movement;
- *  4. reconcile: balances = Σ ledger, reserved = Σ open allocations (reported, never "fixed").
+ *  4. reconcile: balances = Σ ledger, reserved = Σ open allocations (reported, never "fixed");
+ *  5. publish the state of units and conversions whose current version was never published
+ *     (rows from before the unit catalog was published, or a missed publication).
  */
 import { sql } from 'drizzle-orm';
-import type { Database } from '@mom/service-kit';
+import { appendAggregates, type Database } from '@mom/service-kit';
+import type { JsonObject } from '@mom/kernel';
 import { fmt } from '../domain/quantities';
 import { InventoryRecord } from '../domain/rules';
-import { dayOrNull, rows } from '../infrastructure/sql';
+import { dayOrNull, rows, uuidArray } from '../infrastructure/sql';
+import {
+  catalogRecord,
+  conversionState,
+  uomState,
+  type ConversionRow,
+  type UomRow,
+} from './catalog';
 import { getItem, loadPolicy, type LotRow } from './common';
-import { OutboxSink, systemEnv } from './events';
+import { OutboxSink, SYSTEM_ACTOR, SYSTEM_USER, systemEnv } from './events';
 import { insertMovement, postMovement } from './ledger';
 import { expireReservations } from './reservations';
 import { integrity } from './reports';
@@ -26,6 +36,7 @@ export interface InventoryMaintenanceResult {
   lotsBlocked: number;
   ledgerDrift: number;
   reservationDrift: number;
+  unitStatesPublished: number;
   failures: number;
 }
 
@@ -41,12 +52,15 @@ export async function runInventoryMaintenance(
     lotsBlocked: 0,
     ledgerDrift: 0,
     reservationDrift: 0,
+    unitStatesPublished: 0,
     failures: 0,
   };
   const tenants = await db.systemTx((tx) =>
     rows<{ tenant_id: string }>(
       tx,
-      sql`SELECT tenant_id FROM inventory.site_ref UNION SELECT tenant_id FROM inventory.inventory_lot ORDER BY 1`,
+      sql`SELECT tenant_id FROM inventory.site_ref UNION SELECT tenant_id FROM inventory.inventory_lot
+          UNION SELECT tenant_id FROM inventory.uom UNION SELECT tenant_id FROM inventory.uom_conversion
+          ORDER BY 1`,
     ),
   );
   for (const { tenant_id: tenantId } of tenants) {
@@ -68,6 +82,9 @@ async function maintainTenant(
   now: Date,
   result: InventoryMaintenanceResult,
 ) {
+  // 5. first: a unit catalog not yet published blocks other services' conversions.
+  result.unitStatesPublished += await publishUnitCatalog(db, tenantId, now);
+
   // 1. reservations
   await db.tenantTx(tenantId, async (tx) => {
     const outbox = new OutboxSink();
@@ -206,4 +223,50 @@ async function maintainTenant(
   if (report.ledger_drift.length > 0 || report.reservation_drift.length > 0) {
     console.error(`inventory reconciliation drift for tenant ${tenantId}`, JSON.stringify(report));
   }
+}
+
+/** Units and conversions whose current version was never published as state. */
+export async function publishUnitCatalog(db: Database, tenantId: string, now: Date) {
+  return db.tenantTx(tenantId, async (tx) => {
+    const units = await rows<UomRow>(
+      tx,
+      sql`SELECT * FROM inventory.uom WHERE state_published_version IS DISTINCT FROM version
+          ORDER BY id FOR UPDATE SKIP LOCKED`,
+    );
+    const conversions = await rows<ConversionRow>(
+      tx,
+      sql`SELECT * FROM inventory.uom_conversion WHERE state_published_version IS DISTINCT FROM version
+          ORDER BY id FOR UPDATE SKIP LOCKED`,
+    );
+    const records = [
+      ...units.map((u) =>
+        catalogRecord('uom', u, 'published', uomState(u) as unknown as JsonObject, now),
+      ),
+      ...conversions.map((c) =>
+        catalogRecord(
+          'uom_conversion',
+          c,
+          'published',
+          conversionState(c) as unknown as JsonObject,
+          now,
+        ),
+      ),
+    ];
+    if (records.length === 0) return 0;
+    await appendAggregates(
+      tx,
+      db.platform,
+      records,
+      { tenantId, actor: SYSTEM_ACTOR, actorId: SYSTEM_USER },
+      now,
+    );
+    await tx.execute(
+      sql`UPDATE inventory.uom SET state_published_version = version WHERE id = ANY(${uuidArray(units.map((u) => u.id))})`,
+    );
+    await tx.execute(
+      sql`UPDATE inventory.uom_conversion SET state_published_version = version
+          WHERE id = ANY(${uuidArray(conversions.map((c) => c.id))})`,
+    );
+    return records.length;
+  });
 }

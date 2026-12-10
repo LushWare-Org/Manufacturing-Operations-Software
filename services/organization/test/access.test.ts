@@ -39,6 +39,10 @@ import {
   PROCUREMENT_PERMISSIONS,
   PROCUREMENT_ROLE_GRANTS,
 } from '../src/migrations/0009-procurement-permissions';
+import {
+  PLANNING_PERMISSIONS,
+  PLANNING_ROLE_GRANTS,
+} from '../src/migrations/0010-planning-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -114,6 +118,9 @@ describe('RBAC guard rails', () => {
       'procurement_manager',
       'buyer',
       'receiving_officer',
+      'planner',
+      'scheduling_supervisor',
+      'planning_administrator',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -282,6 +289,40 @@ describe('workforce permissions', () => {
     expect(role('employee')).toContain('procurement.requisition.create');
     expect(role('employee')).not.toContain('procurement.po.read');
     expect(role('read_only')).not.toContain('procurement.requisition.create');
+  });
+
+  it('grants planning permissions that exist, with separation of duties', () => {
+    const catalog = new Set(PLANNING_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(PLANNING_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    // Planners build and simulate but never approve, publish or override.
+    expect(role('planner')).toContain('planning.schedule.create');
+    expect(role('planner')).toContain('planning.revision.create');
+    for (const p of [
+      'planning.plan.approve',
+      'planning.schedule.approve',
+      'planning.schedule.publish',
+      'planning.revision.approve',
+      'planning.priority.override',
+      'planning.config.manage',
+    ]) {
+      expect(role('planner'), p).not.toContain(p);
+    }
+    expect(role('scheduling_supervisor')).toContain('planning.schedule.publish');
+    expect(role('scheduling_supervisor')).not.toContain('planning.config.manage');
+    expect(role('planning_administrator')).toContain('planning.config.manage');
+    expect(role('planning_administrator')).not.toContain('planning.schedule.create');
+    expect(role('factory_manager')).toContain('planning.schedule.approve');
+    expect(role('factory_manager')).not.toContain('planning.schedule.create');
+    expect(role('read_only')).toContain('planning.schedule.read');
+    expect(role('read_only')).not.toContain('planning.exception.manage');
   });
 });
 

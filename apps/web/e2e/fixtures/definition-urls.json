@@ -1,0 +1,8 @@
+[
+  "/routings/{routingId}",
+  "/routings/{routingId}/revisions",
+  "/routings/{routingId}/validate",
+  "/boms/{bomId}",
+  "/boms/{bomId}/revisions",
+  "/boms/{bomId}/validate"
+]

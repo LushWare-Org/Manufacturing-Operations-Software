@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "live-stack": "tsx --tsconfig ../../tsconfig.base.json src/live-stack.ts"
   },
   "dependencies": {
     "@mom/contracts": "workspace:*",
@@ -14,6 +15,7 @@
     "@mom/maintenance-service": "workspace:*",
     "@mom/quality-service": "workspace:*",
     "@mom/organization-service": "workspace:*",
+    "@mom/planning-service": "workspace:*",
     "@mom/product-definition-service": "workspace:*",
     "@mom/procurement-service": "workspace:*",
     "@mom/production-service": "workspace:*",

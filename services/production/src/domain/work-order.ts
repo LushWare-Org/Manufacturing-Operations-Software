@@ -7,7 +7,7 @@
  *   cancelled (no records) and rejected (pending/ready, reason) are terminal.
  */
 import Decimal from 'decimal.js';
-import type { WorkOrderAction, WorkOrderStatus } from '@mom/contracts';
+import type { PlannedDatesSource, WorkOrderAction, WorkOrderStatus } from '@mom/contracts';
 import {
   AggregateRoot,
   InvalidStateTransition,
@@ -109,6 +109,7 @@ export interface WorkOrderState {
   assignedBy: string | null;
   assignedAt: Date | null;
   notes: string | null;
+  plannedDatesSource: PlannedDatesSource;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -138,6 +139,7 @@ export class WorkOrder extends AggregateRoot {
   assignedBy: string | null;
   assignedAt: Date | null;
   notes: string | null;
+  plannedDatesSource: PlannedDatesSource;
   readonly createdAt: Date;
   updatedAt: Date;
   readonly createdBy: string | null;
@@ -165,6 +167,7 @@ export class WorkOrder extends AggregateRoot {
     this.assignedBy = s.assignedBy;
     this.assignedAt = s.assignedAt;
     this.notes = s.notes;
+    this.plannedDatesSource = s.plannedDatesSource;
     this.createdAt = s.createdAt;
     this.updatedAt = s.updatedAt;
     this.createdBy = s.createdBy;
@@ -187,6 +190,8 @@ export class WorkOrder extends AggregateRoot {
     status: 'pending' | 'ready';
     plannedStartAt: Date | null;
     plannedEndAt: Date | null;
+    /** Where the dates come from (default: copied from the order). */
+    plannedDatesSource?: PlannedDatesSource;
     notes: string | null;
     now: Date;
     actorId: string | null;
@@ -202,6 +207,7 @@ export class WorkOrder extends AggregateRoot {
     const zero = new Decimal(0);
     const wo = new WorkOrder({
       ...input,
+      plannedDatesSource: input.plannedDatesSource ?? 'order',
       id: uuid7(),
       processedQuantity: zero,
       goodQuantity: zero,
@@ -401,11 +407,78 @@ export class WorkOrder extends AggregateRoot {
         ],
       });
     }
+    // Dates set by hand are the user's: the published schedule no longer moves them.
+    if (changes.planned_start_at || changes.planned_end_at) this.plannedDatesSource = 'user';
     if (Object.keys(changes).length > 0) {
       this.updatedBy = actorId;
       this.event('updated', now, { changes });
     }
     return changes;
+  }
+
+  /** Not started, and its dates are not the user's: it may follow the planning schedule. */
+  get followsPlanning(): boolean {
+    return ['pending', 'ready'].includes(this.status) && this.plannedDatesSource !== 'user';
+  }
+
+  /**
+   * Move to the slot of its operation in the published schedule. Only work orders that have not
+   * started and whose dates were not set by a user follow it. Returns whether anything changed.
+   */
+  followSchedule(start: Date, end: Date, now: Date): boolean {
+    if (!this.followsPlanning) return false;
+    return this.setPlannedDates(start, end, 'schedule', now);
+  }
+
+  /** Back to the order's dates when the schedule no longer places its operation. */
+  followOrder(start: Date | null, end: Date | null, now: Date): boolean {
+    if (!this.followsPlanning || this.plannedDatesSource !== 'schedule') return false;
+    return this.setPlannedDates(start, end, 'order', now);
+  }
+
+  /**
+   * A user hands the dates back to planning: the operation's scheduled slot when there is one,
+   * otherwise the order's dates. Only before the work order starts.
+   */
+  followPlanning(
+    slot: { startAt: Date; endAt: Date } | null,
+    order: { start: Date | null; end: Date | null },
+    now: Date,
+    actorId: string | null,
+  ): boolean {
+    if (!['pending', 'ready'].includes(this.status)) {
+      throw new InvalidStateTransition(
+        `Work order ${this.workOrderNumber} is ${this.status}; only a work order that has not started follows planning`,
+        { code: 'WORK_ORDER_STARTED' },
+      );
+    }
+    return slot
+      ? this.setPlannedDates(slot.startAt, slot.endAt, 'schedule', now, actorId)
+      : this.setPlannedDates(order.start, order.end, 'order', now, actorId);
+  }
+
+  private setPlannedDates(
+    start: Date | null,
+    end: Date | null,
+    source: PlannedDatesSource,
+    now: Date,
+    actorId: string | null = null,
+  ): boolean {
+    const iso = (d: Date | null) => (d ? d.toISOString() : null);
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    if (iso(this.plannedStartAt) !== iso(start))
+      changes.planned_start_at = { from: iso(this.plannedStartAt), to: iso(start) };
+    if (iso(this.plannedEndAt) !== iso(end))
+      changes.planned_end_at = { from: iso(this.plannedEndAt), to: iso(end) };
+    const sourceChanged = this.plannedDatesSource !== source;
+    if (Object.keys(changes).length === 0 && !sourceChanged) return false;
+    this.plannedStartAt = start;
+    this.plannedEndAt = end;
+    this.plannedDatesSource = source;
+    this.updatedBy = actorId;
+    this.updatedAt = now;
+    this.event('updated', now, { changes, planned_dates_source: source });
+    return true;
   }
 
   addQuantities(q: Quantities, now: Date): void {

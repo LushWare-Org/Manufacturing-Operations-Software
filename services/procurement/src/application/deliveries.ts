@@ -661,11 +661,14 @@ export async function rollUpDelivery(env: Env, deliveryId: string | null) {
 export async function flagDelayedDeliveries(env: Env) {
   const due = await rows<DeliveryRow & { time_zone: string }>(
     env.tx,
-    sql`SELECT ${COLS}, s.time_zone FROM procurement.supplier_delivery d
-        JOIN procurement.site_ref s ON s.id = d.site_id
-        WHERE d.status IN ('expected', 'shipped', 'in_transit') AND NOT d.is_delayed
-          AND d.expected_arrival_date IS NOT NULL AND d.expected_arrival_date < ${env.now.toISOString().slice(0, 10)}::date
-        ORDER BY d.expected_arrival_date LIMIT 200 FOR UPDATE OF d SKIP LOCKED`,
+    // COLS are unqualified: select them from the delivery alone, then add the plant's time zone.
+    sql`SELECT x.*, s.time_zone FROM (
+          SELECT ${COLS} FROM procurement.supplier_delivery d
+          WHERE d.status IN ('expected', 'shipped', 'in_transit') AND NOT d.is_delayed
+            AND d.expected_arrival_date IS NOT NULL AND d.expected_arrival_date < ${env.now.toISOString().slice(0, 10)}::date
+          ORDER BY d.expected_arrival_date LIMIT 200 FOR UPDATE OF d SKIP LOCKED
+        ) x JOIN procurement.site_ref s ON s.id = x.site_id
+        ORDER BY x.expected_arrival_date`,
   );
   for (const d of due) {
     await env.tx

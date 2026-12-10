@@ -14,6 +14,8 @@
     "format:check": "prettier --check .",
     "test": "turbo run test --concurrency 1",
     "test:unit": "turbo run test:unit",
+    "test:browser": "pnpm --filter @mom/web test:browser",
+    "test:live": "pnpm --filter @mom/web test:live",
     "migrate": "turbo run migrate --concurrency 1",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:unit"
   },

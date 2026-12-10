@@ -1,7 +1,7 @@
 /**
  * Multi-level BOM explosion and where-used (docs/DEV_SECTIONS/B §4.2).
  *
- *   requirement = line quantity / base quantity × parent quantity × (1 + scrap % / 100)
+ *   requirement = line quantity (base unit) / base quantity × parent quantity × (1 + scrap % / 100)
  *
  * A component is exploded further with its effective BOM on the given date for the
  * BOM's plant (active, effective, plant-specific preferred over all-plants), so scrap
@@ -11,7 +11,7 @@ import Decimal from 'decimal.js';
 import type { BomExplosion, DefinitionStatus, ExplosionLine, WhereUsedEntry } from '@mom/contracts';
 import { Conflict } from '@mom/kernel';
 import type { Queryable } from '@mom/service-kit';
-import { Bom } from '../domain/bom';
+import { Bom, baseQuantity } from '../domain/bom';
 import { BomRepository } from '../infrastructure/bom.repository';
 import { MAX_DEPTH, ReferenceRepository } from '../infrastructure/reference.repository';
 import { itemSummary } from './boms';
@@ -57,10 +57,11 @@ export async function explode(
         path,
         parentItemId: bom.itemId,
         itemId: line.componentItemId,
-        quantityPer: line.quantity,
+        // In the component's base unit, so totals across lines and levels add up.
+        quantityPer: baseQuantity(line),
         scrap: line.scrapPercentage,
         required,
-        uom: line.uom,
+        uom: line.baseUom,
         optional: line.isOptional,
         child,
       });

@@ -444,6 +444,37 @@ async function insertTask(
       });
     }
   }
+  // Planning booked the employee for another order at that time (I §12.2): an exclusive task
+  // takes them away from it, so it needs a reason (and the override permission).
+  let planningOverride: string | null = null;
+  if (exclusive) {
+    const booked = await one<{
+      schedule_number: string;
+      order_number: string;
+      operation_code: string | null;
+    }>(
+      ctx.tx,
+      sql`SELECT schedule_number, order_number, operation_code FROM workforce.planning_employee_reservation
+          WHERE employee_id = ${t.employee.id} AND start_at < ${t.to} AND end_at > ${t.from}
+            ${t.workOrder ? sql`AND production_order_id <> ${t.workOrder.order_id}` : sql``}
+          ORDER BY start_at LIMIT 1`,
+    );
+    if (booked) {
+      const reason = t.overrideReason?.trim();
+      if (!reason || !ctx.principal.can(P.TASK_OVERRIDE, t.siteId)) {
+        throw new Conflict(
+          `Planning booked the employee for ${booked.order_number}${booked.operation_code ? ` · ${booked.operation_code}` : ''} (${booked.schedule_number}) at that time`,
+          {
+            code: 'PLANNING_BOOKING_CONFLICT',
+            details: { ...booked, override_requires: P.TASK_OVERRIDE },
+          },
+        );
+      }
+      planningOverride = reason;
+      check.warnings.push('planning_booking');
+    }
+  }
+  const overrideReason = check.overrideReason ?? planningOverride;
   const id = uuid7();
   await withConflicts(ctx, CONFLICT_CODES, () =>
     ctx.tx.execute(sql`
@@ -454,7 +485,7 @@ async function insertTask(
       VALUES (${id}, ${ctx.tenantId}, ${t.siteId}, ${t.employee.id}, ${t.taskSource}, ${t.workOrder?.id ?? null},
         ${t.workOrder?.order_id ?? null}, ${t.workOrder?.operation_id ?? null}, ${t.workstationId}, ${t.externalReference},
         ${t.role}, ${t.responsibility}, ${exclusive}, ${t.from}, ${t.to}, 0, 'planned', ${check.status},
-        ${check.snapshot ? JSON.stringify(check.snapshot) : null}::jsonb, ${check.overrideReason}, ${t.replaces},
+        ${check.snapshot ? JSON.stringify(check.snapshot) : null}::jsonb, ${overrideReason}, ${t.replaces},
         ${ctx.principal.id}, 1, ${ctx.now}, ${ctx.now}, ${ctx.principal.id}, ${ctx.principal.id})`),
   );
   ctx.track(

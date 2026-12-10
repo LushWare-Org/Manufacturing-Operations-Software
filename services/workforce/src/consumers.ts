@@ -12,6 +12,8 @@
  *   mom.resources.machine.state.v1         → workforce.machine_ref
  *   mom.production.work_order.state.v1     → workforce.work_order_ref; a completed, cancelled or
  *                                            rejected work order closes its open task assignments
+ *   mom.planning.schedule.{published,released}.v1 → workforce.planning_employee_reservation
+ *                                            (crew bookings of the published schedules)
  */
 import { sql } from 'drizzle-orm';
 import {
@@ -21,6 +23,8 @@ import {
   MachineStateData,
   ORGANIZATION_EVENTS,
   ORGANIZATION_TOPICS,
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
   PRODUCTION_EVENTS,
   PRODUCTION_TOPICS,
   RESOURCES_EVENTS,
@@ -43,6 +47,10 @@ import {
 import { closeWorkOrderAssignments } from './application/assignments';
 import { OutboxSink } from './application/events';
 import {
+  mirrorPublishedSchedule,
+  releasePlanningSchedule,
+} from './application/planning-reservations';
+import {
   departmentRefTable,
   machineRefTable,
   memberRefTable,
@@ -55,6 +63,12 @@ import { one } from './infrastructure/sql';
 
 export const REFERENCE_DATA_CONSUMER = 'workforce.reference-data';
 export const WORK_ORDER_CONSUMER = 'workforce.work-orders';
+export const PLANNING_CONSUMER = 'workforce.planning-reservations';
+
+export const planningScheduleHandler: EventHandler = (event, tx) =>
+  event.type === PLANNING_EVENTS.SCHEDULE_RELEASED
+    ? releasePlanningSchedule(event, tx)
+    : mirrorPublishedSchedule(event, tx);
 
 export const siteRefHandler = referenceHandler(siteRefTable, (data) => {
   const site = SiteStateData.parse(data);
@@ -178,5 +192,16 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
       PRODUCTION_EVENTS.WORK_ORDER_STATE,
       workOrderHandler(db),
     ),
+    new EventConsumer(db, PLANNING_CONSUMER, options)
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_PUBLISHED,
+        planningScheduleHandler,
+      )
+      .on(
+        PLANNING_TOPICS.SCHEDULE_EVENTS,
+        PLANNING_EVENTS.SCHEDULE_RELEASED,
+        planningScheduleHandler,
+      ),
   ];
 }

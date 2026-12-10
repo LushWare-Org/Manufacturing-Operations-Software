@@ -29,21 +29,36 @@ const META: AggregateMeta = {
 
 const OPERATION_CODE = /^[A-Za-z0-9._/-]{1,20}$/;
 
-export interface BomAlternativeState {
-  id: string;
-  itemId: string;
+/**
+ * A quantity entered in `uom`, and its factor to the item's base unit (inventory's unit catalog,
+ * resolved by the application layer when the line is saved). Published downstream in the base
+ * unit, so production, planning and inventory never see another unit.
+ */
+export interface Converted {
   quantity: string;
   uom: string;
+  baseUom: string;
+  conversionFactor: string;
+}
+
+/** `quantity × factor` in the base unit (six decimals, as stored everywhere). */
+export const baseQuantity = (c: Pick<Converted, 'quantity' | 'conversionFactor'>): string =>
+  new Decimal(c.quantity)
+    .times(c.conversionFactor)
+    .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+    .toFixed();
+
+export interface BomAlternativeState extends Converted {
+  id: string;
+  itemId: string;
   priority: number;
   notes: string | null;
 }
 
-export interface BomLineState {
+export interface BomLineState extends Converted {
   id: string;
   lineNo: number;
   componentItemId: string;
-  quantity: string;
-  uom: string;
   scrapPercentage: string;
   isOptional: boolean;
   consumeAtOperation: string | null;
@@ -52,8 +67,13 @@ export interface BomLineState {
   alternatives: BomAlternativeState[];
 }
 
-/** Line input with units already resolved (default = the component's base unit). */
-export interface BomLineData {
+type Conversion = Pick<Converted, 'baseUom' | 'conversionFactor'>;
+
+/**
+ * Line input with units already resolved (default = the component's base unit). The factor is
+ * set by the application layer after the change (`Partial`: a copy keeps the stored one).
+ */
+export interface BomLineData extends Partial<Conversion> {
   componentItemId: string;
   quantity: string;
   uom: string;
@@ -63,7 +83,7 @@ export interface BomLineData {
   issueMethod: IssueMethod;
   notes: string | null;
   lineNo?: number | null;
-  alternatives: Omit<BomAlternativeState, 'id'>[];
+  alternatives: (Omit<BomAlternativeState, 'id' | keyof Conversion> & Partial<Conversion>)[];
 }
 
 export interface BomState extends HeaderState {
@@ -280,21 +300,28 @@ export class Bom extends DefinitionHeader {
         errors.add('alternatives', 'Each alternative item may appear once', 'DUPLICATE');
       }
       seen.add(a.itemId);
+      const uom = a.uom.trim().toUpperCase();
       return {
         id: uuid7(),
         itemId: a.itemId,
         quantity: decimal(errors, 'alternatives.quantity', a.quantity, positive),
-        uom: a.uom.trim().toUpperCase(),
+        uom,
+        baseUom: a.baseUom ?? uom,
+        conversionFactor: a.conversionFactor ?? '1',
         priority: a.priority,
         notes: a.notes ?? null,
       };
     });
+    const uom = data.uom.trim().toUpperCase();
     return {
       id,
       lineNo,
       componentItemId: data.componentItemId,
       quantity,
-      uom: data.uom.trim().toUpperCase(),
+      uom,
+      // The application layer replaces both for a changed line (applyConversions).
+      baseUom: data.baseUom ?? uom,
+      conversionFactor: data.conversionFactor ?? '1',
       scrapPercentage,
       isOptional: data.isOptional,
       consumeAtOperation: data.consumeAtOperation,
@@ -357,6 +384,8 @@ export class Bom extends DefinitionHeader {
       componentItemId: current.componentItemId,
       quantity: patch.quantity ?? current.quantity,
       uom: patch.uom ?? current.uom,
+      baseUom: current.baseUom,
+      conversionFactor: current.conversionFactor,
       scrapPercentage: patch.scrapPercentage ?? current.scrapPercentage,
       isOptional: patch.isOptional ?? current.isOptional,
       consumeAtOperation:
@@ -417,14 +446,14 @@ export class Bom extends DefinitionHeader {
     return [...ids];
   }
 
-  /** Requirement of a line for `quantity` units of the parent, scrap included. */
+  /** Requirement of a line in the component's base unit for `quantity` units of the parent. */
   static requirement(
-    line: Pick<BomLineState, 'quantity' | 'scrapPercentage'>,
-    baseQuantity: string,
+    line: Pick<BomLineState, 'quantity' | 'conversionFactor' | 'scrapPercentage'>,
+    bomBaseQuantity: string,
     quantity: Decimal.Value,
   ): Decimal {
-    return new Decimal(line.quantity)
-      .div(baseQuantity)
+    return new Decimal(baseQuantity(line))
+      .div(bomBaseQuantity)
       .times(quantity)
       .times(new Decimal(1).plus(new Decimal(line.scrapPercentage).div(100)));
   }
@@ -455,16 +484,21 @@ export class Bom extends DefinitionHeader {
         id: l.id,
         line_no: l.lineNo,
         component_item_id: l.componentItemId,
-        quantity: l.quantity,
-        uom: l.uom,
+        // Downstream (production, planning) works in the base unit only.
+        quantity: baseQuantity(l),
+        uom: l.baseUom,
+        entered_quantity: l.quantity,
+        entered_uom: l.uom,
         scrap_percentage: l.scrapPercentage,
         is_optional: l.isOptional,
         consume_at_operation: l.consumeAtOperation,
         issue_method: l.issueMethod,
         alternatives: l.alternatives.map((a) => ({
           item_id: a.itemId,
-          quantity: a.quantity,
-          uom: a.uom,
+          quantity: baseQuantity(a),
+          uom: a.baseUom,
+          entered_quantity: a.quantity,
+          entered_uom: a.uom,
           priority: a.priority,
         })),
       })),

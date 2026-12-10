@@ -2,14 +2,17 @@
  * production-service against a real PostgreSQL (docs/DEV_SECTIONS/B §4–5):
  * the full order lifecycle with the quantity model (output, scrap, rework, resolution,
  * reversal), snapshots with phantom expansion, completion rules, concurrency and
- * idempotency, plant and organization isolation (HTTP and RLS), permissions, and
- * integrity enforced by the database itself.
+ * idempotency, plant and organization isolation (HTTP and RLS), permissions,
+ * integrity enforced by the database itself, and the published planning schedule
+ * projected beside production's own planned dates.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   MANUFACTURING_DEFINITION_EVENTS,
   ORGANIZATION_EVENTS,
+  PLANNING_EVENTS,
+  PLANNING_TOPICS,
   PRODUCT_DEFINITION_EVENTS,
   RESOURCES_EVENTS,
 } from '@mom/contracts';
@@ -30,7 +33,9 @@ import {
 } from '@mom/service-kit/testing';
 import { createProductionApp } from '../src/app';
 import {
+  PLANNING_CONSUMER,
   bomRefHandler,
+  buildConsumers,
   itemRefHandler,
   routingRefHandler,
   siteRefHandler,
@@ -860,5 +865,435 @@ describe('database integrity', () => {
 
   it('migrations match the Drizzle model', async () => {
     expect(await verifySchema(URLS.owner, PRODUCTION_TABLES)).toEqual([]);
+  });
+});
+
+describe('published schedule from planning (I §11 M12)', () => {
+  const T = (hhmm: string) => `2026-12-14T${hhmm}:00.000Z`;
+  let seq = 0;
+
+  /** A schedule.published event as planning emits it, published at `publishedAt`. */
+  function published(
+    schedule: { id: string; number: string; version: number },
+    publishedAt: string,
+    ops: { order: any; code: string; start: string; end: string; station?: string }[],
+  ) {
+    const event = stateEvent(PLANNING_EVENTS.SCHEDULE_PUBLISHED, tenant, schedule.id, {
+      schedule_id: schedule.id,
+      schedule_number: schedule.number,
+      version_id: uuid7(),
+      version_no: schedule.version,
+      previous_version_id: null,
+      revision_id: null,
+      site_id: w.plantA,
+      plan_id: null,
+      operations: ops.map((o) => ({
+        scheduled_operation_id: uuid7(),
+        production_order_id: o.order.id,
+        order_number: o.order.order_number,
+        operation_code: o.code,
+        sequence: Number(o.code),
+        work_center_id: null,
+        resource_type: o.station ? 'workstation' : null,
+        resource_id: o.station ? w.ws[o.station]! : null,
+        start_at: T(o.start),
+        end_at: T(o.end),
+        quantity: '10',
+      })),
+    });
+    return { ...event, time: publishedAt };
+  }
+
+  /** Deliver through the real consumer (topic and type routing, inbox de-duplication). */
+  async function deliver(event: object) {
+    const consumer = buildConsumers(db, {
+      dlqPublisher: { publish: async () => {} },
+      maxAttempts: 1,
+      log: { warn() {}, error() {}, info() {} },
+    }).find((c) => c.name === PLANNING_CONSUMER)!;
+    seq += 1;
+    return consumer.handle({
+      topic: PLANNING_TOPICS.SCHEDULE_EVENTS,
+      key: null,
+      value: JSON.stringify(event),
+      headers: [],
+      partition: 0,
+      offset: String(seq),
+    });
+  }
+
+  const slots = async (orderId: string) =>
+    Object.fromEntries(
+      (await get(`/production-orders/${orderId}/operations`)).map((op: any) => [
+        op.operation_code,
+        op.schedule && [op.schedule.start_at, op.schedule.end_at, op.schedule.resource_id],
+      ]),
+    );
+
+  const released = (scheduleId: string, number: string, at: string) => ({
+    ...stateEvent(PLANNING_EVENTS.SCHEDULE_RELEASED, tenant, scheduleId, {
+      schedule_id: scheduleId,
+      schedule_number: number,
+      site_id: w.plantA,
+      status: 'archived',
+      reason: null,
+      published_version_id: null,
+    }),
+    time: at,
+  });
+
+  const workOrders = async (orderId: string) =>
+    Object.fromEntries(
+      (await get(`/production-orders/${orderId}/work-orders`)).map((x: any) => [
+        x.operation_code,
+        [x.planned_start_at, x.planned_end_at, x.planned_dates_source],
+      ]),
+    );
+
+  /**
+   * Browser fixture (apps/web/e2e/fixtures/production.json): opt-in, run with
+   * CAPTURE_BROWSER_FIXTURES=<output file>. An order after a published schedule reached it.
+   */
+  it.runIf(Boolean(process.env.CAPTURE_BROWSER_FIXTURES))(
+    'captures the browser fixture',
+    async () => {
+      const fs = await import('node:fs');
+      const { order: a } = await releasedOrder('10');
+      await deliver(
+        published(
+          { id: uuid7(), number: 'SCH-2026-00001', version: 1 },
+          '2026-12-10T10:00:00.000Z',
+          [
+            { order: a, code: '0010', start: '08:00', end: '09:00', station: 'CNC-1' },
+            { order: a, code: '0020', start: '09:00', end: '10:00', station: 'ASM-1' },
+          ],
+        ),
+      );
+      const base = `/production-orders/${a.id}`;
+      const fixture = {
+        plantA: w.plantA,
+        order: await get(base),
+        progress: await get(`${base}/progress`),
+        operations: await get(`${base}/operations`),
+        workOrders: await get(`${base}/work-orders`),
+      };
+      fs.writeFileSync(
+        process.env.CAPTURE_BROWSER_FIXTURES!,
+        `${JSON.stringify(fixture, null, 2)}\n`,
+      );
+    },
+  );
+
+  it('moves work orders with the schedule unless a user set their dates, and releases', async () => {
+    const { order: a, wo20 } = await releasedOrder('10');
+    // A user sets the dates of 0020 by hand: they stay the user's.
+    const own = await client.patch(
+      `/api/v1/work-orders/${wo20.id}`,
+      { planned_end_at: T('23:00') },
+      ifMatch(wo20.version),
+    );
+    expect([own.status, own.body.planned_dates_source]).toEqual([200, 'user']);
+    const before = await workOrders(a.id);
+    expect(before['0010']![2]).toBe('order');
+    const wo10Id = (await get(`/production-orders/${a.id}/work-orders`)).find(
+      (x: any) => x.operation_code === '0010',
+    ).id;
+
+    const s1 = { id: uuid7(), number: 'SCH-2026-00010', version: 1 };
+    await deliver(
+      published(s1, '2026-12-10T10:00:00.000Z', [
+        { order: a, code: '0010', start: '08:00', end: '09:00', station: 'CNC-1' },
+        { order: a, code: '0020', start: '09:00', end: '10:00', station: 'ASM-1' },
+      ]),
+    );
+    expect(await workOrders(a.id)).toEqual({
+      '0010': [T('08:00'), T('09:00'), 'schedule'],
+      '0020': before['0020'],
+    });
+    // The move went through the domain: an update event and a state snapshot for workforce.
+    const moved = await ownerQuery<{ type: string; data: any }>(
+      URLS.owner,
+      `SELECT type, data FROM platform.outbox_event WHERE tenant_id = $1 AND aggregate_id = $2
+         AND type IN ('mom.production.work_order.updated.v1', 'mom.production.work_order.state.v1')
+       ORDER BY recorded_at`,
+      [tenant, wo10Id],
+    );
+    expect(moved.map((m) => m.type)).toContain('mom.production.work_order.updated.v1');
+    expect(moved.at(-1)).toMatchObject({
+      type: 'mom.production.work_order.state.v1',
+      data: { planned_start_at: T('08:00'), planned_end_at: T('09:00') },
+    });
+
+    // A new work order for 0010 takes the operation's slot.
+    const ops = await get(`/production-orders/${a.id}/operations`);
+    const op10 = ops.find((o: any) => o.operation_code === '0010');
+    const wo10 = (await get(`/production-orders/${a.id}/work-orders`)).find(
+      (x: any) => x.operation_code === '0010',
+    );
+    const shrink = await client.patch(
+      `/api/v1/work-orders/${wo10.id}`,
+      { planned_quantity: 6 },
+      ifMatch(wo10.version),
+    );
+    expect(shrink.status, JSON.stringify(shrink.body)).toBe(200);
+    // Changing only the quantity keeps the dates following the schedule.
+    expect(shrink.body.planned_dates_source).toBe('schedule');
+    const split = await client.post(
+      '/api/v1/work-orders',
+      { operation_id: op10.id, planned_quantity: 4 },
+      h(),
+    );
+    expect(split.body).toMatchObject({
+      planned_start_at: T('08:00'),
+      planned_end_at: T('09:00'),
+      planned_dates_source: 'schedule',
+    });
+
+    // Released (archived): the order loses the schedule, work orders go back to the order's dates.
+    expect(await deliver(released(s1.id, s1.number, '2026-12-10T12:00:00.000Z'))).toBe('processed');
+    expect((await get(`/production-orders/${a.id}`)).schedule).toBeNull();
+    expect(await slots(a.id)).toEqual({ '0010': null, '0020': null });
+    const after = (await get(`/production-orders/${a.id}/work-orders`)).filter(
+      (x: any) => x.operation_code === '0010',
+    );
+    expect(
+      after.map((x: any) => [x.planned_start_at, x.planned_end_at, x.planned_dates_source]),
+    ).toEqual([
+      [a.planned_start_at, a.planned_end_at, 'order'],
+      [a.planned_start_at, a.planned_end_at, 'order'],
+    ]);
+    expect((await workOrders(a.id))['0020']).toEqual(before['0020']);
+  });
+
+  it('hands user-dated work orders back to planning, before they start', async () => {
+    const { order: a, wo10, wo20 } = await releasedOrder('10');
+    const own = await client.patch(
+      `/api/v1/work-orders/${wo20.id}`,
+      { planned_start_at: '2026-12-20T06:00:00.000Z', planned_end_at: '2026-12-20T07:00:00.000Z' },
+      ifMatch(wo20.version),
+    );
+    expect(own.body.planned_dates_source).toBe('user');
+    // No schedule yet: following planning means the order's dates.
+    const back = await client.post(
+      `/api/v1/work-orders/${wo20.id}/follow-planning`,
+      {},
+      ifMatch(own.body.version),
+    );
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body).toMatchObject({
+      planned_start_at: a.planned_start_at,
+      planned_end_at: a.planned_end_at,
+      planned_dates_source: 'order',
+    });
+    // A stale version is refused.
+    const stale = await client.post(
+      `/api/v1/work-orders/${wo20.id}/follow-planning`,
+      {},
+      ifMatch(own.body.version),
+    );
+    expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+
+    // Dated by hand again, then a schedule arrives: it stays the user's until handed back.
+    const again = await client.patch(
+      `/api/v1/work-orders/${wo20.id}`,
+      { planned_start_at: '2026-12-20T06:00:00.000Z', planned_end_at: '2026-12-20T07:00:00.000Z' },
+      ifMatch(back.body.version),
+    );
+    await deliver(
+      published({ id: uuid7(), number: 'SCH-2026-00030', version: 1 }, '2026-12-10T10:00:00.000Z', [
+        { order: a, code: '0010', start: '08:00', end: '09:00', station: 'CNC-1' },
+        { order: a, code: '0020', start: '09:00', end: '10:00', station: 'ASM-1' },
+      ]),
+    );
+    expect((await workOrders(a.id))['0020']).toEqual([
+      '2026-12-20T06:00:00.000Z',
+      '2026-12-20T07:00:00.000Z',
+      'user',
+    ]);
+    const current = (await get(`/production-orders/${a.id}/work-orders`)).find(
+      (x: any) => x.id === wo20.id,
+    );
+    expect(current.version).toBe(again.body.version);
+    const followed = await client.post(
+      `/api/v1/work-orders/${wo20.id}/follow-planning`,
+      {},
+      ifMatch(current.version),
+    );
+    expect(followed.body).toMatchObject({
+      planned_start_at: T('09:00'),
+      planned_end_at: T('10:00'),
+      planned_dates_source: 'schedule',
+    });
+    const event = await ownerQuery<{ data: any }>(
+      URLS.owner,
+      `SELECT data FROM platform.outbox_event WHERE tenant_id = $1 AND aggregate_id = $2
+         AND type = 'mom.production.work_order.updated.v1' ORDER BY recorded_at DESC LIMIT 1`,
+      [tenant, wo20.id],
+    );
+    expect(event[0]!.data).toMatchObject({ planned_dates_source: 'schedule' });
+
+    // A started work order keeps its dates.
+    const fresh = (await get(`/production-orders/${a.id}/work-orders`)).find(
+      (x: any) => x.id === wo10.id,
+    );
+    const started = await client.post(
+      `/api/v1/work-orders/${wo10.id}/start`,
+      {},
+      ifMatch(fresh.version),
+    );
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    const refused = await client.post(
+      `/api/v1/work-orders/${wo10.id}/follow-planning`,
+      {},
+      ifMatch(started.body.version),
+    );
+    expect([refused.status, refused.body.code]).toEqual([409, 'WORK_ORDER_STARTED']);
+  });
+
+  it('flags orders and operations behind the published schedule', async () => {
+    const { order: a, wo10 } = await releasedOrder('10');
+    await act(`/work-orders/${wo10.id}/start`, wo10.version);
+    const past = (hh: string) => `2020-01-06T${hh}:00:00.000Z`;
+    const event = published(
+      { id: uuid7(), number: 'SCH-OLD', version: 1 },
+      '2026-12-10T10:00:00.000Z',
+      [],
+    );
+    event.data.operations = ['0010', '0020'].map((code, i) => ({
+      scheduled_operation_id: uuid7(),
+      production_order_id: a.id,
+      order_number: a.order_number,
+      operation_code: code,
+      sequence: Number(code),
+      work_center_id: null,
+      resource_type: null,
+      resource_id: null,
+      start_at: past(String(8 + i).padStart(2, '0')),
+      end_at: past(String(9 + i).padStart(2, '0')),
+      quantity: '10',
+    }));
+    await deliver(event);
+    expect((await get(`/production-orders/${a.id}`)).is_behind_schedule).toBe(true);
+    const ops = await get(`/production-orders/${a.id}/operations`);
+    expect(ops.map((o: any) => [o.operation_code, o.is_behind_schedule])).toEqual([
+      ['0010', true],
+      ['0020', true],
+    ]);
+    // A started work order keeps its dates; the pending one follows the (past) slot and is late.
+    const wos = await get(`/production-orders/${a.id}/work-orders`);
+    expect(wos.find((x: any) => x.operation_code === '0010').planned_dates_source).toBe('order');
+    expect(wos.find((x: any) => x.operation_code === '0020')).toMatchObject({
+      planned_dates_source: 'schedule',
+      is_delayed: true,
+    });
+  });
+
+  it('keeps production planned dates and follows the latest published version', async () => {
+    const { order: a, wo10 } = await releasedOrder('10');
+    const { order: b } = await releasedOrder('10');
+    const s1 = { id: uuid7(), number: 'SCH-2026-00001', version: 1 };
+
+    const v1 = published(s1, '2026-12-10T10:00:00.000Z', [
+      { order: a, code: '0010', start: '08:00', end: '09:00', station: 'CNC-1' },
+      { order: a, code: '0020', start: '09:00', end: '10:00', station: 'ASM-1' },
+      { order: b, code: '0010', start: '09:00', end: '10:00', station: 'CNC-2' },
+      { order: b, code: '0020', start: '10:00', end: '11:00', station: 'ASM-1' },
+    ]);
+    expect(await deliver(v1)).toBe('processed');
+    expect(await deliver(v1)).toBe('duplicate');
+
+    const aNow = await get(`/production-orders/${a.id}`);
+    expect(aNow.schedule).toEqual({
+      schedule_id: s1.id,
+      schedule_number: 'SCH-2026-00001',
+      version_id: v1.data.version_id,
+      version_no: 1,
+      start_at: T('08:00'),
+      end_at: T('10:00'),
+      published_at: '2026-12-10T10:00:00.000Z',
+    });
+    // Production's own dates and the order's version are untouched.
+    expect([aNow.planned_start_at, aNow.planned_end_at, aNow.version]).toEqual([
+      a.planned_start_at,
+      a.planned_end_at,
+      a.version,
+    ]);
+    expect(await slots(a.id)).toEqual({
+      '0010': [T('08:00'), T('09:00'), w.ws['CNC-1']],
+      '0020': [T('09:00'), T('10:00'), w.ws['ASM-1']],
+    });
+    const ops = await get(`/production-orders/${a.id}/operations`);
+    expect(ops[0].schedule).toMatchObject({ resource_type: 'workstation', quantity: '10' });
+
+    // An order edit with the version read before the projection still succeeds.
+    const edit = await client.patch(
+      `/api/v1/production-orders/${a.id}`,
+      { priority: 2 },
+      ifMatch(a.version),
+    );
+    expect(edit.status, JSON.stringify(edit.body)).toBe(200);
+    // ...and saving the order does not wipe the projection.
+    expect(edit.body.schedule).toMatchObject({ version_no: 1, start_at: T('08:00') });
+
+    // A late event (published before v1) changes nothing.
+    const late = published({ ...s1, version: 1 }, '2026-12-10T09:00:00.000Z', [
+      { order: a, code: '0010', start: '13:00', end: '14:00' },
+    ]);
+    expect(await deliver(late)).toBe('processed');
+    expect((await get(`/production-orders/${a.id}`)).schedule.start_at).toBe(T('08:00'));
+
+    // Operation 0010 of A starts; v2 moves 0020 and leaves out B and A's 0010. (The work order
+    // followed the schedule, so its version moved on.)
+    const wo10now = await get(`/work-orders/${wo10.id}`);
+    expect(wo10now.planned_dates_source).toBe('schedule');
+    expect((await act(`/work-orders/${wo10.id}/start`, wo10now.version)).status).toBe(200);
+    await record(wo10.id, { good_quantity: 1 });
+    const v2 = published({ ...s1, version: 2 }, '2026-12-10T11:00:00.000Z', [
+      { order: a, code: '0020', start: '11:00', end: '12:00', station: 'ASM-1' },
+    ]);
+    expect(await deliver(v2)).toBe('processed');
+    const aV2 = await get(`/production-orders/${a.id}`);
+    expect(aV2.schedule).toMatchObject({ version_no: 2, start_at: T('11:00'), end_at: T('12:00') });
+    // The started operation keeps the slot it runs in.
+    expect(await slots(a.id)).toEqual({
+      '0010': [T('08:00'), T('09:00'), w.ws['CNC-1']],
+      '0020': [T('11:00'), T('12:00'), w.ws['ASM-1']],
+    });
+    expect((await get(`/production-orders/${b.id}`)).schedule).toBeNull();
+    expect(await slots(b.id)).toEqual({ '0010': null, '0020': null });
+
+    // B moves to another schedule; a later-numbered but earlier-published S1 version loses.
+    const s2 = { id: uuid7(), number: 'SCH-2026-00002', version: 1 };
+    await deliver(
+      published(s2, '2026-12-10T12:00:00.000Z', [
+        { order: b, code: '0010', start: '14:00', end: '15:00', station: 'CNC-2' },
+      ]),
+    );
+    await deliver(
+      published({ ...s1, version: 3 }, '2026-12-10T11:30:00.000Z', [
+        { order: a, code: '0020', start: '11:00', end: '12:00', station: 'ASM-1' },
+        { order: b, code: '0010', start: '16:00', end: '17:00', station: 'CNC-1' },
+      ]),
+    );
+    expect((await get(`/production-orders/${b.id}`)).schedule).toMatchObject({
+      schedule_number: 'SCH-2026-00002',
+      start_at: T('14:00'),
+    });
+    // S1 v3 still applies to A, which S1 holds.
+    expect((await get(`/production-orders/${a.id}`)).schedule).toMatchObject({ version_no: 3 });
+
+    // Orders production does not know (yet) are skipped without failing the event.
+    expect(
+      await deliver(
+        published({ id: uuid7(), number: 'SCH-X', version: 1 }, '2026-12-10T13:00:00.000Z', [
+          {
+            order: { id: uuid7(), order_number: 'MO-X' },
+            code: '0010',
+            start: '08:00',
+            end: '09:00',
+          },
+        ]),
+      ),
+    ).toBe('processed');
   });
 });

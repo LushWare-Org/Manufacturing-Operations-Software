@@ -9,6 +9,7 @@ import {
   jsonb,
   numeric,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -468,6 +469,44 @@ export const machineEventTable = resources.table('machine_event', {
   createdAt: ts('created_at').notNull(),
 });
 
+/** Latest planning schedule version mirrored as machine reservations (one row per schedule). */
+export const planningScheduleMirrorTable = resources.table(
+  'planning_schedule_mirror',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    scheduleId: uuid('schedule_id').notNull(),
+    scheduleNumber: varchar('schedule_number', { length: 40 }).notNull(),
+    versionNo: integer('version_no').notNull(),
+    publishedAt: ts('published_at'),
+    releasedAt: ts('released_at'),
+    updatedAt: ts('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ name: 'pk_planning_schedule_mirror', columns: [t.tenantId, t.scheduleId] })],
+);
+
+/** Planning's workstation bookings of the published schedules (read model, �12.2). */
+export const planningWorkstationReservationTable = resources.table(
+  'planning_workstation_reservation',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    workstationId: uuid('workstation_id').notNull(),
+    scheduleId: uuid('schedule_id').notNull(),
+    scheduleNumber: varchar('schedule_number', { length: 40 }).notNull(),
+    versionId: uuid('version_id').notNull(),
+    versionNo: integer('version_no').notNull(),
+    scheduledOperationId: uuid('scheduled_operation_id').notNull(),
+    productionOrderId: uuid('production_order_id').notNull(),
+    orderNumber: varchar('order_number', { length: 40 }).notNull(),
+    operationCode: varchar('operation_code', { length: 40 }),
+    quantity: num('quantity').notNull(),
+    startAt: ts('start_at').notNull(),
+    endAt: ts('end_at').notNull(),
+    createdAt: ts('created_at').notNull(),
+  },
+);
+
 export const MACHINE_TABLES = [
   departmentRefTable,
   machineCategoryTable,
@@ -494,4 +533,6 @@ export const MACHINE_TABLES = [
   violationTable,
   connectivityEventTable,
   machineEventTable,
+  planningScheduleMirrorTable,
+  planningWorkstationReservationTable,
 ];

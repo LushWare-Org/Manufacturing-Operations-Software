@@ -35,8 +35,10 @@ import {
   belowReorderHandler,
   inspectionHandler,
   itemRefHandler,
+  planningRequestHandler,
   receiptProcessedHandler,
   siteRefHandler,
+  uomConversionRefHandler,
 } from '../src/consumers';
 import { PROCUREMENT_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
@@ -691,6 +693,159 @@ describe('purchase orders, receiving and the inventory handshake', () => {
       lot_number: 'L-1',
       lot: { expires_on: '2027-06-30' },
     });
+  });
+});
+
+describe('planning integration', () => {
+  it('publishes open purchase-order supply when it changes', async () => {
+    const supplier = await approvedSupplier('SUPA');
+    const po = await issuedPo(supplier.id, '100');
+    await runProcurementMaintenance(db, clock.now());
+    const feed1 = await outbox('mom.procurement.purchase_order.supply_changed.v1');
+    expect(feed1).toHaveLength(1);
+    expect(feed1[0]!.data).toMatchObject({
+      purchase_order_id: po.id,
+      site_id: w.plantA,
+      status: 'issued',
+    });
+    expect(feed1[0]!.data.lines).toEqual([
+      expect.objectContaining({ item_id: w.bolt, outstanding_quantity: '100' }),
+    ]);
+    // Nothing changed: nothing published.
+    const again = await runProcurementMaintenance(db, clock.now());
+    expect(again.supplyPublished).toBe(0);
+  });
+
+  it('turns planning procurement requests into demand signals', async () => {
+    const requestId = uuid7();
+    const data = {
+      request_id: requestId,
+      request_number: 'MPR-000001',
+      site_id: w.plantA,
+      item_id: w.steel,
+      item_code: 'STEEL',
+      quantity: '30',
+      uom: 'EA',
+      need_date: '2026-12-09',
+      plan_id: null,
+      production_order_ids: [],
+    };
+    await feed(
+      planningRequestHandler(db),
+      'mom.planning.material.procurement_requested.v1',
+      requestId,
+      data,
+      {
+        siteId: w.plantA,
+      },
+    );
+    // Redelivery is idempotent.
+    await feed(
+      planningRequestHandler(db),
+      'mom.planning.material.procurement_requested.v1',
+      requestId,
+      data,
+      {
+        siteId: w.plantA,
+      },
+    );
+    const signals = ok(await get('/demand-signals?status=open'));
+    const mine = signals.items.filter((s: any) => s.reference_number === 'MPR-000001');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ source_type: 'production_shortage', quantity: '30' });
+  });
+});
+
+describe('purchase units', () => {
+  it('orders in a unit other than the base unit, converting for planning and inventory', async () => {
+    await feed(uomConversionRefHandler, INVENTORY_EVENTS.UOM_CONVERSION_STATE, uuid7(), {
+      conversion_id: uuid7(),
+      item_id: w.bolt,
+      from_uom: 'BOX',
+      to_uom: 'EA',
+      factor: '12',
+      status: 'active',
+    });
+    fail(
+      await post('/requisitions', {
+        site_id: w.plantA,
+        title: 'Pallets',
+        lines: [{ item_id: w.bolt, quantity: '1', uom: 'PAL' }],
+      }),
+      'UOM_MISMATCH',
+    );
+    const r = ok(
+      await post('/requisitions', {
+        site_id: w.plantA,
+        title: 'Bolts by the box',
+        lines: [{ item_id: w.bolt, quantity: '10', uom: 'BOX', estimated_unit_price: '20' }],
+        submit: true,
+      }),
+      201,
+    );
+    expect(r.lines[0]).toMatchObject({
+      quantity: '10',
+      uom: 'BOX',
+      base_quantity: '120',
+      base_uom: 'EA',
+      conversion_factor: '12',
+    });
+    await approve(r.id);
+
+    // The order line takes the requisition line's unit.
+    const supplier = await approvedSupplier('BOXES');
+    const created = ok(
+      await post('/purchase-orders/from-requisitions', {
+        site_id: w.plantA,
+        supplier_id: supplier.id,
+        lines: [{ requisition_line_id: r.lines[0].id, unit_price: '20' }],
+        expected_delivery_date: '2026-12-10',
+      }),
+      201,
+    );
+    let po = ok(await get(`/purchase-orders/${created.id}`));
+    expect(po.lines[0]).toMatchObject({
+      quantity: '10',
+      uom: 'BOX',
+      base_quantity: '120',
+      base_uom: 'EA',
+      conversion_factor: '12',
+    });
+    po = ok(await act(`/purchase-orders/${po.id}/submit`, po.version));
+    if (po.status === 'pending_approval') {
+      await approve(po.id);
+      po = ok(await get(`/purchase-orders/${po.id}`));
+    }
+    po = ok(await act(`/purchase-orders/${po.id}/issue`, po.version));
+
+    // Planning nets in the base unit.
+    await runProcurementMaintenance(db, clock.now());
+    const supply = (await outbox('mom.procurement.purchase_order.supply_changed.v1')).filter(
+      (e) => e.data.purchase_order_id === po.id,
+    );
+    expect(supply.at(-1)!.data.lines).toEqual([
+      expect.objectContaining({ item_id: w.bolt, uom: 'EA', outstanding_quantity: '120' }),
+    ]);
+
+    // Receipts are posted in the order unit: inventory converts them.
+    const gr = ok(
+      await post('/goods-receipts', {
+        purchase_order_id: po.id,
+        lines: [{ po_line_id: po.lines[0].id, received_quantity: '2', location_id: w.binA }],
+      }),
+      201,
+    );
+    const v = ok(await act(`/goods-receipts/${gr.id}/validate`, gr.version));
+    ok(await act(`/goods-receipts/${gr.id}/post`, v.version));
+    const instruction = await answer(gr.id, 'posted');
+    expect(instruction.data.lines[0]).toMatchObject({ quantity: '2', uom: 'BOX' });
+    await runProcurementMaintenance(db, clock.now());
+    const after = (await outbox('mom.procurement.purchase_order.supply_changed.v1')).filter(
+      (e) => e.data.purchase_order_id === po.id,
+    );
+    expect(after.at(-1)!.data.lines).toEqual([
+      expect.objectContaining({ uom: 'EA', outstanding_quantity: '96' }),
+    ]);
   });
 });
 

@@ -40,6 +40,7 @@ import {
   useOrderWorkOrders,
   useProductionOrder,
   useUpdateProductionOrder,
+  useFollowPlanning,
   useUpdateWorkOrder,
 } from '../api/production';
 import { LifecycleActions } from '../components/LifecycleActions';
@@ -314,6 +315,7 @@ function OperationsTab({ order }: { order: ProductionOrder }) {
                 <Table.Th ta="right">Scrap</Table.Th>
                 <Table.Th ta="right">Rework</Table.Th>
                 <Table.Th ta="right">Planned min</Table.Th>
+                <Table.Th>Scheduled</Table.Th>
                 <Table.Th>Status</Table.Th>
                 <Table.Th />
               </Table.Tr>
@@ -350,6 +352,24 @@ function OperationsTab({ order }: { order: ProductionOrder }) {
                   <Table.Td ta="right">{qty(op.scrap_quantity)}</Table.Td>
                   <Table.Td ta="right">{qty(op.rework_quantity)}</Table.Td>
                   <Table.Td ta="right">{qty(op.planned_duration_minutes)}</Table.Td>
+                  <Table.Td>
+                    {op.schedule ? (
+                      <Text
+                        size="xs"
+                        c={op.is_behind_schedule ? 'orange' : undefined}
+                        style={{ whiteSpace: 'nowrap' }}
+                      >
+                        {formatDateTime(op.schedule.start_at)} →
+                        <br />
+                        {formatDateTime(op.schedule.end_at)}
+                        {op.is_behind_schedule && ' · behind'}
+                      </Text>
+                    ) : (
+                      <Text size="xs" c="dimmed">
+                        –
+                      </Text>
+                    )}
+                  </Table.Td>
                   <Table.Td>
                     <StatusBadge status={op.status} />
                   </Table.Td>
@@ -410,6 +430,17 @@ export function WorkOrdersTable({
   const navigate = useNavigate();
   const [recording, setRecording] = useState<WorkOrder | null>(null);
   const [assigning, setAssigning] = useState<WorkOrder | null>(null);
+  const follow = useFollowPlanning();
+  const followPlanning = async (wo: WorkOrder) => {
+    try {
+      const done = await follow.mutateAsync(wo);
+      notifySuccess(
+        `${wo.work_order_number} follows ${done.planned_dates_source === 'schedule' ? 'the schedule' : "the order's dates"}`,
+      );
+    } catch (error) {
+      notifyError(describeError(error));
+    }
+  };
   return (
     <>
       <Table.ScrollContainer minWidth={1000}>
@@ -445,6 +476,28 @@ export function WorkOrdersTable({
                       <Badge color="red" size="xs">
                         late
                       </Badge>
+                    )}
+                    {wo.planned_dates_source === 'schedule' && (
+                      <Text size="xs" c="dimmed">
+                        dates from schedule
+                      </Text>
+                    )}
+                    {wo.planned_dates_source === 'user' && (
+                      <Group gap={4} wrap="nowrap">
+                        <Text size="xs" c="dimmed">
+                          dates set by hand
+                        </Text>
+                        {canPlan && ['pending', 'ready'].includes(wo.status) && (
+                          <Anchor
+                            size="xs"
+                            component="button"
+                            disabled={follow.isPending}
+                            onClick={() => void followPlanning(wo)}
+                          >
+                            · follow planning
+                          </Anchor>
+                        )}
+                      </Group>
                     )}
                   </Table.Td>
                   {showOrder && (
@@ -698,6 +751,7 @@ function HistoryTab({ order }: { order: ProductionOrder }) {
 export function ProductionOrderDetailPage() {
   const { orderId } = useParams({ from: '/app/production-orders/$orderId' });
   const access = useAccess();
+  const navigate = useNavigate();
   const order = useProductionOrder(orderId);
   const progress = useOrderProgress(orderId);
   const run = useOrderAction();
@@ -721,6 +775,7 @@ export function ProductionOrderDetailPage() {
                   </Text>
                 )}
                 {o.is_delayed && <Badge color="red">late</Badge>}
+                {o.is_behind_schedule && <Badge color="orange">behind schedule</Badge>}
               </Group>
               <Text c="dimmed">
                 {o.item.code} · {o.item.name} · {qty(o.planned_quantity)} {o.uom} · priority{' '}
@@ -801,6 +856,23 @@ export function ProductionOrderDetailPage() {
                     Planned: {formatOptionalDateTime(o.planned_start_at)} →{' '}
                     {formatOptionalDateTime(o.planned_end_at)}
                   </Text>
+                  {o.schedule && (
+                    <Text size="sm">
+                      Scheduled: {formatOptionalDateTime(o.schedule.start_at)} →{' '}
+                      {formatOptionalDateTime(o.schedule.end_at)}{' '}
+                      <Anchor
+                        size="sm"
+                        onClick={() =>
+                          void navigate({
+                            to: '/planning/schedules/$scheduleId',
+                            params: { scheduleId: o.schedule!.schedule_id },
+                          })
+                        }
+                      >
+                        ({o.schedule.schedule_number} v{o.schedule.version_no})
+                      </Anchor>
+                    </Text>
+                  )}
                   <Text size="sm">
                     Actual: {formatOptionalDateTime(o.actual_start_at)} →{' '}
                     {formatOptionalDateTime(o.actual_end_at)}

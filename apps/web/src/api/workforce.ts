@@ -18,6 +18,7 @@ import {
   EmployeeAvailability,
   EmployeeAvailabilityTimeline,
   EmployeeCertification,
+  EmployeePlanningLoad,
   EmployeeIdentifier,
   EmployeePrivate,
   EmployeeQualificationStatus,
@@ -406,6 +407,13 @@ export const useWorkOrderWorkforce = (workOrderId: string | null) =>
     ['wo-workforce', workOrderId],
     workOrderId ? `/work-orders/${workOrderId}/workforce` : null,
     WorkOrderWorkforce,
+  );
+/** Planning's crew bookings of the employee (published schedules, next 14 days). */
+export const useEmployeePlanningLoad = (employeeId: string) =>
+  useWf(
+    ['employee-planning-load', employeeId],
+    `/employees/${employeeId}/planning-load`,
+    EmployeePlanningLoad,
   );
 export const useEmployeeTasks = (employeeId: string) =>
   useWf(

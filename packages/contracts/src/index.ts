@@ -15,3 +15,4 @@ export * from './inventory';
 export * from './maintenance';
 export * from './quality';
 export * from './procurement';
+export * from './planning';

@@ -33,7 +33,7 @@ Contents
 | Database | Database per service (schema-per-service on one Supabase project), forward-only TS migrations, `tenant_id` + RLS `tenant_isolation`, roles `<svc>_app` (RLS) / `<svc>_system` | Same per service. No cross-service foreign keys: references to other services' data go through **local reference projections** fed by compacted `*.state.v1` topics |
 | Platform Core data | `tenant` (= organization), `site` (= plant), `profile`, `member`, `role`, `permission` (catalog), `member_role` (org-wide or plant-scoped), `department`, `document` (+ `entity_type`/`entity_id` links), `notification`, `audit_record` | Reused. Organizations and plants are referenced as `tenant_id` / `site_id` (A §1.4 naming decision). New permission codes are added to the catalog by an organization-service migration |
 | Product master | `product_definition.item`: code, name, `item_type` (`raw, component, semi_finished, finished, spare, consumable, packaging, tool`), `base_uom` (code), `tracking`, `procurement` (`make, buy, both`), `status`, attributes. Publishes `mom.product_definition.item.state.v1` | **Item is the product master.** No `products` table is created. Subassemblies are `semi_finished` items |
-| Units of measure | Only a code on the item (`EA`, `KG`); no UoM catalog or conversions (docs/09 puts UoM in organization-service, not yet built) | No `units_of_measure` table is created here. BOM lines must use the component's base UoM until a UoM catalog with conversions exists |
+| Units of measure | A code on the item (`EA`, `KG`). The catalog and conversions are owned by inventory (Module E) and projected here (`uom_ref`, `uom_conversion_ref`) | No `units_of_measure` table is created here. A BOM line may use any unit with a conversion to the component's base unit (§8.8) |
 | Auth | Supabase JWT or dev headers; other services resolve permissions via organization-service `GET /me/access` (`MOM_ACCESS_MODE=remote`) | New services use the same configuration |
 | Web | React 19 + Vite + Mantine + TanStack Router/Query + RHF + Zod; `useAccess().can()`, `LifecycleActions`, `QueryState`, `StatusBadge` | Production screens use the same components and patterns |
 | Tests | Unit + integration (`*.int.test.ts`, real Postgres on :5433), drift check, e2e over Kafka | Same style per new service |
@@ -64,7 +64,7 @@ OpenAPI, migration runner, drift check, test helpers, web components (`Lifecycle
 | Prompt asks for | Existing convention / constraint | Decision |
 |---|---|---|
 | `products`, `product_variants` | `product_definition.item` is the single master (docs/02 Module 1) | Reuse `item`. Manufacturing eligibility = `procurement ∈ {make, both}` and `status = active`. **Variants are out of scope** (docs/02: item templates + attributes, each variant a full item; nothing in production needs them yet) |
-| `units_of_measure` | UoM codes only | No table. BOM line UoM must equal the component's base UoM (validated). Conversions arrive with the organization-service UoM catalog |
+| `units_of_measure` | UoM codes only | No table. A BOM line in another unit needs a conversion in inventory's catalog (validated, §8.8) |
 | `organization_id`, `plant_id` | `tenant_id`, `site_id` everywhere (RLS, outbox, events) | Keep `tenant_id`/`site_id`; the API and UI say organization/plant |
 | Plural table names | Singular (`item`, `site`) | Singular |
 | BOM/routing/work centers/orders in one module | docs/09: separate bounded contexts and services | **product-definition**: BOM, routing. **resources-service** (new): work centers, workstations, production lines — the future Machine & Asset module extends this same service with machines. **production-service** (new): orders, operations, work orders, records, WIP |
@@ -124,7 +124,7 @@ flowchart LR
 
 **W1 — BOM creation and activation.** Select a make/both item → create BOM (number, revision `1`,
 plant optional, base quantity, type `production|phantom`, effectivity) → add lines (component,
-quantity, UoM = component base UoM, scrap %, optional flag, consume-at operation code, issue method)
+quantity, UoM (default: the component's base UoM; another unit needs a conversion, §8.8), scrap %, optional flag, consume-at operation code, issue method)
 and alternatives → *submit for review* (structure validated: ≥ 1 line, no cycles, components
 active) → *approve* (or *return to draft*) → *activate*: the previous active revision of the same BOM
 number is superseded in the same transaction. Approved/active revisions are immutable (enforced in
@@ -364,7 +364,7 @@ site_id, status)`, `(workstation_id, status)`; `production_record (order_id, id)
 ### 4.1 BOM validation
 
 On every line change and again at submit/approve/activate: component ≠ parent (also a DB check);
-component exists, is not obsolete, line UoM = component base UoM; quantity > 0; 0 ≤ scrap < 100;
+component exists, is not obsolete, line UoM = component base UoM or convertible to it (§8.8); quantity > 0; 0 ≤ scrap < 100;
 alternatives ≠ component and ≠ parent; **no cycles**: a recursive query walks every non-archived BOM
 of the component (and of its components…) and rejects the line if it reaches the parent item. Line
 changes take a per-tenant advisory lock (`pg_advisory_xact_lock`) so two concurrent edits (A→B and
@@ -614,7 +614,17 @@ machines to resources-service referencing workstations. Workforce: consumes work
 will add `assignee` references to work orders. Quality: consumes `operation.completed` /
 `production_order.completed`; a future quality hold uses the existing order/work-order hold. Planning:
 reads orders, operations (durations, dependencies, work centers) and capacity from the events and
-APIs above.
+APIs above, and publishes `mom.planning.schedule.published.v1`. Production consumes it (consumer
+`production.planning`, migration `0002_planning_schedule`) into separate `schedule_*` /
+`scheduled_*` columns of orders and operations, shown as `schedule` in the API. The order's own
+`planned_start_at` / `planned_end_at` stay production's and are never overwritten; the projection
+does not change the order's version. Orders and operations report `is_behind_schedule` when the
+scheduled end has passed and they are not finished. Work orders carry `planned_dates_source`
+(`order`, `schedule`, `user`, migration `0003_work_order_dates_source`): one that has not started
+and was not dated by a user follows its operation's slot, and returns to the order's dates when
+the schedule is released (`mom.planning.schedule.released.v1`); the change is a normal versioned
+`updated` event. A user hands a work order they dated back to planning with
+`POST /work-orders/{id}/follow-planning` (before it starts) (docs/DEV_SECTIONS/I-planning-scheduling.md §12.2).
 
 ---
 
@@ -792,10 +802,15 @@ migrations.
 - **No separate unit tests for the production domain.** The quantity model, state machines and
   progress maths are covered by the HTTP integration tests above, not by isolated unit tests as §7
   planned. BOM explosion and cycle checks are covered by the product-definition tests.
-- **UI scope:** every Module B API now has a screen (see §8.6). Still missing: a graphical
-  flow diagram for network routings (dependencies are edited as predecessor lists), and editing an
-  alternative's unit or notes (the API accepts them; the screen edits component, quantity and
-  priority).
+- **UI scope:** every Module B API now has a screen (see §8.6). Added 2026-12-10: a routing's
+  **Flow** tab draws its operations as a diagram (columns by how many steps precede them, so
+  parallel branches sit side by side; sequential routings as their chain; optional operations
+  dashed), and the dependency editor shows the same diagram, where clicking one operation and
+  then another adds or removes the arrow between them and a cycle is outlined in red before
+  saving (the server still refuses it). A BOM alternative's unit (empty: the component's base
+  unit; any other unit needs a conversion, §8.8) and notes are now edited with the line,
+  and the line table shows the notes. Browser tests (`apps/web/e2e/definition.e2e.ts`) replay a
+  routing and BOM recorded from `definitions.int.test.ts` (opt-in `browser fixtures`).
 - **Not in scope, by design:** inventory issue and consumption (materials are requirements only),
   scheduling and capacity planning, labour and machine time capture, quality inspections.
 
@@ -863,3 +878,43 @@ screen chunk, deep links and the `/api` proxy.
   `resources-consumers` exited on a transient `Broker transport failure` while creating its
   topics. The consumer now retries topic setup with backoff (0.5 s doubling, up to 15 s) until it
   succeeds or is stopped. After a rebuild, all consumers started cleanly.
+
+### 8.8 Unit conversions on BOM lines (added 2026-12-10)
+
+Until now a BOM line had to be in its component's base unit (`COMPONENT_UOM_MISMATCH`,
+"conversions are not supported yet"). Lines and alternatives may now be entered in any unit that
+inventory can convert to the component's base unit.
+
+- **One rule, one owner.** Inventory owns the unit catalog and the conversions (Module E §5.1).
+  The lookup rule (item-specific direct, item-specific inverse, global direct, global inverse,
+  never chained) and the precision check (`toBase`: at most six decimals, never rounded) moved to
+  `@mom/kernel` (`uom.ts`), so inventory, product definition and procurement apply the same rule.
+- **Projection.** Inventory publishes `mom.inventory.uom.state.v1` and
+  `mom.inventory.uom_conversion.state.v1`. Product definition projects them into `uom_ref` and
+  `uom_conversion_ref` (consumer `product-definition.units`, migration `0004_unit_conversions`).
+- **Fixed when saved.** Each line and alternative stores the entered quantity and unit, the base
+  unit and the factor (`base_uom`, `conversion_factor numeric(24,12)`). A released BOM keeps
+  meaning what it meant when it was approved, even if inventory later changes a factor. Existing
+  lines were in the base unit: `base_uom` NULL means "the line's own unit", factor 1, so no
+  released line is rewritten.
+- **Refusals.** No conversion → `COMPONENT_UOM_MISMATCH` ("No conversion from L to WIRE's base
+  unit KG: define one in Inventory → Settings → Conversions"). A base quantity that needs more
+  than six decimals → `QUANTITY_PRECISION`. If inventory changes a factor after a line was saved,
+  validation and submit report `CONVERSION_CHANGED` until the line is saved again (in the screen,
+  saving the line unchanged is enough).
+- **Downstream in the base unit.** Requirements, explosion and where-used work in base units. The
+  BOM state event publishes `quantity` and `uom` in the base unit, as before, so production and
+  planning are unchanged; `entered_quantity` and `entered_uom` ride along for display. The API
+  views add `base_quantity`, `base_uom` and `conversion_factor` to lines and alternatives.
+- **Screens.** The line form has a Unit field (empty: base unit) that shows "= 2.5 KG" for a
+  converted line, and the BOM line table shows the base quantity under a converted one.
+- **Tests.** `definitions.int.test.ts` "BOM lines in another unit": 2500 G steel and 2 BOX bolts
+  (with a rivet alternative of 1 BOX through an inverse conversion) are stored with their factors;
+  explosion for 2 frames gives 5 KG and 96 EA; a unit without a conversion and a 0.5 LB quantity
+  (0.226796185 KG) are refused; a changed factor gives `CONVERSION_CHANGED` and blocks submit
+  until the line is saved again; the released BOM's state event carries base and entered
+  quantities. Kernel unit tests cover the lookup order and precision rule. Product definition:
+  47 tests pass.
+- **Limits.** Units are codes; product definition does not check that a unit exists in the
+  catalog beyond having a conversion. Production orders snapshot base quantities only, so a
+  production order shows materials in base units.

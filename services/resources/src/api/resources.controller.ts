@@ -27,9 +27,12 @@ import {
   WorkCenter,
   Workstation,
   WorkstationListQuery,
+  WorkstationPlanningLoad,
+  PlanningLoadQuery,
   page,
 } from '@mom/contracts';
-import { NotFound } from '@mom/kernel';
+import { NotFound, ValidationFailed } from '@mom/kernel';
+import { workstationPlanningLoad } from '../application/planning-reservations';
 import {
   ApiCommand,
   ApiResult,
@@ -308,6 +311,24 @@ export class ResourcesController {
     return this.read(principal, PERMISSIONS.WORKSTATION_READ, async (tx) => {
       await new WorkstationRepository(tx).get(id); // 404 outside the caller's plants
       return transitionHistory(tx, this.db.platform, [id]);
+    });
+  }
+
+  /** Planning's bookings on the workstation from the published schedules (I §12.2). */
+  @Get('workstations/:id/planning-load')
+  @ApiResult(WorkstationPlanningLoad)
+  async workstationPlanningLoad(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', new UuidPipe()) id: string,
+    @Query(new ZodPipe(PlanningLoadQuery)) query: z.output<typeof PlanningLoadQuery>,
+  ) {
+    const from = query.from ? new Date(query.from) : new Date();
+    const to = query.to ? new Date(query.to) : new Date(from.getTime() + 14 * 86_400_000);
+    if (to <= from)
+      throw new ValidationFailed('"to" must be after "from"', { code: 'INVALID_RANGE' });
+    return this.read(principal, PERMISSIONS.WORKSTATION_READ, async (tx) => {
+      const ws = await new WorkstationRepository(tx).get(id);
+      return workstationPlanningLoad(tx, ws, from, to);
     });
   }
 

@@ -1,0 +1,1200 @@
+{
+  "ids": {
+    "employeeId": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+    "siteId": "01a25c4a-0a12-7321-a360-139207880c25"
+  },
+  "responses": {
+    "/employees/{employeeId}": {
+      "status": 200,
+      "body": {
+        "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+        "employee_number": "EMP-000001",
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "preferred_name": null,
+        "display_name": "Ada Lovelace",
+        "work_email": null,
+        "work_phone": null,
+        "employment_type": "full_time",
+        "employment_status": "active",
+        "job_title": {
+          "id": "01a25c4a-0a59-71e0-9526-e81f77390b7a",
+          "code": "OP",
+          "name": "Machine operator"
+        },
+        "category": {
+          "id": "01a25c4a-0a73-775f-866c-c8c7bfaa531f",
+          "code": "OPS",
+          "name": "Operators",
+          "kind": "operator"
+        },
+        "department": null,
+        "primary_site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+        "sites": [
+          {
+            "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+            "code": "PA",
+            "name": "PA",
+            "status": "active",
+            "start_date": "2026-01-05",
+            "end_date": null,
+            "is_primary": true
+          }
+        ],
+        "reporting_manager": null,
+        "employment_start_date": "2026-01-05",
+        "employment_end_date": null,
+        "user_id": null,
+        "profile_photo_path": null,
+        "notes": null,
+        "allowed_actions": ["deactivate", "terminate"],
+        "version": 1,
+        "created_at": "2026-12-01T00:00:00.000Z",
+        "updated_at": "2026-12-01T00:00:00.000Z"
+      }
+    },
+    "/employees/{employeeId}/qualification-status": {
+      "status": 200,
+      "body": {
+        "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+        "skills": [
+          {
+            "id": "01a25c4a-0b06-7687-92e1-946f72315b5e",
+            "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "skill": {
+              "id": "01a25c4a-0aa9-72af-b289-87aeef160360",
+              "code": "CNC",
+              "name": "CNC turning",
+              "category_name": null,
+              "proficiency_scale_id": "01a25c4a-0a86-7369-902a-2517a7d56f5d"
+            },
+            "level_rank": 3,
+            "level_name": "Independent",
+            "max_rank": 4,
+            "status": "active",
+            "last_assessed_at": "2026-12-01T00:00:00.000Z",
+            "last_result": "passed",
+            "valid_until": "2027-12-01",
+            "is_valid": true,
+            "version": 1
+          }
+        ],
+        "certifications": [
+          {
+            "id": "01a25c4a-0b20-737c-9c41-e9d9c8a1e996",
+            "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+            "employee": {
+              "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+              "employee_number": "EMP-000001",
+              "display_name": "Ada Lovelace",
+              "employment_status": "active"
+            },
+            "certification_type": {
+              "id": "01a25c4a-0aba-7653-b0c7-260000733d26",
+              "code": "SAFE",
+              "name": "Machine safety"
+            },
+            "certificate_number": null,
+            "issued_by": null,
+            "issued_on": "2026-01-10",
+            "expires_on": "2027-01-10",
+            "verification_status": "verified",
+            "verified_by": "65857db1-c60d-589f-975e-21e17c336301",
+            "verified_at": "2026-12-01T00:00:00.000Z",
+            "document_id": null,
+            "status": "active",
+            "renews_certification_id": null,
+            "revoked_reason": null,
+            "validity": "valid",
+            "days_to_expiry": 40,
+            "notes": null,
+            "allowed_actions": ["renew", "revoke"],
+            "version": 2,
+            "created_at": "2026-12-01T00:00:00.000Z"
+          }
+        ],
+        "valid_skill_count": 1,
+        "valid_certification_count": 1,
+        "expiring_certification_count": 0,
+        "expired_certification_count": 0
+      }
+    },
+    "/employees/{employeeId}/employment-history": {
+      "status": 200,
+      "body": [
+        {
+          "id": "14efba83-fe14-4ed0-9c72-c1b8b7c2693a",
+          "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+          "event_type": "hired",
+          "effective_date": "2026-01-05",
+          "details": {
+            "status": "active",
+            "site_ids": ["01a25c4a-0a12-7321-a360-139207880c25"],
+            "job_title_id": "01a25c4a-0a59-71e0-9526-e81f77390b7a",
+            "department_id": null,
+            "primary_site_id": "01a25c4a-0a12-7321-a360-139207880c25"
+          },
+          "reason": null,
+          "recorded_by": "65857db1-c60d-589f-975e-21e17c336301",
+          "recorded_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/employees/{employeeId}/identifiers": {
+      "status": 200,
+      "body": []
+    },
+    "/employees/{employeeId}/private": {
+      "status": 200,
+      "body": {
+        "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+        "personal_email": null,
+        "personal_phone": null,
+        "address": null,
+        "date_of_birth": null,
+        "national_id_reference": null,
+        "emergency_contact_name": null,
+        "emergency_contact_phone": null,
+        "emergency_contact_relationship": null,
+        "version": 0,
+        "updated_at": null
+      }
+    },
+    "/employees/{employeeId}/skills": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0b06-7687-92e1-946f72315b5e",
+          "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+          "skill": {
+            "id": "01a25c4a-0aa9-72af-b289-87aeef160360",
+            "code": "CNC",
+            "name": "CNC turning",
+            "category_name": null,
+            "proficiency_scale_id": "01a25c4a-0a86-7369-902a-2517a7d56f5d"
+          },
+          "level_rank": 3,
+          "level_name": "Independent",
+          "max_rank": 4,
+          "status": "active",
+          "last_assessed_at": "2026-12-01T00:00:00.000Z",
+          "last_result": "passed",
+          "valid_until": "2027-12-01",
+          "is_valid": true,
+          "version": 1
+        }
+      ]
+    },
+    "/employees/{employeeId}/skill-assessments": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0aff-744f-9d29-179ae4381267",
+          "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+          "skill_id": "01a25c4a-0aa9-72af-b289-87aeef160360",
+          "skill_code": "CNC",
+          "skill_name": "CNC turning",
+          "level_rank": 3,
+          "level_name": "Independent",
+          "result": "passed",
+          "method": "observation",
+          "assessed_at": "2026-12-01T00:00:00.000Z",
+          "assessor_user_id": "65857db1-c60d-589f-975e-21e17c336301",
+          "assessor_name": "alice",
+          "valid_until": "2027-12-01",
+          "training_reference": null,
+          "notes": null,
+          "created_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/employees/{employeeId}/certifications": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0b20-737c-9c41-e9d9c8a1e996",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "certification_type": {
+            "id": "01a25c4a-0aba-7653-b0c7-260000733d26",
+            "code": "SAFE",
+            "name": "Machine safety"
+          },
+          "certificate_number": null,
+          "issued_by": null,
+          "issued_on": "2026-01-10",
+          "expires_on": "2027-01-10",
+          "verification_status": "verified",
+          "verified_by": "65857db1-c60d-589f-975e-21e17c336301",
+          "verified_at": "2026-12-01T00:00:00.000Z",
+          "document_id": null,
+          "status": "active",
+          "renews_certification_id": null,
+          "revoked_reason": null,
+          "validity": "valid",
+          "days_to_expiry": 40,
+          "notes": null,
+          "allowed_actions": ["renew", "revoke"],
+          "version": 2,
+          "created_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/employees/{employeeId}/shift-assignments": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0bc7-76b4-b026-2f42ded84895",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "assignment_type": "regular",
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_pattern": null,
+          "pattern_anchor_date": null,
+          "effective_from": "2026-12-01",
+          "effective_to": null,
+          "status": "active",
+          "reason": null,
+          "version": 1,
+          "created_at": "2026-12-01T00:00:00.000Z",
+          "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+        }
+      ]
+    },
+    "/roster?from=2026-12-02&to=2026-12-30&employee_id={employeeId}": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0bdb-7013-9f1c-bb4725f6a088",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b79-7443-95b2-73910b8fe97c",
+          "work_date": "2026-12-02",
+          "starts_at": "2026-12-02T06:00:00.000Z",
+          "ends_at": "2026-12-02T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bdd-7627-8eb0-86d0b5ab993d",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b7b-72eb-8e3d-0a0c8c187f21",
+          "work_date": "2026-12-03",
+          "starts_at": "2026-12-03T06:00:00.000Z",
+          "ends_at": "2026-12-03T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be1-72a7-a03b-9ea742d95d23",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b7d-72c9-9965-8ec211a42c72",
+          "work_date": "2026-12-04",
+          "starts_at": "2026-12-04T06:00:00.000Z",
+          "ends_at": "2026-12-04T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be3-703f-bcf8-be2a3551d06d",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b7f-7209-9286-a58a58443151",
+          "work_date": "2026-12-05",
+          "starts_at": "2026-12-05T06:00:00.000Z",
+          "ends_at": "2026-12-05T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be5-77a8-a53a-314e0f085353",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b80-711a-8f66-88f371f759be",
+          "work_date": "2026-12-06",
+          "starts_at": "2026-12-06T06:00:00.000Z",
+          "ends_at": "2026-12-06T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be6-747c-b11e-cf75775bb591",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b82-763d-ac97-38aaabf6af81",
+          "work_date": "2026-12-07",
+          "starts_at": "2026-12-07T06:00:00.000Z",
+          "ends_at": "2026-12-07T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be8-75ff-90fa-b811f6afbba2",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b83-72c9-8522-1cef695e0ad2",
+          "work_date": "2026-12-08",
+          "starts_at": "2026-12-08T06:00:00.000Z",
+          "ends_at": "2026-12-08T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0be9-7781-96ce-151f21b873b3",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b84-702c-98e6-3a2945fd501e",
+          "work_date": "2026-12-09",
+          "starts_at": "2026-12-09T06:00:00.000Z",
+          "ends_at": "2026-12-09T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0beb-70dd-b499-cc7f5773de3f",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b85-714d-aa19-d0c608adc535",
+          "work_date": "2026-12-10",
+          "starts_at": "2026-12-10T06:00:00.000Z",
+          "ends_at": "2026-12-10T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bec-72d3-80a9-05574a63bcb8",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b86-76e0-bc36-0f62867d5583",
+          "work_date": "2026-12-11",
+          "starts_at": "2026-12-11T06:00:00.000Z",
+          "ends_at": "2026-12-11T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bee-71a6-b1b7-7f8640ed50e4",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b87-729f-a55d-0dc0dcbaf722",
+          "work_date": "2026-12-12",
+          "starts_at": "2026-12-12T06:00:00.000Z",
+          "ends_at": "2026-12-12T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bf0-741e-b92c-9371b1c7e4b0",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b88-7101-aefb-ff39fb345ac1",
+          "work_date": "2026-12-13",
+          "starts_at": "2026-12-13T06:00:00.000Z",
+          "ends_at": "2026-12-13T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bf4-765c-b3a2-53417a4304c3",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b89-745a-beca-1d5f4f2059aa",
+          "work_date": "2026-12-14",
+          "starts_at": "2026-12-14T06:00:00.000Z",
+          "ends_at": "2026-12-14T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bf6-7118-b2d1-cd1e92c81ec6",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b8b-7320-b1d7-46e424e44427",
+          "work_date": "2026-12-15",
+          "starts_at": "2026-12-15T06:00:00.000Z",
+          "ends_at": "2026-12-15T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bf7-732c-966e-32c3a19cdac0",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b8d-7546-aaad-5acc79bb8e02",
+          "work_date": "2026-12-16",
+          "starts_at": "2026-12-16T06:00:00.000Z",
+          "ends_at": "2026-12-16T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bf9-7209-a77e-af170d9b1a3b",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b8f-7720-b464-101fdcd8f5a4",
+          "work_date": "2026-12-17",
+          "starts_at": "2026-12-17T06:00:00.000Z",
+          "ends_at": "2026-12-17T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bfa-72a8-8f2b-ef44ef070405",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b91-75bc-8b31-e898fd09e521",
+          "work_date": "2026-12-18",
+          "starts_at": "2026-12-18T06:00:00.000Z",
+          "ends_at": "2026-12-18T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bfc-7593-96b1-ea53bbdd98d0",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b92-7122-918c-0ff8ffff9187",
+          "work_date": "2026-12-19",
+          "starts_at": "2026-12-19T06:00:00.000Z",
+          "ends_at": "2026-12-19T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bfd-729a-8fae-5e7c6b06132a",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b94-7750-a155-6ce74c8ff6eb",
+          "work_date": "2026-12-20",
+          "starts_at": "2026-12-20T06:00:00.000Z",
+          "ends_at": "2026-12-20T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0bff-7416-95ea-5098f0557de4",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b95-7127-a431-efcb7a0a463f",
+          "work_date": "2026-12-21",
+          "starts_at": "2026-12-21T06:00:00.000Z",
+          "ends_at": "2026-12-21T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c02-7089-9011-579524b78683",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b96-7304-a062-8c7993b5422a",
+          "work_date": "2026-12-22",
+          "starts_at": "2026-12-22T06:00:00.000Z",
+          "ends_at": "2026-12-22T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c05-7537-887b-f34ca725e793",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b97-760f-943b-f926cf169b5d",
+          "work_date": "2026-12-23",
+          "starts_at": "2026-12-23T06:00:00.000Z",
+          "ends_at": "2026-12-23T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c07-7032-b1fb-8946b023c301",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b99-711d-a003-66098d1b0121",
+          "work_date": "2026-12-24",
+          "starts_at": "2026-12-24T06:00:00.000Z",
+          "ends_at": "2026-12-24T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c09-7079-871b-99980aea19d1",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b9a-7585-8a6b-f037af6b88c3",
+          "work_date": "2026-12-25",
+          "starts_at": "2026-12-25T06:00:00.000Z",
+          "ends_at": "2026-12-25T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c0c-7259-9dc0-8b7af3e867a3",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b9d-7321-8078-3919f50f7145",
+          "work_date": "2026-12-26",
+          "starts_at": "2026-12-26T06:00:00.000Z",
+          "ends_at": "2026-12-26T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c0e-76f4-87ef-cd4e07a8065b",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0b9f-72ee-a7fd-88ae034b1145",
+          "work_date": "2026-12-27",
+          "starts_at": "2026-12-27T06:00:00.000Z",
+          "ends_at": "2026-12-27T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c12-7068-a0c4-564a6bb287c9",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0ba0-7087-9fd6-349113bfa56c",
+          "work_date": "2026-12-28",
+          "starts_at": "2026-12-28T06:00:00.000Z",
+          "ends_at": "2026-12-28T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c15-7217-92a7-257fddca86e4",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0ba1-7426-b543-408ac6cbf0ac",
+          "work_date": "2026-12-29",
+          "starts_at": "2026-12-29T06:00:00.000Z",
+          "ends_at": "2026-12-29T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        },
+        {
+          "id": "01a25c4a-0c17-77c1-8806-92d51028d0d7",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "shift": {
+            "id": "01a25c4a-0b5b-74b2-b36c-9e0df750efb0",
+            "code": "DAY",
+            "name": "Day"
+          },
+          "shift_instance_id": "01a25c4a-0ba2-73a5-9356-d93c358b0131",
+          "work_date": "2026-12-30",
+          "starts_at": "2026-12-30T06:00:00.000Z",
+          "ends_at": "2026-12-30T14:00:00.000Z",
+          "status": "scheduled",
+          "assignment_type": "regular"
+        }
+      ]
+    },
+    "/working-hours?from=2026-11-09&to=2026-12-09&employee_id={employeeId}": {
+      "status": 200,
+      "body": []
+    },
+    "/employees/{employeeId}/availability?from=2026-12-09T09%3A00%3A00.000Z&to=2026-12-16T09%3A00%3A00.000Z": {
+      "status": 200,
+      "body": {
+        "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+        "from": "2026-12-09T09:00:00.000Z",
+        "to": "2026-12-16T09:00:00.000Z",
+        "status": "available",
+        "current_shift": {
+          "shift_code": "DAY",
+          "starts_at": "2026-12-09T06:00:00.000Z",
+          "ends_at": "2026-12-09T14:00:00.000Z"
+        },
+        "available_minutes": 3180,
+        "segments": [
+          {
+            "status": "available",
+            "start_at": "2026-12-09T09:00:00.000Z",
+            "end_at": "2026-12-09T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-09T14:00:00.000Z",
+            "end_at": "2026-12-10T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "assigned",
+            "start_at": "2026-12-10T06:00:00.000Z",
+            "end_at": "2026-12-10T07:00:00.000Z",
+            "reference": "Toolroom tidy-up"
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-10T07:00:00.000Z",
+            "end_at": "2026-12-10T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-10T14:00:00.000Z",
+            "end_at": "2026-12-11T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-11T06:00:00.000Z",
+            "end_at": "2026-12-11T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-11T14:00:00.000Z",
+            "end_at": "2026-12-12T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-12T06:00:00.000Z",
+            "end_at": "2026-12-12T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-12T14:00:00.000Z",
+            "end_at": "2026-12-13T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-13T06:00:00.000Z",
+            "end_at": "2026-12-13T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-13T14:00:00.000Z",
+            "end_at": "2026-12-14T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-14T06:00:00.000Z",
+            "end_at": "2026-12-14T09:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "training",
+            "start_at": "2026-12-14T09:00:00.000Z",
+            "end_at": "2026-12-14T11:00:00.000Z",
+            "reference": "01a25c4a-0c85-76c8-a126-e6ccd99c8de4"
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-14T11:00:00.000Z",
+            "end_at": "2026-12-14T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-14T14:00:00.000Z",
+            "end_at": "2026-12-15T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-15T06:00:00.000Z",
+            "end_at": "2026-12-15T14:00:00.000Z",
+            "reference": "DAY"
+          },
+          {
+            "status": "off_shift",
+            "start_at": "2026-12-15T14:00:00.000Z",
+            "end_at": "2026-12-16T06:00:00.000Z",
+            "reference": null
+          },
+          {
+            "status": "available",
+            "start_at": "2026-12-16T06:00:00.000Z",
+            "end_at": "2026-12-16T09:00:00.000Z",
+            "reference": "DAY"
+          }
+        ]
+      }
+    },
+    "/employees/{employeeId}/availability-periods": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0c85-76c8-a126-e6ccd99c8de4",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "availability_type": "training",
+          "start_at": "2026-12-14T09:00:00.000Z",
+          "end_at": "2026-12-14T11:00:00.000Z",
+          "is_planned": true,
+          "reason": null,
+          "source_type": "manual",
+          "source_reference": null,
+          "approval_status": "approved",
+          "decided_by": "65857db1-c60d-589f-975e-21e17c336301",
+          "decided_at": "2026-12-01T00:00:00.000Z",
+          "allowed_actions": ["cancel"],
+          "version": 1,
+          "created_at": "2026-12-01T00:00:00.000Z",
+          "created_by": "65857db1-c60d-589f-975e-21e17c336301"
+        }
+      ]
+    },
+    "/employees/{employeeId}/workstation-assignments": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0c59-765f-bb34-5ec8712badce",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "workstation": {
+            "id": "01a25c4a-0a2d-763d-848d-10d5c7838062",
+            "code": "CNC-1",
+            "name": "CNC-1"
+          },
+          "work_center": {
+            "id": "01a25c4a-0a27-74a8-8898-149334caef02",
+            "code": "MACH",
+            "name": "Machining"
+          },
+          "assignment_type": "training",
+          "start_at": "2026-12-01T00:00:00.000Z",
+          "end_at": null,
+          "status": "active",
+          "qualification_status": "not_required",
+          "override_reason": null,
+          "reason": null,
+          "is_current": true,
+          "assigned_by": "65857db1-c60d-589f-975e-21e17c336301",
+          "ended_at": null,
+          "version": 1,
+          "created_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/employees/{employeeId}/planning-load": {
+      "status": 200,
+      "body": {
+        "employee_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2026-12-15T00:00:00.000Z",
+        "booked_minutes": 240,
+        "has_clashes": true,
+        "bookings": [
+          {
+            "id": "01a25c4a-0cf6-7795-a090-87ef967ce06b",
+            "schedule_id": "01a25c4a-0ce8-7689-bb51-9f1cf7bdaa7c",
+            "schedule_number": "SCH-2026-00001",
+            "version_no": 1,
+            "scheduled_operation_id": "01a25c4a-0ced-725a-b3a7-9f51363d3384",
+            "production_order_id": "01a25c4a-0ced-725a-b3a7-a29ada0deb78",
+            "order_number": "PO-1",
+            "operation_code": "0010",
+            "skill_code": "CNC",
+            "resource_type": "workstation",
+            "resource_id": "01a25c4a-0a2d-763d-848d-10d5c7838062",
+            "start_at": "2026-12-14T06:00:00.000Z",
+            "end_at": "2026-12-14T08:00:00.000Z",
+            "clashes": []
+          },
+          {
+            "id": "01a25c4a-0cfd-7374-8fdd-194e3f1751e8",
+            "schedule_id": "01a25c4a-0ce8-7689-bb51-9f1cf7bdaa7c",
+            "schedule_number": "SCH-2026-00001",
+            "version_no": 1,
+            "scheduled_operation_id": "01a25c4a-0ced-725a-b3a7-a5f1f94f319a",
+            "production_order_id": "01a25c4a-0ced-725a-b3a7-a9faca5a1bb5",
+            "order_number": "PO-2",
+            "operation_code": "0010",
+            "skill_code": "CNC",
+            "resource_type": "workstation",
+            "resource_id": "01a25c4a-0a2d-763d-848d-10d5c7838062",
+            "start_at": "2026-12-14T10:00:00.000Z",
+            "end_at": "2026-12-14T12:00:00.000Z",
+            "clashes": [
+              {
+                "kind": "absence",
+                "id": "01a25c4a-0c85-76c8-a126-e6ccd99c8de4",
+                "label": "training",
+                "start_at": "2026-12-14T09:00:00.000Z",
+                "end_at": "2026-12-14T11:00:00.000Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "/employees/{employeeId}/task-assignments": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0cbf-7002-959b-f2778c852916",
+          "site_id": "01a25c4a-0a12-7321-a360-139207880c25",
+          "employee": {
+            "id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+            "employee_number": "EMP-000001",
+            "display_name": "Ada Lovelace",
+            "employment_status": "active"
+          },
+          "task_source": "other",
+          "work_order": null,
+          "operation_id": null,
+          "workstation": null,
+          "external_reference": "Toolroom tidy-up",
+          "assignment_role": "other",
+          "responsibility": null,
+          "is_exclusive": true,
+          "planned_start_at": "2026-12-10T06:00:00.000Z",
+          "planned_end_at": "2026-12-10T07:00:00.000Z",
+          "actual_start_at": null,
+          "actual_end_at": null,
+          "worked_minutes": 0,
+          "status": "planned",
+          "qualification_status": "not_required",
+          "qualification": null,
+          "override_reason": null,
+          "replaces_assignment_id": null,
+          "cancel_reason": null,
+          "assigned_by": "65857db1-c60d-589f-975e-21e17c336301",
+          "allowed_actions": ["cancel", "reassign", "start"],
+          "version": 1,
+          "created_at": "2026-12-01T00:00:00.000Z",
+          "updated_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    },
+    "/attendance?from=2026-11-09&to=2026-12-09&employee_id={employeeId}": {
+      "status": 200,
+      "body": []
+    },
+    "/employees/{employeeId}/history": {
+      "status": 200,
+      "body": [
+        {
+          "id": "01a25c4a-0ae2-72b1-916f-cb2158357c73",
+          "entity_type": "Employee",
+          "entity_id": "01a25c4a-0acd-74b6-a250-e41238eb9bc8",
+          "action": "register",
+          "from_state": null,
+          "to_state": "active",
+          "reason": null,
+          "actor_id": "65857db1-c60d-589f-975e-21e17c336301",
+          "command_id": "01a25c4a-0ac6-73b9-b9ac-add70b41c407",
+          "occurred_at": "2026-12-01T00:00:00.000Z"
+        }
+      ]
+    }
+  }
+}

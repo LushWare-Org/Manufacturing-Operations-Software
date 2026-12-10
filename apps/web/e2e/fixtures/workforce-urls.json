@@ -1,0 +1,20 @@
+[
+  "/employees/{employeeId}",
+  "/employees/{employeeId}/qualification-status",
+  "/employees/{employeeId}/employment-history",
+  "/employees/{employeeId}/identifiers",
+  "/employees/{employeeId}/private",
+  "/employees/{employeeId}/skills",
+  "/employees/{employeeId}/skill-assessments",
+  "/employees/{employeeId}/certifications",
+  "/employees/{employeeId}/shift-assignments",
+  "/roster?from=2026-12-02&to=2026-12-30&employee_id={employeeId}",
+  "/working-hours?from=2026-11-09&to=2026-12-09&employee_id={employeeId}",
+  "/employees/{employeeId}/availability?from=2026-12-09T09%3A00%3A00.000Z&to=2026-12-16T09%3A00%3A00.000Z",
+  "/employees/{employeeId}/availability-periods",
+  "/employees/{employeeId}/workstation-assignments",
+  "/employees/{employeeId}/planning-load",
+  "/employees/{employeeId}/task-assignments",
+  "/attendance?from=2026-11-09&to=2026-12-09&employee_id={employeeId}",
+  "/employees/{employeeId}/history"
+]

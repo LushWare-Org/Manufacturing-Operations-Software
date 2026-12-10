@@ -21,6 +21,7 @@ import type {
   ItemType,
   OperationStatus,
   OrderStatus,
+  PlannedDatesSource,
   ProcurementType,
   RecordType,
   ResourceStatus,
@@ -172,6 +173,14 @@ export const productionOrderTable = production.table('production_order', {
   actualEndAt: ts('actual_end_at'),
   snapshotAt: ts('snapshot_at'),
   notes: text('notes'),
+  // Published schedule (planning projection, written only by the planning consumer).
+  scheduleId: uuid('schedule_id'),
+  scheduleNumber: varchar('schedule_number', { length: 40 }),
+  scheduleVersionId: uuid('schedule_version_id'),
+  scheduleVersionNo: integer('schedule_version_no'),
+  scheduledStartAt: ts('scheduled_start_at'),
+  scheduledEndAt: ts('scheduled_end_at'),
+  schedulePublishedAt: ts('schedule_published_at'),
   ...audit,
 });
 
@@ -204,6 +213,12 @@ export const operationTable = production.table('production_order_operation', {
   reworkQuantity: qty('rework_quantity').notNull(),
   actualStartAt: ts('actual_start_at'),
   actualEndAt: ts('actual_end_at'),
+  // Published schedule (planning projection, written only by the planning consumer).
+  scheduledStartAt: ts('scheduled_start_at'),
+  scheduledEndAt: ts('scheduled_end_at'),
+  scheduledResourceType: varchar('scheduled_resource_type', { length: 20 }),
+  scheduledResourceId: uuid('scheduled_resource_id'),
+  scheduledQuantity: qty('scheduled_quantity'),
   version: integer('version').notNull(),
   createdAt: ts('created_at').notNull(),
   updatedAt: ts('updated_at').notNull(),
@@ -275,6 +290,10 @@ export const workOrderTable = production.table('work_order', {
   assignedBy: uuid('assigned_by'),
   assignedAt: ts('assigned_at'),
   notes: text('notes'),
+  plannedDatesSource: varchar('planned_dates_source', { length: 10 })
+    .$type<PlannedDatesSource>()
+    .notNull()
+    .default('order'),
   ...audit,
 });
 

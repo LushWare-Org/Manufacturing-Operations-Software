@@ -6,11 +6,16 @@
  */
 import { describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { RESOURCES_EVENTS } from '@mom/contracts';
+import { INVENTORY_EVENTS, RESOURCES_EVENTS } from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
 import { verifySchema } from '@mom/service-kit';
 import { auth, cmdHeaders, ownerQuery, stateEvent } from '@mom/service-kit/testing';
-import { workCenterRefHandler, workstationRefHandler } from '../src/consumers';
+import {
+  uomConversionRefHandler,
+  uomRefHandler,
+  workCenterRefHandler,
+  workstationRefHandler,
+} from '../src/consumers';
 import { PRODUCT_DEFINITION_TABLES } from '../src/infrastructure/tables';
 import { GRANTS, URLS, useService } from './setup';
 
@@ -500,6 +505,171 @@ describe('BOM editing (the edit screens)', () => {
   });
 });
 
+describe('BOM lines in another unit (inventory conversions)', () => {
+  /** Inventory's unit catalog, as its state topic delivers it. */
+  async function conversion(
+    id: string,
+    itemId: string | null,
+    from: string,
+    to: string,
+    factor: string,
+    version = 1,
+  ) {
+    await ctx.db.tenantTx(ctx.tenantA, (tx) =>
+      uomConversionRefHandler(
+        stateEvent(
+          INVENTORY_EVENTS.UOM_CONVERSION_STATE,
+          ctx.tenantA,
+          id,
+          {
+            conversion_id: id,
+            item_id: itemId,
+            from_uom: from,
+            to_uom: to,
+            factor,
+            status: 'active',
+          },
+          version,
+        ),
+        tx,
+      ),
+    );
+  }
+
+  it('stores the entered unit with its factor and works in the base unit downstream', async () => {
+    const gram = uuid7();
+    await ctx.db.tenantTx(ctx.tenantA, (tx) =>
+      uomRefHandler(
+        stateEvent(INVENTORY_EVENTS.UOM_STATE, ctx.tenantA, gram, {
+          uom_id: gram,
+          code: 'G',
+          name: 'Gram',
+          dimension: 'mass',
+          decimals: 3,
+          status: 'active',
+        }),
+        tx,
+      ),
+    );
+    const steel = await item('SHEET', 'raw', 'KG');
+    const bolt = await item('BOLT-C', 'raw');
+    const rivet = await item('RIVET-C', 'raw');
+    const frame = await item('FRAME-C', 'semi_finished');
+    const wire = await item('WIRE-C', 'raw', 'KG');
+    const gToKg = uuid7();
+    await conversion(gToKg, null, 'G', 'KG', '0.001');
+    await conversion(uuid7(), bolt, 'BOX', 'EA', '24');
+    // Inverse lookup: 1 EA = 0.01 BOX of rivets, so 1 BOX = 100 EA.
+    await conversion(uuid7(), rivet, 'EA', 'BOX', '0.01');
+    await conversion(uuid7(), null, 'LB', 'KG', '0.45359237');
+
+    const created = await bom({
+      item_id: frame,
+      bom_number: 'FRAME-C',
+      name: 'Frame',
+      lines: [
+        { component_item_id: steel, quantity: 2500, uom: 'G' },
+        {
+          component_item_id: bolt,
+          quantity: 2,
+          uom: 'BOX',
+          alternatives: [{ item_id: rivet, quantity: 1, uom: 'BOX' }],
+        },
+      ],
+    });
+    expect(created.lines).toMatchObject([
+      {
+        quantity: '2500',
+        uom: 'G',
+        base_quantity: '2.5',
+        base_uom: 'KG',
+        conversion_factor: '0.001',
+      },
+      {
+        quantity: '2',
+        uom: 'BOX',
+        base_quantity: '48',
+        base_uom: 'EA',
+        conversion_factor: '24',
+        alternatives: [{ quantity: '1', uom: 'BOX', base_quantity: '100', base_uom: 'EA' }],
+      },
+    ]);
+    const reread = await ctx.client.get(`/api/v1/boms/${created.id}`, auth(ctx.tenantA));
+    expect(reread.body.lines[0]).toMatchObject({
+      base_quantity: '2.5',
+      conversion_factor: '0.001',
+    });
+
+    const exploded = await ctx.client.get(
+      `/api/v1/boms/${created.id}/explode?quantity=2`,
+      auth(ctx.tenantA),
+    );
+    expect(
+      exploded.body.lines.map((l: any) => [
+        l.item.code,
+        l.quantity_per,
+        l.required_quantity,
+        l.uom,
+      ]),
+    ).toEqual([
+      ['SHEET', '2.5', '5', 'KG'],
+      ['BOLT-C', '48', '96', 'EA'],
+    ]);
+
+    // No conversion, or one the stored six decimals cannot hold: refused.
+    const noConversion = await ctx.client.post(
+      `/api/v1/boms/${created.id}/lines`,
+      { component_item_id: wire, quantity: 3, uom: 'L' },
+      ifMatch(created.version),
+    );
+    expect([noConversion.status, noConversion.body.code]).toEqual([422, 'COMPONENT_UOM_MISMATCH']);
+    expect(JSON.stringify(noConversion.body)).toContain('Inventory → Settings → Conversions');
+    const tooFine = await ctx.client.post(
+      `/api/v1/boms/${created.id}/lines`,
+      { component_item_id: wire, quantity: 0.5, uom: 'LB' },
+      ifMatch(created.version),
+    );
+    expect([tooFine.status, tooFine.body.code]).toEqual([422, 'QUANTITY_PRECISION']);
+
+    // Inventory changes the factor: the saved line no longer matches until saved again.
+    await conversion(gToKg, null, 'G', 'KG', '0.002', 2);
+    const stale = await ctx.client.get(`/api/v1/boms/${created.id}/validate`, auth(ctx.tenantA));
+    expect(stale.body.problems.map((p: any) => p.code)).toEqual(['CONVERSION_CHANGED']);
+    const submit = await ctx.client.post(
+      `/api/v1/boms/${created.id}/submit`,
+      {},
+      ifMatch(created.version),
+    );
+    expect([submit.status, submit.body.code]).toEqual([422, 'BOM_INVALID']);
+    const resaved = await ctx.client.patch(
+      `/api/v1/boms/${created.id}/lines/${created.lines[0].id}`,
+      { quantity: 2500 },
+      ifMatch(created.version),
+    );
+    expect(resaved.status, JSON.stringify(resaved.body)).toBe(200);
+    expect(resaved.body.lines[0]).toMatchObject({ base_quantity: '5', conversion_factor: '0.002' });
+    const active = await release('boms', resaved.body);
+
+    // Production and planning read base quantities; the entered ones ride along.
+    const [state] = await ownerQuery<{ data: any }>(
+      URLS.owner,
+      `SELECT data FROM platform.outbox_event
+        WHERE kind = 'state' AND aggregate_id = $1 ORDER BY seq DESC LIMIT 1`,
+      [active.id],
+    );
+    expect(state!.data.lines).toMatchObject([
+      { quantity: '5', uom: 'KG', entered_quantity: '2500', entered_uom: 'G' },
+      {
+        quantity: '48',
+        uom: 'EA',
+        entered_quantity: '2',
+        entered_uom: 'BOX',
+        alternatives: [{ quantity: '100', uom: 'EA', entered_quantity: '1', entered_uom: 'BOX' }],
+      },
+    ]);
+  });
+});
+
 describe('routings', () => {
   async function resources(siteId = uuid7()) {
     const wc = uuid7();
@@ -799,6 +969,88 @@ describe('routings', () => {
     );
     expect([submit.status, submit.body.code]).toEqual([422, 'ROUTING_INVALID']);
     expect(submit.body.violations.map((v: any) => v.code)).toContain('WORK_CENTER_INACTIVE');
+  });
+
+  /**
+   * Browser fixtures (apps/web/e2e): opt-in, run with CAPTURE_BROWSER_FIXTURES=<output file>.
+   * A draft network routing with parallel branches and a draft BOM whose line has an
+   * alternative; records the response of each URL template in definition-urls.json.
+   */
+  describe.runIf(Boolean(process.env.CAPTURE_BROWSER_FIXTURES))('browser fixtures', () => {
+    it('captures the routing and BOM screens', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const out = process.env.CAPTURE_BROWSER_FIXTURES!;
+      const templates: string[] = JSON.parse(
+        fs.readFileSync(path.join(path.dirname(out), 'definition-urls.json'), 'utf8'),
+      );
+      const body = await item('BODY', 'finished');
+      const plate = await item('PLATE', 'raw');
+      const plateB = await item('PLATE-B', 'raw');
+      const { wc, other } = await resources();
+      const routing = await ctx.client.post(
+        '/api/v1/routings',
+        {
+          item_id: body,
+          routing_number: 'RT-BODY',
+          name: 'Body',
+          sequencing: 'network',
+          operations: [
+            { operation_code: 'CUT', sequence: 10, name: 'Cut', work_center_id: wc },
+            { operation_code: 'WELD', sequence: 20, name: 'Weld', work_center_id: wc },
+            { operation_code: 'PAINT', sequence: 30, name: 'Paint', work_center_id: other },
+            { operation_code: 'FINAL', sequence: 40, name: 'Final', work_center_id: other },
+          ],
+        },
+        h(),
+      );
+      expect(routing.status, JSON.stringify(routing.body)).toBe(201);
+      const [cut, weld, paint, final] = routing.body.operations.map((o: any) => o.id);
+      const edge = (p: string, s: string) => ({ predecessor_id: p, successor_id: s });
+      // CUT → WELD → FINAL and CUT → PAINT → FINAL.
+      const graph = await ctx.client.put(
+        `/api/v1/routings/${routing.body.id}/dependencies`,
+        {
+          dependencies: [edge(cut, weld), edge(cut, paint), edge(weld, final), edge(paint, final)],
+        },
+        ifMatch(routing.body.version),
+      );
+      expect(graph.status, JSON.stringify(graph.body)).toBe(200);
+      const frame = await bom({
+        item_id: body,
+        bom_number: 'BOM-BODY',
+        name: 'Body',
+        lines: [
+          {
+            component_item_id: plate,
+            quantity: 2,
+            alternatives: [
+              { item_id: plateB, quantity: 2, priority: 1, notes: 'Only when PLATE is short' },
+            ],
+          },
+        ],
+      });
+      const ids: Record<string, string> = {
+        routingId: routing.body.id,
+        bomId: frame.id,
+        bodyId: body,
+        plateId: plate,
+        plateBId: plateB,
+        lineId: frame.lines[0].id,
+        cut,
+        weld,
+        paint,
+        final,
+      };
+      const responses: Record<string, { status: number; body: unknown }> = {};
+      for (const template of templates) {
+        const concrete = template.replace(/\{(\w+)\}/g, (_, k: string) => ids[k] ?? `{${k}}`);
+        const res = await ctx.client.get(`/api/v1${concrete}`, auth(ctx.tenantA));
+        expect(res.status, `${template}: ${JSON.stringify(res.body)}`).toBe(200);
+        responses[template] = { status: res.status, body: res.body };
+      }
+      fs.writeFileSync(out, `${JSON.stringify({ ids, responses }, null, 2)}\n`);
+    });
   });
 });
 

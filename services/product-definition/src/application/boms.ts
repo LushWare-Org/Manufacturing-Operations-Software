@@ -20,13 +20,14 @@ import {
 } from '@mom/contracts';
 import { Conflict, PermissionDenied, type Violation } from '@mom/kernel';
 import { defineCommand, type CommandContext, type Queryable } from '@mom/service-kit';
-import { Bom, type BomLineData } from '../domain/bom';
+import { Bom, baseQuantity, type BomLineData } from '../domain/bom';
 import { ACTION_PERMISSION, DEFINITION_LIFECYCLE, LIVE_STATUSES } from '../domain/definition';
 import { BomRepository } from '../infrastructure/bom.repository';
 import { ReferenceRepository, type ItemFacts } from '../infrastructure/reference.repository';
 import {
   bomLineProblems,
   bomProblems,
+  applyConversions,
   checkBomLines,
   fail,
   requireManufacturable,
@@ -87,6 +88,9 @@ export async function bomView(db: Queryable, bom: Bom, lineCount?: number): Prom
             component: itemSummary(l.componentItemId, items),
             quantity: l.quantity,
             uom: l.uom,
+            base_quantity: baseQuantity(l),
+            base_uom: l.baseUom,
+            conversion_factor: l.conversionFactor,
             scrap_percentage: l.scrapPercentage,
             is_optional: l.isOptional,
             consume_at_operation: l.consumeAtOperation,
@@ -98,6 +102,9 @@ export async function bomView(db: Queryable, bom: Bom, lineCount?: number): Prom
               item: itemSummary(a.itemId, items),
               quantity: a.quantity,
               uom: a.uom,
+              base_quantity: baseQuantity(a),
+              base_uom: a.baseUom,
+              conversion_factor: a.conversionFactor,
               priority: a.priority,
               notes: a.notes,
             })),
@@ -307,6 +314,8 @@ export const CreateBomRevision = defineCommand({
       now: ctx.now,
       actorId: ctx.principal.id,
     });
+    // A new draft takes today's conversions; submit reports a unit that no longer converts.
+    await applyConversions(ref, bom.lines);
     await checkCopyForCycles(ref, bom);
     return finish(ctx, repo, bom);
   },
@@ -338,6 +347,8 @@ export const DuplicateBom = defineCommand({
         code: 'BOM_NUMBER_EXISTS',
       });
     }
+    // A new draft takes today's conversions; submit reports a unit that no longer converts.
+    await applyConversions(ref, bom.lines);
     await checkCopyForCycles(ref, bom);
     return finish(ctx, repo, bom);
   },

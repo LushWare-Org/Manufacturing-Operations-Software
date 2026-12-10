@@ -831,6 +831,17 @@ Production and Maintenance connect only through the published interfaces in §7.
   `status_changed` / `downtime_*` events.
 - Resources consumes `mom.production.work_order.events.v1` to put work orders on the
   equipment timeline and to drive status for machines in `production` mode.
+- **Planning** (added with module I): consumer `resources.planning-reservations` turns each
+  published schedule's machine operations into `reserved` periods (`source_type = planning`,
+  `source_reference` = schedule id). Overlapping or back-to-back operations become one period;
+  time already held by another exclusive period (maintenance, downtime) is cut out, because
+  exclusive periods may not overlap, and the timeline records the collision
+  (`availability.planning_reserved`). A newer version replaces the schedule's periods;
+  `schedule.released` cancels them. `planning_schedule_mirror` (migration
+  `0003_planning_reservations`) ignores late, older and post-release events. Operations on a
+  workstation are kept as bookings (`planning_workstation_reservation`, migration
+  `0004_planning_workstation_load`) and read with `GET /workstations/{id}/planning-load`, which
+  flags bookings above the workstation's capacity units. See I-planning-scheduling.md §12.2.
 - **Maintenance** (future) will:
   - project `machine.state`
   - block time with `planned_maintenance` periods

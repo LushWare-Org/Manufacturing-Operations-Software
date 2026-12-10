@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
+  Anchor,
+  Badge,
   Button,
   Group,
   Menu,
@@ -42,6 +44,7 @@ import {
   useWorkCenters,
   useWorkstationAction,
   useWorkstationHistory,
+  useWorkstationPlanningLoad,
   useWorkstations,
 } from '../api/production';
 import { useWorkstationMachines } from '../api/machines';
@@ -513,6 +516,93 @@ function WorkstationMachinesModal({
   );
 }
 
+/** Planning's bookings on the workstation (published schedules, next 14 days). */
+function WorkstationPlanningModal({
+  station,
+  onClose,
+}: {
+  station: Workstation;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const load = useWorkstationPlanningLoad(station.id);
+  const l = load.data;
+  return (
+    <Modal opened onClose={onClose} title={`Planned load · ${station.code}`} centered size="xl">
+      <QueryState isLoading={load.isLoading} error={load.error}>
+        {l && (
+          <Stack gap="sm">
+            <Group gap="xs">
+              <Text size="sm">
+                {Math.round(l.booked_minutes / 6) / 10} h booked by planning in the next 14 days ·
+                capacity {l.capacity_units} at a time
+              </Text>
+              {l.over_capacity && <Badge color="orange">over capacity</Badge>}
+            </Group>
+            {l.bookings.length === 0 ? (
+              <Text c="dimmed" size="sm">
+                No published schedule books this workstation.
+              </Text>
+            ) : (
+              <Table verticalSpacing={4}>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Order · operation</Table.Th>
+                    <Table.Th>Schedule</Table.Th>
+                    <Table.Th>From</Table.Th>
+                    <Table.Th>To</Table.Th>
+                    <Table.Th ta="right">Quantity</Table.Th>
+                    <Table.Th ta="right">At once</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {l.bookings.map((b) => (
+                    <Table.Tr key={b.id} bg={b.over_capacity ? 'orange.0' : undefined}>
+                      <Table.Td>
+                        <Anchor
+                          size="sm"
+                          onClick={() =>
+                            void navigate({
+                              to: '/production-orders/$orderId',
+                              params: { orderId: b.production_order_id },
+                            })
+                          }
+                        >
+                          {b.order_number}
+                        </Anchor>{' '}
+                        · {b.operation_code ?? ''}
+                      </Table.Td>
+                      <Table.Td>
+                        <Anchor
+                          size="sm"
+                          onClick={() =>
+                            void navigate({
+                              to: '/planning/schedules/$scheduleId',
+                              params: { scheduleId: b.schedule_id },
+                            })
+                          }
+                        >
+                          {b.schedule_number} v{b.version_no}
+                        </Anchor>
+                      </Table.Td>
+                      <Table.Td>{formatDateTime(b.start_at)}</Table.Td>
+                      <Table.Td>{formatDateTime(b.end_at)}</Table.Td>
+                      <Table.Td ta="right">{qty(b.quantity)}</Table.Td>
+                      <Table.Td ta="right">
+                        {b.concurrent} / {l.capacity_units}
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+          </Stack>
+        )}
+      </QueryState>
+    </Modal>
+  );
+}
+
 const AVAILABILITY: WorkstationAvailability[] = ['available', 'unavailable', 'maintenance'];
 
 type Editing =
@@ -520,7 +610,8 @@ type Editing =
   | { kind: 'center'; center: WorkCenter | null }
   | { kind: 'station'; station: Workstation | null }
   | { kind: 'history'; station: Workstation }
-  | { kind: 'machines'; station: Workstation };
+  | { kind: 'machines'; station: Workstation }
+  | { kind: 'planning'; station: Workstation };
 
 export function ResourcesPage() {
   const access = useAccess();
@@ -685,6 +776,13 @@ export function ResourcesPage() {
                         >
                           History
                         </Button>
+                        <Button
+                          size="xs"
+                          variant="subtle"
+                          onClick={() => setEditing({ kind: 'planning', station: s })}
+                        >
+                          Planned load
+                        </Button>
                         {access.can('resources.machine.read', s.site_id) && (
                           <Button
                             size="xs"
@@ -837,6 +935,9 @@ export function ResourcesPage() {
       )}
       {editing?.kind === 'machines' && (
         <WorkstationMachinesModal station={editing.station} onClose={close} />
+      )}
+      {editing?.kind === 'planning' && (
+        <WorkstationPlanningModal station={editing.station} onClose={close} />
       )}
     </Stack>
   );

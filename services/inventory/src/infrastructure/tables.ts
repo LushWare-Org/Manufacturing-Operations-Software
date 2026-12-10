@@ -115,6 +115,7 @@ export const uomTable = inv.table('uom', {
   dimension: varchar('dimension', { length: 10 }).notNull(),
   decimals: smallint('decimals').notNull(),
   status: varchar('status', { length: 10 }).notNull(),
+  statePublishedVersion: integer('state_published_version'),
   ...audit,
 });
 export const uomConversionTable = inv.table('uom_conversion', {
@@ -125,6 +126,7 @@ export const uomConversionTable = inv.table('uom_conversion', {
   toUom: varchar('to_uom', { length: 10 }).notNull(),
   factor: factor('factor').notNull(),
   status: varchar('status', { length: 10 }).notNull(),
+  statePublishedVersion: integer('state_published_version'),
   ...audit,
 });
 

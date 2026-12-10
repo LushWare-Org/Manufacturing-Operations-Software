@@ -117,6 +117,10 @@ export const CreateWorkOrder = defineCommand({
     const op = exec.operation(cmd.operation_id);
     if (op.isTerminal) conflict('OPERATION_CLOSED', `Operation ${op.code} is ${op.status}`);
     if (cmd.workstation_id) await checkWorkstation(ctx, op, cmd.workstation_id, false);
+    // Dates given are the user's; otherwise the operation's slot in the published schedule,
+    // or the order's dates.
+    const given = Boolean(cmd.planned_start_at || cmd.planned_end_at);
+    const slot = op.schedule;
     const wo = WorkOrder.create({
       tenantId: order.tenantId,
       siteId: order.siteId,
@@ -127,8 +131,17 @@ export const CreateWorkOrder = defineCommand({
       workstationId: cmd.workstation_id ?? null,
       plannedQuantity: new Decimal(cmd.planned_quantity),
       status: order.status === 'planned' ? 'pending' : 'ready',
-      plannedStartAt: cmd.planned_start_at ? new Date(cmd.planned_start_at) : order.plannedStartAt,
-      plannedEndAt: cmd.planned_end_at ? new Date(cmd.planned_end_at) : order.plannedEndAt,
+      plannedStartAt: cmd.planned_start_at
+        ? new Date(cmd.planned_start_at)
+        : given
+          ? order.plannedStartAt
+          : (slot?.startAt ?? order.plannedStartAt),
+      plannedEndAt: cmd.planned_end_at
+        ? new Date(cmd.planned_end_at)
+        : given
+          ? order.plannedEndAt
+          : (slot?.endAt ?? order.plannedEndAt),
+      plannedDatesSource: given ? 'user' : slot ? 'schedule' : 'order',
       notes: cmd.notes ?? null,
       now: ctx.now,
       actorId: ctx.principal.id,
@@ -165,6 +178,29 @@ export const UpdateWorkOrder = defineCommand({
       ctx.principal.id,
     );
     checkAllocation(exec);
+    await saveExecution(ctx, exec);
+    return view(ctx, exec, wo);
+  },
+});
+
+/**
+ * Hand a work order's dates back to planning (I §12.2): its operation's slot in the published
+ * schedule, or the order's dates while there is none. From then on a new schedule moves it again.
+ */
+export const FollowPlanning = defineCommand({
+  type: 'production.FollowPlanning.v1',
+  permission: null,
+  schema: z.strictObject({ work_order_id: z.uuid() }),
+  async handle(cmd, ctx) {
+    const { exec, wo } = await load(ctx, cmd.work_order_id, PERMISSIONS.WORK_ORDER_MANAGE);
+    ctx.requireVersion(wo);
+    const op = exec.operation(wo.operationId);
+    wo.followPlanning(
+      op.schedule,
+      { start: exec.order.plannedStartAt, end: exec.order.plannedEndAt },
+      ctx.now,
+      ctx.principal.id,
+    );
     await saveExecution(ctx, exec);
     return view(ctx, exec, wo);
   },
@@ -424,6 +460,7 @@ export const ReverseRecord = defineCommand({
 export const WORK_ORDER_COMMANDS = [
   CreateWorkOrder,
   UpdateWorkOrder,
+  FollowPlanning,
   ChangeWorkOrderStatus,
   RecordProduction,
   ReverseRecord,

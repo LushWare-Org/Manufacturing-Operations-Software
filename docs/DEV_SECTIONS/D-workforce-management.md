@@ -656,6 +656,7 @@ on "My work".
 | Who worked on a work order | `GET /workforce/work-orders/{id}/assignments` (planned/actual, time logs); events `task_assignment.*` |
 | Execution closes labour | Workforce consumes `mom.production.work_order.events.v1` (completed / cancelled / rejected) |
 | Availability for planning | `GET /workforce/availability`, `POST /workforce/qualified-employees`, roster and capacity by shift (`GET /workforce/roster`, dashboard by shift) |
+| Planning's crew bookings (added with module I) | Consumer `workforce.planning-reservations` keeps the crew of each published schedule (`mom.planning.schedule.{published,released}.v1`) in `planning_employee_reservation` (migration `0003_planning_reservations`); `GET /workforce/employees/{id}/planning-load` lists them with clashes against approved absences and exclusive tasks for other work. Bookings are not task assignments, but an exclusive task over a booking for another order needs an `override_reason` (409 `PLANNING_BOOKING_CONFLICT` otherwise); see I-planning-scheduling.md §12.2 |
 
 ### 7.3 Machine & Asset Management
 

@@ -1386,6 +1386,55 @@ export const WorkOrderWorkforce = z.object({
 });
 export type WorkOrderWorkforce = z.infer<typeof WorkOrderWorkforce>;
 
+// -- planning bookings -------------------------------------------------------------------------
+/** GET /workforce/employees/{id}/planning-load: window (default: now to 14 days ahead). */
+export const EmployeePlanningLoadQuery = z.object({
+  from: IsoDateTime.optional(),
+  to: IsoDateTime.optional(),
+});
+export type EmployeePlanningLoadQuery = z.input<typeof EmployeePlanningLoadQuery>;
+
+/** What a planning booking overlaps: an approved absence or an exclusive task for other work. */
+export const PlanningBookingClash = z.object({
+  kind: z.enum(['absence', 'task']),
+  id: Uuid,
+  /** Absence type or assignment role. */
+  label: z.string(),
+  start_at: z.string(),
+  end_at: z.string(),
+});
+export type PlanningBookingClash = z.infer<typeof PlanningBookingClash>;
+
+/** The employee in the crew of an operation of a published planning schedule. */
+export const EmployeePlanningBooking = z.object({
+  id: Uuid,
+  schedule_id: Uuid,
+  schedule_number: z.string(),
+  version_no: z.number().int(),
+  scheduled_operation_id: Uuid,
+  production_order_id: Uuid,
+  order_number: z.string(),
+  operation_code: z.string().nullable(),
+  skill_code: z.string().nullable(),
+  resource_type: z.string().nullable(),
+  resource_id: Uuid.nullable(),
+  start_at: z.string(),
+  end_at: z.string(),
+  clashes: z.array(PlanningBookingClash),
+});
+export type EmployeePlanningBooking = z.infer<typeof EmployeePlanningBooking>;
+
+/** Planning's bookings of an employee (read model of the published schedules). */
+export const EmployeePlanningLoad = z.object({
+  employee_id: Uuid,
+  from: z.string(),
+  to: z.string(),
+  booked_minutes: z.number().int(),
+  has_clashes: z.boolean(),
+  bookings: z.array(EmployeePlanningBooking),
+});
+export type EmployeePlanningLoad = z.infer<typeof EmployeePlanningLoad>;
+
 // -- attendance --------------------------------------------------------------------------------
 export const AttendanceEventType = z.enum(['clock_in', 'clock_out', 'break_start', 'break_end']);
 export type AttendanceEventType = z.infer<typeof AttendanceEventType>;
