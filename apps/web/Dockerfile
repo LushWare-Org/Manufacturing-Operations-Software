@@ -1,10 +1,19 @@
 # Web app image: docker build -f apps/web/Dockerfile -t mom/web .
-FROM node:22-slim AS build
-ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
+#
+# "base" and "deps" must stay byte-identical to those in the root Dockerfile
+# (see the note there): one shared package download for all images.
+FROM node:22-slim AS base
+ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /repo
+
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN pnpm fetch
+
+FROM deps AS build
 COPY . .
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --filter "@mom/web..."
+RUN pnpm install --offline --frozen-lockfile --filter "@mom/web..."
 RUN pnpm --filter @mom/web build
 
 FROM nginx:1.27-alpine
