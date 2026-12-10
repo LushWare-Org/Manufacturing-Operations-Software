@@ -17,6 +17,10 @@
   --viz-offline: #e7e7e7;
   --viz-unknown: #f3f3f3;
   --viz-series: #257de0;
+  /* categorical slots 2–4 (cost components; validated with slot 1 as an adjacent set) */
+  --viz-cat-2: #f47230;
+  --viz-cat-3: #00b894;
+  --viz-cat-4: #f2a600;
   --viz-critical: #dc3c3d;
   --viz-warning: #fbb315;
 }
@@ -35,6 +39,9 @@
   --viz-offline: #383838;
   --viz-unknown: #262626;
   --viz-series: #338ced;
+  --viz-cat-2: #e76624;
+  --viz-cat-3: #00a888;
+  --viz-cat-4: #d28e05;
 }
 
 .viz-bar {

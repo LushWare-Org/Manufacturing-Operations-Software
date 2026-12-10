@@ -58,6 +58,10 @@ export const workforceWorld = (): PlanningWorld => fixture('workforce-world');
  * with parallel branches and a BOM line with an alternative, recorded from the product
  * definition integration test. */
 export const definitionWorld = (): PlanningWorld => fixture('definition-world');
+/** The recorded cost & performance world (fixtures/cost-performance-world.json): costed orders,
+ * an OEE day, allocation, adjustments (one posted by finance), periods and insights, recorded from
+ * the cost-performance integration test. */
+export const costPerformanceWorld = (): PlanningWorld => fixture('cost-performance-world');
 /** A fresh copy of the captured production order, validated against the contracts. */
 export function production() {
   const raw = fixture('production');

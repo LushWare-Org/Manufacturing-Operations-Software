@@ -418,6 +418,29 @@ const workflowRoutes = [
   machinePage('/workflow/settings', wfAdmin, 'WorkflowSettingsPage'),
 ] as const;
 
+// -- Cost & Performance Management (docs/DEV_SECTIONS/K), loaded on first visit -----------------
+const cp = () => import('./pages/CostPerformancePages');
+const cpOps = () => import('./pages/CostPerformanceOpsPages');
+const cpInsights = () => import('./pages/CostInsightsPage');
+const costPerformanceRoutes = [
+  machinePage('/cost-performance', cp, 'CostOverviewPage'),
+  machinePage('/cost-performance/production-costs', cp, 'ProductionCostsPage'),
+  machinePage('/cost-performance/production-costs/$orderId', cp, 'ProductionCostDetailPage'),
+  machinePage('/cost-performance/materials', cp, 'MaterialCostsPage'),
+  machinePage('/cost-performance/labor', cp, 'LaborCostsPage'),
+  machinePage('/cost-performance/maintenance-costs', cp, 'MaintenanceCostsPage'),
+  machinePage('/cost-performance/quality-costs', cp, 'QualityCostsPage'),
+  machinePage('/cost-performance/machines', cpOps, 'MachinePerformancePage'),
+  machinePage('/cost-performance/machines/$machineId', cpOps, 'MachinePerformanceDetailPage'),
+  machinePage('/cost-performance/oee', cpOps, 'OeePage'),
+  machinePage('/cost-performance/downtime', cpOps, 'DowntimePage'),
+  machinePage('/cost-performance/allocation', cpOps, 'AllocationPage'),
+  machinePage('/cost-performance/adjustments', cpOps, 'AdjustmentsPage'),
+  machinePage('/cost-performance/runs', cpOps, 'CalculationsPage'),
+  machinePage('/cost-performance/insights', cpInsights, 'CostInsightsPage'),
+  machinePage('/cost-performance/settings', cpOps, 'CostSettingsPage'),
+] as const;
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -489,6 +512,7 @@ export const router = createRouter({
       ...procurementRoutes,
       ...planningRoutes,
       ...workflowRoutes,
+      ...costPerformanceRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

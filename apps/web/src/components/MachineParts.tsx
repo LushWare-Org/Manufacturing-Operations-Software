@@ -463,6 +463,17 @@ export function LineChart({
           strokeWidth={2}
           strokeLinejoin="round"
         />
+        {points.length === 1 && (
+          // a single reading has no line to draw: mark it (≥ 8 px marker)
+          <circle
+            cx={sx(xs[0]!)}
+            cy={sy(points[0]!.value)}
+            r={4}
+            fill="var(--viz-series)"
+            stroke="var(--viz-surface)"
+            strokeWidth={2}
+          />
+        )}
         {h && (
           <g>
             <line
@@ -493,15 +504,17 @@ export function LineChart({
         <text x={pad.l} y={height - 6} fontSize={11} fill="var(--viz-ink-2)">
           {formatDateTime(new Date(x0).toISOString())}
         </text>
-        <text
-          x={width - pad.r}
-          y={height - 6}
-          fontSize={11}
-          textAnchor="end"
-          fill="var(--viz-ink-2)"
-        >
-          {formatDateTime(new Date(x1).toISOString())}
-        </text>
+        {Math.max(...xs) !== x0 && (
+          <text
+            x={width - pad.r}
+            y={height - 6}
+            fontSize={11}
+            textAnchor="end"
+            fill="var(--viz-ink-2)"
+          >
+            {formatDateTime(new Date(x1).toISOString())}
+          </text>
+        )}
       </svg>
       {h && (
         <Card

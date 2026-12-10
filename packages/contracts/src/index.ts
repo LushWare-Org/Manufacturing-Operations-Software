@@ -17,3 +17,5 @@ export * from './quality';
 export * from './procurement';
 export * from './planning';
 export * from './workflow';
+export * from './cost-performance';
+export * from './finance';

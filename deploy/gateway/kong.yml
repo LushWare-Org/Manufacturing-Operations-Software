@@ -117,6 +117,14 @@ services:
         paths: ['/api/v1/workflow']
         strip_path: false
 
+  - name: cost-performance
+    url: http://cost-performance-api:8000
+    routes:
+      - name: cost-performance-api
+        # Cost & Performance Management: production costs, OEE, downtime, rates, allocation, adjustments.
+        paths: ['/api/v1/cost-performance']
+        strip_path: false
+
 plugins:
   - name: correlation-id
     config: { header_name: X-Request-Id, generator: uuid, echo_downstream: true }

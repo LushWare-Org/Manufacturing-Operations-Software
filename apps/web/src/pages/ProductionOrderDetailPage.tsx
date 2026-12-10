@@ -64,6 +64,9 @@ import { fieldErrors, notifyError, notifySuccess } from '../lib/forms';
 import { RECORD_TYPE_LABELS, formatDateTime, formatOptionalDateTime, qty } from '../lib/labels';
 import { fromLocalInput, toLocalInput } from './ProductionOrdersPage';
 
+/** Orders that can have recorded activity, so a cost (Cost & Performance, §K). */
+const COSTED_STATUSES: string[] = ['released', 'in_progress', 'on_hold', 'completed', 'closed'];
+
 const ORDER_ACTION_PERMISSION: Record<OrderAction, string> = {
   confirm: 'production.order.confirm',
   reopen: 'production.order.confirm',
@@ -936,6 +939,19 @@ export function ProductionOrderDetailPage() {
               </Text>
             </div>
             <Group gap="xs">
+              {access.can('cost_performance.cost.read', o.site_id) &&
+                COSTED_STATUSES.includes(o.status) && (
+                  <Button
+                    variant="default"
+                    onClick={() =>
+                      void navigate({
+                        to: `/cost-performance/production-costs/${o.id}`,
+                      } as never)
+                    }
+                  >
+                    Cost
+                  </Button>
+                )}
               {access.can('production.order.update', o.site_id) &&
                 ['draft', 'confirmed', 'planned', 'released', 'in_progress', 'on_hold'].includes(
                   o.status,

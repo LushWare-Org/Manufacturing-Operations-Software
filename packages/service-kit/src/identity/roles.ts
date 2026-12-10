@@ -226,6 +226,15 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'maintenance.breakdown.read',
     'maintenance.breakdown.report',
   ],
+  cost_controller: [
+    'organization.site.read',
+    'product_definition.*.read',
+    'resources.*.read',
+    'production.*.read',
+    'inventory.*.read',
+    'maintenance.*.read',
+    'cost_performance.*',
+  ],
   viewer: ['*.read'],
   // Integration principals get explicit grants; no wildcard by default.
   integration: ['product_definition.*', '*.event.read'],

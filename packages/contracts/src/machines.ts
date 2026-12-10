@@ -1475,6 +1475,9 @@ export const MACHINE_EVENTS = {
   STATUS_CHANGED: 'mom.resources.machine.status_changed.v1',
   DOWNTIME_STARTED: 'mom.resources.machine.downtime_started.v1',
   DOWNTIME_ENDED: 'mom.resources.machine.downtime_ended.v1',
+  METER_READING_RECORDED: 'mom.resources.machine.meter_reading_recorded.v1',
+  /** Reason assignment or reclassification of a status interval (docs/DEV_SECTIONS/K §1.3). */
+  STATUS_INTERVAL_CORRECTED: 'mom.resources.machine.status_interval_corrected.v1',
   STATE: 'mom.resources.machine.state.v1',
   SENSOR_THRESHOLD_EXCEEDED: 'mom.resources.sensor.threshold_exceeded.v1',
   SENSOR_DISCONNECTED: 'mom.resources.sensor.disconnected.v1',

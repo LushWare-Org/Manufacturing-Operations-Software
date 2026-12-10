@@ -1664,6 +1664,16 @@ export function MachineDetailPage() {
               </Text>
             </div>
             <Group>
+              {access.can('cost_performance.performance.read', m.site_id) && (
+                <Button
+                  variant="default"
+                  onClick={() =>
+                    void navigate({ to: `/cost-performance/machines/${m.id}` } as never)
+                  }
+                >
+                  Cost & OEE
+                </Button>
+              )}
               {access.can('resources.machine.set_status', m.site_id) && (
                 <Button variant="default" onClick={() => setSettingStatus(true)}>
                   Set status

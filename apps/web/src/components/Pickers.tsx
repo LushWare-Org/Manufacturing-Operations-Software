@@ -71,17 +71,21 @@ const OPEN_ORDER_STATUSES = [
   'completed',
 ];
 
-/** Production orders of a plant that are still open, searched by number on the server. */
+/**
+ * Production orders of a plant, searched by number on the server: those still open, unless other
+ * statuses are given.
+ */
 export function ProductionOrderPicker({
   siteId,
+  statuses = OPEN_ORDER_STATUSES,
   ...props
-}: PickerProps & { siteId?: string | null }) {
+}: PickerProps & { siteId?: string | null; statuses?: string[] }) {
   const [search, setSearch] = useState('');
   const [q] = useDebouncedValue(search, 250);
   // After a pick the search box shows the option label: don't search for that.
   const orders = useProductionOrders({
     siteId,
-    statuses: OPEN_ORDER_STATUSES,
+    statuses,
     q: q.includes(' · ') ? '' : q,
   });
   return (
@@ -89,7 +93,7 @@ export function ProductionOrderPicker({
       searchable
       clearable
       placeholder="Search order number"
-      nothingFoundMessage={orders.isLoading ? 'Loading…' : 'No open order matches'}
+      nothingFoundMessage={orders.isLoading ? 'Loading…' : 'No order matches'}
       {...props}
       data={(orders.data?.items ?? []).map((o) => ({
         value: o.id,

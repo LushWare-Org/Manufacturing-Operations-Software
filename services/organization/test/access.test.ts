@@ -47,6 +47,10 @@ import {
   WORKFLOW_PERMISSIONS,
   WORKFLOW_ROLE_GRANTS,
 } from '../src/migrations/0011-workflow-permissions';
+import {
+  COST_PERFORMANCE_PERMISSIONS,
+  COST_PERFORMANCE_ROLE_GRANTS,
+} from '../src/migrations/0013-cost-performance-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -126,6 +130,10 @@ describe('RBAC guard rails', () => {
       'scheduling_supervisor',
       'planning_administrator',
       'workflow_administrator',
+      'cost_performance_administrator',
+      'cost_manager',
+      'finance_manager',
+      'cost_analyst',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -565,5 +573,28 @@ describe('foldAccess', () => {
       permissions: ['*'],
       sitePermissions: { [plant]: ['organization.document.upload', 'organization.site.read'] },
     });
+  });
+  it('grants cost & performance permissions that exist; approvals and compensation stay with finance', () => {
+    const catalog = new Set(COST_PERFORMANCE_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(COST_PERFORMANCE_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    expect(role('cost_manager')).toContain('cost_performance.rate.approve');
+    expect(role('finance_manager')).toContain('cost_performance.compensation.view');
+    expect(role('cost_performance_administrator')).toContain('cost_performance.config.manage');
+    expect(role('cost_performance_administrator')).not.toContain('cost_performance.rate.approve');
+    expect(role('cost_performance_administrator')).not.toContain(
+      'cost_performance.compensation.view',
+    );
+    expect(role('cost_analyst')).not.toContain('cost_performance.adjustment.approve');
+    expect(role('factory_manager')).not.toContain('cost_performance.compensation.view');
+    expect(role('supervisor')).toContain('cost_performance.downtime.record');
+    expect(role('read_only')).not.toContain('cost_performance.cost_breakdown.read');
   });
 });

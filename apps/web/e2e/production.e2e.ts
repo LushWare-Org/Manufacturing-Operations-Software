@@ -129,6 +129,9 @@ test('hands a work order dated by hand back to planning', async ({ page }) => {
     .on('GET', `${base}/progress`, () => p.progress)
     .on('GET', `${base}/operations`, () => p.operations)
     .on('GET', `${base}/work-orders`, () => workOrders)
+    // released without an approval: no release request, so no approver names are needed
+    .on('GET', `${base}/release-request`, () => ({ release_request: null }))
+    .on('GET', '/api/v1/members', () => [])
     .on('POST', `/api/v1/work-orders/${own.id}/follow-planning`, () => {
       workOrders = [first!, followed];
       return followed;

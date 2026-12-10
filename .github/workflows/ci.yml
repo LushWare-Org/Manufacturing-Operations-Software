@@ -101,6 +101,8 @@ jobs:
             args: --build-arg SERVICE=planning .
           - name: workflow
             args: --build-arg SERVICE=workflow .
+          - name: cost-performance
+            args: --build-arg SERVICE=cost-performance .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

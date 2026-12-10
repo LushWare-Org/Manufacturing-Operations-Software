@@ -641,6 +641,11 @@ export const PutItemSettings = defineCommand({
         inspection_on_receipt: after.inspection_on_receipt,
         allocation_strategy: after.allocation_strategy,
         shelf_life_days: after.shelf_life_days,
+        /** Consumed by cost-performance (standard price of components, docs/DEV_SECTIONS/K §1.3). */
+        standard_cost:
+          after.standard_cost === null || after.standard_cost === undefined
+            ? null
+            : String(after.standard_cost),
         changed: Object.keys(changes),
       }),
     );

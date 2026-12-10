@@ -17,6 +17,7 @@ const quality = process.env.MOM_QUALITY_URL ?? 'http://localhost:8108';
 const procurement = process.env.MOM_PROCUREMENT_URL ?? 'http://localhost:8109';
 const planning = process.env.MOM_PLANNING_URL ?? 'http://localhost:8110';
 const workflow = process.env.MOM_WORKFLOW_URL ?? 'http://localhost:8111';
+const costPerformance = process.env.MOM_COST_PERFORMANCE_URL ?? 'http://localhost:8112';
 
 export default defineConfig({
   plugins: [react()],
@@ -70,6 +71,8 @@ export default defineConfig({
       '/api/v1/planning': planning,
       // Workflow & Approval Management (Module J): every route lives under /api/v1/workflow.
       '/api/v1/workflow': workflow,
+      // Cost & Performance Management (Module K): every route lives under /api/v1/cost-performance.
+      '/api/v1/cost-performance': costPerformance,
     },
   },
   // Back-office app: ~250 KB gzipped, mostly Mantine. Split routes when modules grow.

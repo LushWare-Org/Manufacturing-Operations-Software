@@ -45,6 +45,8 @@ services/
                         runs, Gantt, revisions, priorities (docs/DEV_SECTIONS/I-…)
   workflow/             workflow definitions, approvals, production change      → :8111
                         requests, exceptions, escalations (docs/DEV_SECTIONS/J-…)
+  cost-performance/     production costs, rates, OEE, downtime, allocation,    → :8112
+                        adjustments, periods (docs/DEV_SECTIONS/K-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
@@ -104,6 +106,9 @@ pnpm --filter @mom/organization-service consumers     # member access changes ou
 pnpm --filter @mom/workflow-service dev               # API :8111
 pnpm --filter @mom/workflow-service consumers         # members, orders, module approvals and exceptions, change results
 pnpm --filter @mom/workflow-service maintain          # due dates, reminders, escalations, SLAs, waits, reconciliation
+pnpm --filter @mom/cost-performance-service dev       # API :8112
+pnpm --filter @mom/cost-performance-service consumers # orders, records, stock, time, machine status, maintenance, defects
+pnpm --filter @mom/cost-performance-service maintain  # rolling recalculation and the order / machine-day queue
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 

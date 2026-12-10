@@ -635,6 +635,60 @@ services:
     depends_on:
       workflow-migrate: { condition: service_completed_successfully }
 
+  cost-performance-migrate:
+    build: { context: ., args: { SERVICE: cost-performance } }
+    image: mom/cost-performance:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &cp-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://cost_performance_app:cost_performance_app@postgres:5432/mom_cost_performance
+      MOM_DATABASE_SYSTEM_URL: postgres://cost_performance_system:cost_performance_system@postgres:5432/mom_cost_performance
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_cost_performance
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  cost-performance-api:
+    image: mom/cost-performance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *cp-env
+    depends_on:
+      cost-performance-migrate: { condition: service_completed_successfully }
+
+  cost-performance-relay:
+    image: mom/cost-performance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *cp-env
+    depends_on:
+      cost-performance-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  cost-performance-consumers:
+    image: mom/cost-performance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *cp-env
+    depends_on:
+      cost-performance-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Rolling recalculation (today and yesterday) and the recalculation queue of orders and machine-days.
+  cost-performance-jobs:
+    image: mom/cost-performance:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *cp-env
+    depends_on:
+      cost-performance-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -660,6 +714,7 @@ services:
         procurement-api,
         planning-api,
         workflow-api,
+        cost-performance-api,
       ]
 
   web:

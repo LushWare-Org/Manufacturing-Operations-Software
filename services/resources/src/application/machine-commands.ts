@@ -1410,6 +1410,19 @@ export const AssignIntervalReason = defineCommand({
       resourceId: row.id,
       changes: { reason_code_id: { from: row.reasonCodeId, to: cmd.reason_code_id } },
     });
+    // cost-performance rebuilds the machine time ledger from corrections (docs/DEV_SECTIONS/K §1.3)
+    const stream = EventStream.forMachine(machine);
+    stream.emit('status_interval_corrected', ctx.now, {
+      machine_id: machine.id,
+      interval_id: row.id,
+      started_at: row.startedAt.toISOString(),
+      ended_at: row.endedAt ? row.endedAt.toISOString() : null,
+      status: saved!.status,
+      original_status: saved!.originalStatus ?? null,
+      reason_code_id: saved!.reasonCodeId ?? null,
+      reason: saved!.reason ?? null,
+    });
+    ctx.track(stream);
     const reasons = await reasonNames(ctx.tx, [saved!.reasonCodeId]);
     return intervalView(saved!, ctx.now, reasons);
   },
@@ -1464,6 +1477,19 @@ export const ReclassifyInterval = defineCommand({
       resourceId: row.id,
       changes: { status: { from: row.status, to: cmd.status } },
     });
+    // cost-performance rebuilds the machine time ledger from corrections (docs/DEV_SECTIONS/K §1.3)
+    const stream = EventStream.forMachine(machine);
+    stream.emit('status_interval_corrected', ctx.now, {
+      machine_id: machine.id,
+      interval_id: row.id,
+      started_at: row.startedAt.toISOString(),
+      ended_at: row.endedAt ? row.endedAt.toISOString() : null,
+      status: saved!.status,
+      original_status: saved!.originalStatus ?? null,
+      reason_code_id: saved!.reasonCodeId ?? null,
+      reason: saved!.reason ?? null,
+    });
+    ctx.track(stream);
     return intervalView(saved!, ctx.now);
   },
 });
