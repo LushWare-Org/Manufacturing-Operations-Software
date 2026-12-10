@@ -14,6 +14,9 @@
  *   mom.planning.schedule.published.v1       → schedule_* columns of orders and operations
  *                                              (production's own planned dates stay untouched)
  *   mom.planning.schedule.released.v1        → those columns cleared (archived / cancelled)
+ * Consumed (workflow, consumer production.workflow):
+ *   mom.workflow.production_change.execution_requested.v1 → the approved change applied to the
+ *     order; answered with production_order.change_executed / change_execution_failed
  */
 import {
   BomStateData,
@@ -31,6 +34,9 @@ import {
   RoutingStateData,
   SiteStateData,
   WorkCenterStateData,
+  WORKFLOW_EVENTS,
+  WORKFLOW_OUTCOME_EVENTS,
+  WORKFLOW_TOPICS,
   WorkstationStateData,
 } from '@mom/contracts';
 import {
@@ -41,6 +47,8 @@ import {
   type EventHandler,
 } from '@mom/service-kit';
 import { applyPublishedSchedule, releaseSchedule } from './application/planning-schedule';
+import { onReleaseOutcome } from './application/release-approval';
+import { executeWorkflowChange } from './application/workflow-changes';
 import {
   bomRefTable,
   itemRefTable,
@@ -52,6 +60,19 @@ import {
 
 export const REFERENCE_DATA_CONSUMER = 'production.reference-data';
 export const PLANNING_CONSUMER = 'production.planning';
+export const WORKFLOW_CONSUMER = 'production.workflow';
+/** Release requests decided in Workflow & Approval (docs/DEV_SECTIONS/J §13.1). */
+export const WORKFLOW_OUTCOME_CONSUMER = 'production.workflow-outcomes';
+
+export const releaseOutcomeHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    onReleaseOutcome(event, tx, db);
+
+export const changeExecutionHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    executeWorkflowChange(event, tx, db);
 
 export const schedulePublishedHandler =
   (db: Database): EventHandler =>
@@ -131,6 +152,10 @@ export const routingRefHandler = referenceHandler(routingRefTable, (data) => {
 });
 
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
+  const outcomes = new EventConsumer(db, WORKFLOW_OUTCOME_CONSUMER, options);
+  for (const type of WORKFLOW_OUTCOME_EVENTS) {
+    outcomes.on(WORKFLOW_TOPICS.REQUEST_EVENTS, type, releaseOutcomeHandler(db));
+  }
   return [
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
       .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
@@ -170,5 +195,11 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
         PLANNING_EVENTS.SCHEDULE_RELEASED,
         scheduleReleasedHandler(db),
       ),
+    new EventConsumer(db, WORKFLOW_CONSUMER, options).on(
+      WORKFLOW_TOPICS.CHANGE_EVENTS,
+      WORKFLOW_EVENTS.CHANGE_EXECUTION_REQUESTED,
+      changeExecutionHandler(db),
+    ),
+    outcomes,
   ];
 }

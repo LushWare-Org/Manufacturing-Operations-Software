@@ -33,6 +33,9 @@ import {
   ProductionOrderStateData,
   SiteStateData,
   WORKFORCE_TOPICS,
+  WORKFLOW_OUTCOME_EVENTS,
+  WORKFLOW_TOPICS,
+  WorkflowOutcomeData,
   type CloudEvent,
 } from '@mom/contracts';
 import {
@@ -46,6 +49,7 @@ import {
 } from '@mom/service-kit';
 import { applyTaskEvent, TaskEventData } from './application/assignments';
 import { OutboxSink, systemEnv, type Env } from './application/events';
+import { applyWorkflowOutcome } from './application/workflow-approvals';
 import {
   applyReservationEvent,
   applyStockEvent,
@@ -66,6 +70,16 @@ export const REFERENCE_DATA_CONSUMER = 'maintenance.reference-data';
 export const METER_CONSUMER = 'maintenance.meter-readings';
 export const WORKFORCE_CONSUMER = 'maintenance.workforce-tasks';
 export const INVENTORY_CONSUMER = 'maintenance.inventory';
+/** Work order / cost adjustment approvals decided in Workflow & Approval (docs/DEV_SECTIONS/J §13.1). */
+export const WORKFLOW_OUTCOME_CONSUMER = 'maintenance.workflow-outcomes';
+
+export const workflowOutcomeHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    react(db, event, tx, async (env) => {
+      const d = WorkflowOutcomeData.safeParse(event.data);
+      if (d.success) await applyWorkflowOutcome(env, d.data);
+    });
 
 export const METER_READING_RECORDED = 'mom.resources.machine.meter_reading_recorded.v1';
 const TASK_KINDS = ['assigned', 'changed', 'started', 'paused', 'completed', 'cancelled'] as const;
@@ -266,7 +280,12 @@ export function buildConsumers(db: Database, options: EventConsumerOptions): Eve
   }
   for (const type of STOCK_TYPES)
     inventory.on(INVENTORY_TOPICS.STOCK_EVENTS, type, stockHandler(db));
+  const outcomes = new EventConsumer(db, WORKFLOW_OUTCOME_CONSUMER, options);
+  for (const type of WORKFLOW_OUTCOME_EVENTS) {
+    outcomes.on(WORKFLOW_TOPICS.REQUEST_EVENTS, type, workflowOutcomeHandler(db));
+  }
   return [
+    outcomes,
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
       .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
       .on(MACHINE_TOPICS.MACHINE_STATE, MACHINE_EVENTS.STATE, machineHandler(db))

@@ -146,6 +146,7 @@ export const SetMemberRoles = defineCommand({
         list.map((a) => ({ role_id: a.roleId, site_id: a.siteId }));
       member.rolesChanged(wire(added), wire(removed), ctx.now, ctx.principal.id);
       await members.save(member);
+      await members.publishAccess(member, ctx.now);
       ctx.track(member);
       await new NotificationRepository(ctx.tx).add(
         ctx.tenantId,
@@ -193,6 +194,7 @@ export const ChangeMemberStatus = defineCommand({
     const before = member.status;
     member.apply(cmd.action, ctx.now, cmd.reason ?? ctx.meta.reason, ctx.principal.id);
     await members.save(member);
+    await members.publishAccess(member, ctx.now);
     ctx.track(member);
     ctx.audit({
       resourceType: 'Member',
@@ -218,6 +220,7 @@ export const RemoveMember = defineCommand({
     member.apply('remove', ctx.now, cmd.reason ?? ctx.meta.reason, ctx.principal.id);
     await members.removeAllAssignments(member.id);
     await members.save(member);
+    await members.publishAccess(member, ctx.now);
     ctx.track(member);
     ctx.audit({
       resourceType: 'Member',
@@ -347,6 +350,7 @@ export const RespondToInvitation = defineCommand({
         ctx.now,
         invitation.invitedBy,
       );
+      await members.publishAccess(member, ctx.now);
       ctx.track(member);
       memberId = member.id;
     }

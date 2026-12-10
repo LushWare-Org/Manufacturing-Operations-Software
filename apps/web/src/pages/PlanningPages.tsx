@@ -90,6 +90,7 @@ import {
   usePlantFilter,
   type PlanActionSpec,
 } from '../components/PlanningParts';
+import { InWorkflowNote } from '../components/InWorkflowNote';
 import { QueryState } from '../components/QueryState';
 
 const PLAN_ACTIONS: Record<string, PlanActionSpec> = {
@@ -517,6 +518,7 @@ export function ProductionPlanDetailPage() {
               }
             />
           </Group>
+          {p.status === 'submitted' && p.approval_engine === 'workflow' && <InWorkflowNote />}
           {p.status_reason && (
             <Alert color="orange" title="Reason">
               {p.status_reason}

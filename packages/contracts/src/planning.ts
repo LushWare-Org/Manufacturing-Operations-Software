@@ -8,7 +8,7 @@
  * integration tests check their runtime shape).
  */
 import { z } from 'zod';
-import { Decimal, IsoDate, IsoDateTime, Uuid } from './common';
+import { ApprovalEngine, Decimal, IsoDate, IsoDateTime, Uuid } from './common';
 
 const Code = z.string().trim().min(1).max(40);
 const Name = z.string().trim().min(1).max(200);
@@ -211,6 +211,8 @@ export const PlanningPolicyBody = z.strictObject({
   adherence_tolerance_minutes: z.number().int().min(0).max(1440).optional(),
   stale_snapshot_hours: z.number().int().min(1).max(720).optional(),
   sync_run_max_operations: z.number().int().min(1).max(5000).optional(),
+  /** Where plan and revision approvals are decided (J §13.1). */
+  approval_engine: ApprovalEngine.optional(),
 });
 export type PlanningPolicyBody = z.input<typeof PlanningPolicyBody>;
 
@@ -231,6 +233,7 @@ export interface PlanningPolicy {
   adherence_tolerance_minutes: number;
   stale_snapshot_hours: number;
   sync_run_max_operations: number;
+  approval_engine: ApprovalEngine;
   version: number;
   updated_at: string | null;
 }
@@ -608,6 +611,8 @@ export interface ProductionPlan {
   approved_at: string | null;
   released_at: string | null;
   status_reason: string | null;
+  /** Where its approval is decided; null until it is submitted for approval (J §13.1). */
+  approval_engine: ApprovalEngine | null;
   allowed_actions: PlanAction[];
   version: number;
   created_at: string;
@@ -1425,6 +1430,8 @@ export interface ScheduleRevision {
   approved_at: string | null;
   rejected_reason: string | null;
   published_at: string | null;
+  /** Where its approval is decided; null until it is submitted for approval (J §13.1). */
+  approval_engine: ApprovalEngine | null;
   allowed_actions: RevisionAction[];
   version: number;
   created_at: string;

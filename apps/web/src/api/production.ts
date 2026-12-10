@@ -17,7 +17,9 @@ import {
   ProductionDashboard,
   ProductionLine,
   ProductionOrder,
+  ProductionPolicy,
   ProductionRecord,
+  ReleaseRequest,
   RecordResult,
   Routing,
   StateTransition,
@@ -51,6 +53,7 @@ import {
   type UpdateBomLineBody,
   type UpdateProductionLineBody,
   type UpdateProductionOrderBody,
+  type UpdateProductionPolicyBody,
   type UpdateRoutingBody,
   type UpdateRoutingOperationBody,
   type UpdateWorkCenterBody,
@@ -297,12 +300,15 @@ export interface DefinitionFilters {
   itemId?: string | null;
 }
 
-export function useBoms(filters: DefinitionFilters) {
-  return useTenantQuery(['boms', filters], () =>
-    api(
-      `/api/v1/boms${query({ q: filters.q?.trim(), status: filters.status, item_id: filters.itemId, limit: 200 })}`,
-      { schema: page(Bom) },
-    ),
+export function useBoms(filters: DefinitionFilters, enabled = true) {
+  return useTenantQuery(
+    ['boms', filters],
+    () =>
+      api(
+        `/api/v1/boms${query({ q: filters.q?.trim(), status: filters.status, item_id: filters.itemId, limit: 200 })}`,
+        { schema: page(Bom) },
+      ),
+    enabled,
   );
 }
 
@@ -443,12 +449,15 @@ export function useNewBomRevision() {
   );
 }
 
-export function useRoutings(filters: DefinitionFilters) {
-  return useTenantQuery(['routings', filters], () =>
-    api(
-      `/api/v1/routings${query({ q: filters.q?.trim(), status: filters.status, item_id: filters.itemId, limit: 200 })}`,
-      { schema: page(Routing) },
-    ),
+export function useRoutings(filters: DefinitionFilters, enabled = true) {
+  return useTenantQuery(
+    ['routings', filters],
+    () =>
+      api(
+        `/api/v1/routings${query({ q: filters.q?.trim(), status: filters.status, item_id: filters.itemId, limit: 200 })}`,
+        { schema: page(Routing) },
+      ),
+    enabled,
   );
 }
 
@@ -614,14 +623,18 @@ export function useProductionOrders(filters: OrderFilters) {
 }
 
 export function useProductionOrder(id: string) {
-  return useTenantQuery(['production-order', id], () =>
-    api(`/api/v1/production-orders/${id}`, { schema: ProductionOrder }),
+  return useTenantQuery(
+    ['production-order', id],
+    () => api(`/api/v1/production-orders/${id}`, { schema: ProductionOrder }),
+    Boolean(id),
   );
 }
 
 function useOrderPart<T>(id: string, part: string, schema: z.ZodType<T>) {
-  return useTenantQuery(['production-order', id, part], () =>
-    api(`/api/v1/production-orders/${id}/${part}`, { schema }),
+  return useTenantQuery(
+    ['production-order', id, part],
+    () => api(`/api/v1/production-orders/${id}/${part}`, { schema }),
+    Boolean(id),
   );
 }
 
@@ -674,6 +687,48 @@ export function useOrderAction() {
         schema: ProductionOrder,
         command: true,
         version: input.order.version,
+      }),
+    PRODUCTION_KEYS,
+  );
+}
+
+// -- release approval (J §13.1) -------------------------------------------------------------------
+export function useProductionPolicy() {
+  return useTenantQuery(['production-policy'], () =>
+    api('/api/v1/production/policy', { schema: ProductionPolicy }),
+  );
+}
+
+export function useUpdateProductionPolicy() {
+  return useInvalidatingMutation(
+    (input: { version: number; body: UpdateProductionPolicyBody }) =>
+      api('/api/v1/production/policy', {
+        method: 'PUT',
+        body: input.body,
+        schema: ProductionPolicy,
+        command: true,
+        version: input.version,
+      }),
+    ['production-policy'],
+  );
+}
+
+/** The order's latest release request; null when its release never needed one. */
+export const useReleaseRequest = (id: string) =>
+  useOrderPart(id, 'release-request', z.object({ release_request: ReleaseRequest.nullable() }));
+
+export function useReleaseRequestAction() {
+  return useInvalidatingMutation(
+    (input: {
+      request: ReleaseRequest;
+      action: 'approve' | 'reject' | 'cancel';
+      comments?: string;
+    }) =>
+      api(`/api/v1/production-orders/${input.request.order_id}/release-request/${input.action}`, {
+        method: 'POST',
+        body: { comments: input.comments || null },
+        schema: ReleaseRequest,
+        command: true,
       }),
     PRODUCTION_KEYS,
   );

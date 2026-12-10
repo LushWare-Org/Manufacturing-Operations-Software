@@ -78,11 +78,11 @@ export const PutPolicy = defineCommand({
     await ctx.tx.execute(sql`
       INSERT INTO maintenance.maintenance_policy (tenant_id, currency_code, auto_downtime_on_breakdown,
         auto_work_order_on_breakdown, auto_await_parts, repeat_failure_window_days, response_target_minutes,
-        pm_horizon_days, default_breakdown_type_id, version, updated_at, updated_by)
+        pm_horizon_days, default_breakdown_type_id, approval_engine, version, updated_at, updated_by)
       VALUES (${ctx.tenantId}, ${next.currency_code}, ${next.auto_downtime_on_breakdown},
         ${next.auto_work_order_on_breakdown}, ${next.auto_await_parts}, ${next.repeat_failure_window_days},
         ${JSON.stringify(next.response_target_minutes)}::jsonb, ${next.pm_horizon_days},
-        ${next.default_breakdown_type_id ?? null}, ${version}, ${ctx.now}, ${ctx.principal.id})
+        ${next.default_breakdown_type_id ?? null}, ${next.approval_engine}, ${version}, ${ctx.now}, ${ctx.principal.id})
       ON CONFLICT (tenant_id) DO UPDATE SET currency_code = EXCLUDED.currency_code,
         auto_downtime_on_breakdown = EXCLUDED.auto_downtime_on_breakdown,
         auto_work_order_on_breakdown = EXCLUDED.auto_work_order_on_breakdown,
@@ -91,6 +91,7 @@ export const PutPolicy = defineCommand({
         response_target_minutes = EXCLUDED.response_target_minutes,
         pm_horizon_days = EXCLUDED.pm_horizon_days,
         default_breakdown_type_id = EXCLUDED.default_breakdown_type_id,
+        approval_engine = EXCLUDED.approval_engine,
         version = EXCLUDED.version, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`);
     ctx.audit({
       resourceType: 'maintenance_policy',

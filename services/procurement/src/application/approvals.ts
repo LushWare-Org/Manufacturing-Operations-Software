@@ -15,6 +15,9 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  workflowSubmissionEvent,
+  type ApprovalEngine,
+  type WorkflowOutcomeData,
   ProcurementApprovalDecisionBody,
   type ProcurementApprovalListQuery,
   ProcurementApprovalRejectBody,
@@ -25,7 +28,7 @@ import {
   type PurchaseType,
   type SupplierRisk,
 } from '@mom/contracts';
-import { PermissionDenied, uuid7, VersionConflict } from '@mom/kernel';
+import { DomainError, PermissionDenied, uuid7, VersionConflict } from '@mom/kernel';
 import { defineCommand, type Principal, type Queryable } from '@mom/service-kit';
 import { D } from '../domain/money';
 import { ProcurementRecord } from '../domain/rules';
@@ -41,7 +44,7 @@ import {
   PERMISSIONS as P,
   reasonRequired,
 } from './common';
-import { commandEnv, type Env } from './events';
+import { commandEnv, SYSTEM_USER, type Env } from './events';
 
 export interface ApprovalRow {
   id: string;
@@ -67,6 +70,7 @@ export interface ApprovalRow {
   escalation_count: number;
   completed_at: unknown;
   payload: Record<string, unknown>;
+  engine: ApprovalEngine;
   version: number;
 }
 
@@ -74,7 +78,7 @@ const COLUMNS =
   sql.raw(`id, tenant_id, site_id, request_number, subject_type, subject_id, subject_number,
   summary, amount::text, currency_code, amount_base::text, rule_id, required_levels, current_level, status,
   requested_by, owner_user_id, requested_at, due_at, escalated_at, escalation_count, completed_at, payload,
-  version`);
+  engine, version`);
 
 // -- subject registry ----------------------------------------------------------------------------
 export interface ApprovalEffects {
@@ -171,6 +175,9 @@ export async function requestApproval(env: Env, input: ApprovalInput): Promise<A
   });
   if (levels <= 0) return null;
   const policy = await loadPolicy(env.tx);
+  // Decided in Workflow & Approval (J §13.1); plant-less subjects (supplier qualification) stay here.
+  const engine: ApprovalEngine =
+    policy.approval_engine === 'workflow' && input.site_id !== null ? 'workflow' : 'module';
   const id = uuid7();
   const number = await nextNumber(env.tx, env.tenantId, 'approval', 'PA-');
   const due = new Date(env.now.getTime() + policy.approval_due_hours * 3_600_000);
@@ -178,11 +185,11 @@ export async function requestApproval(env: Env, input: ApprovalInput): Promise<A
     await env.tx.execute(sql`
       INSERT INTO procurement.approval_request (id, tenant_id, site_id, request_number, subject_type, subject_id,
         subject_number, summary, amount, currency_code, amount_base, rule_id, required_levels, current_level,
-        status, requested_by, owner_user_id, requested_at, due_at, payload, version)
+        status, requested_by, owner_user_id, requested_at, due_at, payload, engine, version)
       VALUES (${id}, ${env.tenantId}, ${input.site_id}, ${number}, ${input.subject_type}, ${input.subject_id},
         ${input.subject_number}, ${input.summary.slice(0, 500)}, ${input.amount}, ${input.currency_code},
         ${input.amount_base}, ${rule?.id ?? null}, ${levels}, 0, 'pending', ${env.userId}, ${input.owner_user_id},
-        ${env.now}, ${due}, ${JSON.stringify(input.payload ?? {})}::jsonb, 1)`);
+        ${env.now}, ${due}, ${JSON.stringify(input.payload ?? {})}::jsonb, ${engine}, 1)`);
   } catch (error) {
     throw mapDbError(error);
   }
@@ -197,7 +204,173 @@ export async function requestApproval(env: Env, input: ApprovalInput): Promise<A
       )
       .transition('request', null, 'pending', env.now),
   );
+  if (engine === 'workflow') {
+    env.sink(
+      workflowRequest(row).event(
+        workflowSubmissionEvent('procurement', 'submitted'),
+        env.now,
+        {
+          source_module: 'procurement',
+          source_type: row.subject_type,
+          source_id: row.subject_id,
+          source_reference: row.subject_number,
+          source_request_key: row.id,
+          site_id: row.site_id,
+          category: 'procurement',
+          request_type: row.subject_type,
+          title: `${row.subject_number}: ${row.summary}`.slice(0, 200),
+          description: row.summary,
+          requester_id: env.userId,
+          amount: D(row.amount_base).toFixed(2),
+          currency: policy.base_currency,
+          priority: input.is_emergency ? 'urgent' : 'normal',
+          emergency: input.is_emergency ?? false,
+          department_id: input.department_id ?? null,
+          context: {
+            approval_number: row.request_number,
+            document_amount: D(row.amount).toFixed(2),
+            document_currency: row.currency_code,
+            procurement_type: input.procurement_type ?? null,
+            supplier_risk: input.supplier_risk ?? null,
+            category_ids: input.category_ids ?? [],
+            owner_user_id: row.owner_user_id,
+            local_levels: levels,
+          },
+        },
+        row.site_id,
+      ),
+    );
+  }
   return row;
+}
+
+// -- Workflow & Approval (J §13.1) ----------------------------------------------------------------
+/** Messages to the workflow service about one approval (key = the approval's id). */
+const workflowRequest = (r: Pick<ApprovalRow, 'id' | 'tenant_id'>) =>
+  ProcurementRecord.of('WorkflowRequest', 'workflow_request', { id: r.id, tenant_id: r.tenant_id });
+
+function withdrawFromWorkflow(env: Env, r: ApprovalRow, reason: string) {
+  env.sink(
+    workflowRequest(r).event(
+      workflowSubmissionEvent('procurement', 'withdrawn'),
+      env.now,
+      { source_module: 'procurement', source_request_key: r.id, reason },
+      r.site_id,
+    ),
+  );
+}
+
+function reportExecution(env: Env, r: ApprovalRow, failure: string | null) {
+  env.sink(
+    workflowRequest(r).event(
+      workflowSubmissionEvent('procurement', 'executed'),
+      env.now,
+      {
+        source_module: 'procurement',
+        source_request_key: r.id,
+        status: failure ? 'failed' : 'executed',
+        reference: r.subject_number,
+        details: failure,
+      },
+      r.site_id,
+    ),
+  );
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Applies a Workflow & Approval outcome to the procurement approval it was raised for, through
+ * the subject's effect handler (the same effect as a final local decision), in the name of the
+ * final approver. Only pending `workflow` approvals change: redelivered and stale outcomes are
+ * ignored. When the effect breaks a rule (the document changed meanwhile) it is rolled back,
+ * the approval stays pending and Workflow learns that the execution failed.
+ */
+export async function applyWorkflowOutcome(env: Env, d: WorkflowOutcomeData): Promise<void> {
+  if (d.source_module !== 'procurement' || !d.source_request_key) return;
+  if (!UUID.test(d.source_request_key)) return;
+  const r = await getApprovalRow(env.tx, d.source_request_key, true);
+  if (!r || r.engine !== 'workflow' || r.status !== 'pending') return;
+  const decidedBy = d.decided_by ?? SYSTEM_USER;
+  const decision: 'approved' | 'rejected' | 'changes_requested' | null =
+    d.outcome === 'approved'
+      ? 'approved'
+      : d.outcome === 'rejected'
+        ? 'rejected'
+        : d.outcome === 'returned'
+          ? 'changes_requested'
+          : null;
+  const status: ProcurementApprovalStatus = decision ?? 'cancelled';
+  const comments =
+    d.reason?.trim() ||
+    `${d.outcome === 'returned' ? 'Returned' : d.outcome[0]!.toUpperCase() + d.outcome.slice(1)} in Workflow & Approval (${d.request_number})`;
+  const pending: ProcurementRecord[] = [];
+  try {
+    await env.tx.transaction(async (sp) => {
+      const inner: Env = { ...env, tx: sp, userId: decidedBy, sink: (x) => pending.push(x) };
+      const level = decision === 'approved' ? r.required_levels : r.current_level + 1;
+      if (decision) {
+        await sp.execute(sql`
+          INSERT INTO procurement.approval_decision (id, tenant_id, site_id, request_id, level, decision, decided_by,
+            on_behalf_of, comments, decided_at)
+          VALUES (${uuid7()}, ${env.tenantId}, ${r.site_id}, ${r.id}, ${level}, ${decision}, ${decidedBy},
+            NULL, ${comments}, ${env.now})`);
+      }
+      await sp.execute(sql`
+        UPDATE procurement.approval_request SET status = ${status},
+          current_level = ${decision === 'approved' ? r.required_levels : r.current_level},
+          completed_at = ${env.now}, version = version + 1
+        WHERE id = ${r.id}`);
+      const after: ApprovalRow = {
+        ...r,
+        status,
+        current_level: decision === 'approved' ? r.required_levels : r.current_level,
+        version: r.version + 1,
+      };
+      pending.push(
+        record(r)
+          .transition(
+            decision === 'approved'
+              ? 'approve'
+              : decision === 'rejected'
+                ? 'reject'
+                : decision
+                  ? 'request_changes'
+                  : 'cancel',
+            'pending',
+            status,
+            env.now,
+            comments,
+          )
+          .event(
+            'completed',
+            env.now,
+            approvalData(after, {
+              outcome: status,
+              decided_by: decidedBy,
+              comments,
+              workflow_request_id: d.request_id,
+              workflow_request_number: d.request_number,
+            }),
+            r.site_id,
+          ),
+      );
+      const effects = effectsOf(r.subject_type);
+      if (decision === 'approved') await effects.approved(inner, after);
+      else if (decision === 'rejected') await effects.rejected(inner, after, comments);
+      else await (effects.changesRequested ?? effects.rejected)(inner, after, comments);
+    });
+  } catch (error) {
+    if (!(error instanceof DomainError) || decision !== 'approved') throw error;
+    reportExecution(env, r, error.message);
+    return;
+  }
+  for (const x of pending) env.sink(x);
+  if (decision === 'approved') reportExecution(env, r, null);
+  // A returned request is resubmitted as a new approval: close this one in Workflow.
+  if (d.outcome === 'returned') {
+    withdrawFromWorkflow(env, r, 'Changes requested; the document went back to its owner');
+  }
 }
 
 /** Cancels the pending request of a subject (withdrawn, cancelled document). */
@@ -221,6 +394,7 @@ export async function cancelPendingApproval(env: Env, subjectId: string, reason:
       )
       .transition('cancel', 'pending', 'cancelled', env.now, reason),
   );
+  if (r.engine === 'workflow') withdrawFromWorkflow(env, r, reason);
 }
 
 // -- deciding ------------------------------------------------------------------------------------
@@ -271,6 +445,7 @@ export async function checkDecider(
   });
   if (r.status !== 'pending')
     return no('APPROVAL_NOT_PENDING', `The request is ${r.status.replace('_', ' ')}`);
+  if (r.engine === 'workflow') return no('APPROVAL_IN_WORKFLOW', 'Decided in Workflow & Approval');
   const policy = await loadPolicy(db);
   const poSubject = ['purchase_order', 'po_amendment', 'po_cancellation'].includes(r.subject_type);
   const sod = poSubject ? policy.sod_buyer_cannot_approve : policy.sod_requester_cannot_approve;
@@ -333,6 +508,12 @@ async function decide(
   }
   if (r.status !== 'pending') {
     throw conflict('APPROVAL_NOT_PENDING', `Approval ${r.request_number} is ${r.status}`);
+  }
+  if (r.engine === 'workflow') {
+    throw conflict(
+      'APPROVAL_IN_WORKFLOW',
+      `Approval ${r.request_number} is decided in Workflow & Approval`,
+    );
   }
   const decisions = (await decisionsOf(ctxEnv.tx, [r.id])).get(r.id) ?? [];
   const check = await checkDecider(ctxEnv.tx, principal, r, decisions, ctxEnv.now);
@@ -525,6 +706,7 @@ export async function approvalViews(
       escalation_count: r.escalation_count,
       completed_at: isoOrNull(r.completed_at),
       decisions: ds.map(decisionView),
+      engine: r.engine,
       can_decide: check.ok,
       blocked_reason: r.status === 'pending' ? check.reason : null,
       version: r.version,
@@ -636,7 +818,7 @@ export async function escalateOverdue(env: Env): Promise<number> {
   const due = await rows<ApprovalRow>(
     env.tx,
     sql`SELECT ${COLUMNS} FROM procurement.approval_request
-        WHERE status = 'pending' AND due_at IS NOT NULL AND due_at < ${env.now}
+        WHERE status = 'pending' AND engine = 'module' AND due_at IS NOT NULL AND due_at < ${env.now}
         ORDER BY due_at LIMIT 200 FOR UPDATE SKIP LOCKED`,
   );
   for (const r of due) {

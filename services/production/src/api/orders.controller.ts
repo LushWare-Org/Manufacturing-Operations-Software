@@ -57,6 +57,7 @@ import {
   resourceRefs,
   workOrderViews,
 } from '../application/common';
+import { latestReleaseRequest, ReleaseRequestAction } from '../application/release-approval';
 import {
   ChangeOperationStatus,
   ChangeOrderStatus,
@@ -282,6 +283,42 @@ export class OrdersController {
       request,
       reply,
       { versioned: true },
+    );
+  }
+
+  /** The order's latest release request (J §13.1); null when it never needed one. */
+  @Get(':id/release-request')
+  async releaseRequest(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', new UuidPipe()) id: string,
+  ) {
+    return this.read(principal, async (tx) => ({
+      release_request: await latestReleaseRequest(tx, id, principal),
+    }));
+  }
+
+  /** POST /production-orders/{id}/release-request/approve | reject | cancel. */
+  @Post(':id/release-request/:action')
+  async releaseRequestAction(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id', new UuidPipe()) id: string,
+    @Param('action') action: string,
+    @Body() body: { comments?: string | null } | undefined,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    if (!['approve', 'reject', 'cancel'].includes(action)) {
+      throw new NotFound(`Unknown release request action '${action}'`, {
+        code: 'ACTION_NOT_FOUND',
+      });
+    }
+    return runCommand(
+      this.bus,
+      ReleaseRequestAction,
+      { order_id: id, action, comments: body?.comments ?? null },
+      principal,
+      request,
+      reply,
     );
   }
 

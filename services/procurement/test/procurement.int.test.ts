@@ -16,7 +16,13 @@ import {
   type CloudEvent,
 } from '@mom/contracts';
 import { FixedClock, uuid7 } from '@mom/kernel';
-import { Database, verifySchema, type EventHandler, type ServiceApp } from '@mom/service-kit';
+import {
+  Database,
+  nameUuid,
+  verifySchema,
+  type EventHandler,
+  type ServiceApp,
+} from '@mom/service-kit';
 import {
   auth,
   cmdHeaders,
@@ -39,6 +45,7 @@ import {
   receiptProcessedHandler,
   siteRefHandler,
   uomConversionRefHandler,
+  workflowOutcomeHandler,
 } from '../src/consumers';
 import { PROCUREMENT_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
@@ -52,6 +59,7 @@ let db: Database;
 let client: HttpClient;
 let tenant: string;
 const GRANTS: Record<string, TestGrant> = {};
+const uid = (name: string) => nameUuid(name);
 
 interface World {
   plantA: string;
@@ -358,6 +366,79 @@ describe('requisitions and approvals', () => {
     const rejected = ok(await get(`/requisitions/${r.id}`));
     expect(rejected.status).toBe('rejected');
     expect((await outbox('mom.procurement.requisition.rejected.v1')).length).toBe(1);
+  });
+
+  it('routes approvals through Workflow & Approval when the policy says so', async () => {
+    const policy = ok(await get('/policy'));
+    ok(
+      await client.put(
+        url('/policy'),
+        { approval_engine: 'workflow' },
+        h('alice', { 'if-match': `"${policy.version}"` }),
+      ),
+    );
+    const submit = () =>
+      post('/requisitions', {
+        site_id: w.plantA,
+        title: 'Steel via workflow',
+        lines: [{ item_id: w.steel, quantity: '50', estimated_unit_price: '10' }],
+        submit: true,
+      });
+    const r = ok(await submit(), 201);
+    expect(r.status).toBe('pending_approval');
+    const a = ok(await get('/approvals?status=pending', 'bob')).items.find(
+      (x: any) => x.subject_id === r.id,
+    );
+    expect(a.engine).toBe('workflow');
+    const submitted = await outbox('mom.procurement.workflow_request.submitted.v1');
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]!.data).toMatchObject({
+      source_module: 'procurement',
+      source_request_key: a.id,
+      category: 'procurement',
+      request_type: 'requisition',
+    });
+    fail(await act(`/approvals/${a.id}/approve`, a.version, {}, 'bob'), 'APPROVAL_IN_WORKFLOW');
+
+    const outcome = (key: string, result: string) => ({
+      request_id: uuid7(),
+      request_number: 'WF-000001',
+      source_module: 'procurement',
+      source_type: 'requisition',
+      source_id: r.id,
+      source_request_key: key,
+      outcome: result,
+      reason: null,
+      decided_by: uid('bob'),
+      decided_at: clock.now().toISOString(),
+    });
+    const approvedType = 'mom.workflow.approval_request.approved.v1';
+    await feed(workflowOutcomeHandler(db), approvedType, a.id, outcome(a.id, 'approved'), {
+      siteId: w.plantA,
+    });
+    expect(ok(await get(`/requisitions/${r.id}`)).status).toBe('approved');
+    const executed = await outbox('mom.procurement.workflow_request.executed.v1');
+    expect(executed.map((e) => e.data.status)).toEqual(['executed']);
+    // A redelivered outcome changes nothing.
+    await feed(workflowOutcomeHandler(db), approvedType, a.id, outcome(a.id, 'approved'), {
+      siteId: w.plantA,
+    });
+    expect(await outbox('mom.procurement.workflow_request.executed.v1')).toHaveLength(1);
+
+    // A rejection from the engine rejects the second requisition.
+    const r2 = ok(await submit(), 201);
+    const a2 = ok(await get('/approvals?status=pending', 'bob')).items.find(
+      (x: any) => x.subject_id === r2.id,
+    );
+    await feed(
+      workflowOutcomeHandler(db),
+      'mom.workflow.approval_request.rejected.v1',
+      a2.id,
+      { ...outcome(a2.id, 'rejected'), reason: 'Use stock' },
+      { siteId: w.plantA },
+    );
+    const rejected = ok(await get(`/requisitions/${r2.id}`));
+    expect(rejected.status).toBe('rejected');
   });
 
   it('refuses an emergency requisition without justification', async () => {

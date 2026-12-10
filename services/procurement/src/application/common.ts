@@ -544,6 +544,7 @@ export const DEFAULT_POLICY_SETTINGS: PolicySettings = {
   posting_max_attempts: 5,
   on_time_baseline: 'original_promised',
   on_time_tolerance_days: 0,
+  approval_engine: 'module',
 };
 
 /** Stored settings merged over the defaults (new settings get their default value). */

@@ -100,3 +100,10 @@ export const AuditRecord = z.object({
   recorded_at: z.string(),
 });
 export type AuditRecord = z.infer<typeof AuditRecord>;
+
+/**
+ * Where a module's approvals are decided (docs/DEV_SECTIONS/J §13.1): by the module's own
+ * approval rules (`module`, the default) or by the central Workflow & Approval engine.
+ */
+export const ApprovalEngine = z.enum(['module', 'workflow']);
+export type ApprovalEngine = z.infer<typeof ApprovalEngine>;

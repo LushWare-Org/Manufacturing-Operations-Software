@@ -51,6 +51,7 @@ import {
   productionOrderHandler,
   siteRefHandler,
   stockReceivedHandler,
+  workflowOutcomeHandler,
 } from '../src/consumers';
 import { QUALITY_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
@@ -594,6 +595,84 @@ describe('scenario 1: receipt → inspection → release → inventory', () => {
       quality_status: 'awaiting_inspection',
       plan_missing: true,
     });
+  });
+});
+
+describe('approvals in Workflow & Approval', () => {
+  it('hands the release approval to the engine and applies its outcomes', async () => {
+    ok(await put('/policy', { approval_engine: 'workflow' }));
+    await activePlan('incoming', 'IQC-BOLT', [{ target_type: 'supplier', target_code: 'ACME' }]);
+    const outcome = (id: string, result: string, reason: string | null = null) => ({
+      request_id: uuid7(),
+      request_number: 'WF-000001',
+      source_module: 'quality',
+      source_type: 'batch_release',
+      source_id: null,
+      source_request_key: id,
+      outcome: result,
+      reason,
+      decided_by: nameUuid('mia'),
+      decided_at: clock.now().toISOString(),
+    });
+    const pass = async (lotNumber: string) => {
+      const { lot } = await receiveLot(lotNumber);
+      let i = ok(await get(`/batches/${lot}/inspections`)).items[0];
+      i = await recordAll(i.id);
+      ok(await post(`/inspections/${i.id}/submit`, {}, 'ivan'));
+      const { batch } = await batchOf(lot);
+      expect(batch.quality_status).toBe('accepted');
+      return { lot, approvalId: batch.pending_approval_id as string };
+    };
+
+    const first = await pass('L-300');
+    const a = ok(await get(`/approvals/${first.approvalId}`));
+    expect(a).toMatchObject({ engine: 'workflow', status: 'pending' });
+    const submitted = await outbox('mom.quality.workflow_request.submitted.v1');
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]!.data).toMatchObject({
+      source_module: 'quality',
+      source_request_key: first.approvalId,
+      category: 'quality',
+    });
+    fail(await post(`/approvals/${first.approvalId}/approve`, {}, 'mia'), 'APPROVAL_IN_WORKFLOW');
+
+    const approved = 'mom.workflow.approval_request.approved.v1';
+    await feed(
+      workflowOutcomeHandler(db),
+      approved,
+      first.approvalId,
+      outcome(first.approvalId, 'approved'),
+      {
+        siteId: w.plantA,
+      },
+    );
+    expect((await batchOf(first.lot)).batch.quality_status).toBe('released');
+    expect(ok(await get(`/approvals/${first.approvalId}`)).status).toBe('approved');
+    // Redelivery is harmless.
+    await feed(
+      workflowOutcomeHandler(db),
+      approved,
+      first.approvalId,
+      outcome(first.approvalId, 'approved'),
+      {
+        siteId: w.plantA,
+      },
+    );
+    expect(
+      (await outbox('mom.quality.workflow_request.executed.v1')).map((e) => e.data.status),
+    ).toEqual(['executed']);
+
+    // A rejection leaves the batch unreleased.
+    const second = await pass('L-301');
+    await feed(
+      workflowOutcomeHandler(db),
+      'mom.workflow.approval_request.rejected.v1',
+      second.approvalId,
+      outcome(second.approvalId, 'rejected', 'Paperwork missing'),
+      { siteId: w.plantA },
+    );
+    expect(ok(await get(`/approvals/${second.approvalId}`)).status).toBe('rejected');
+    expect((await batchOf(second.lot)).batch.quality_status).toBe('accepted');
   });
 });
 

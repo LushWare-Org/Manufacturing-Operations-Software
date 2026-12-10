@@ -100,7 +100,9 @@ import {
   type FieldSpec,
   type PlanActionSpec,
 } from '../components/PlanningParts';
+import { InWorkflowNote } from '../components/InWorkflowNote';
 import { QueryState } from '../components/QueryState';
+import { ENGINE_HINT, engineLabel, engineOptions } from '../lib/approval-engine';
 import { isoDay } from '../components/WorkforceParts';
 import { ComparisonView, CreateRevisionModal, MaterialTable } from './PlanningPages';
 
@@ -245,6 +247,9 @@ export function RevisionDetailPage() {
               version={r.version}
             />
           </Group>
+          {r.status === 'pending_approval' && r.approval_engine === 'workflow' && (
+            <InWorkflowNote />
+          )}
           {r.rejected_reason && <Alert color="red">Rejected: {r.rejected_reason}</Alert>}
           <Card withBorder>
             <Facts
@@ -2038,6 +2043,7 @@ function PolicyView() {
                   p.revision_types_requiring_approval.map(label).join(', ') || 'none',
                 ],
                 ['Submitter cannot approve', p.sod_submitter_cannot_approve ? 'Yes' : 'No'],
+                ['Plan and revision approvals', engineLabel(p.approval_engine, 'Planning')],
                 ['Assumed repair time', `${p.assumed_repair_hours} h`],
                 [
                   'Escalation',
@@ -2093,6 +2099,7 @@ function PolicyModal({
     require_plan_approval: p.require_plan_approval,
     require_version_approval: p.require_version_approval,
     sod_submitter_cannot_approve: p.sod_submitter_cannot_approve,
+    approval_engine: p.approval_engine as string,
     revision_types_requiring_approval: p.revision_types_requiring_approval as string[],
     assumed_repair_hours: p.assumed_repair_hours,
     bottleneck_threshold_pct: p.bottleneck_threshold_pct,
@@ -2171,6 +2178,14 @@ function PolicyModal({
           label="Submitter cannot approve"
           checked={v.sod_submitter_cannot_approve}
           onChange={(e) => set('sod_submitter_cannot_approve', e.currentTarget.checked)}
+        />
+        <Select
+          label="Plan and revision approvals decided in"
+          description={`${ENGINE_HINT} Schedule versions are always approved in Planning.`}
+          allowDeselect={false}
+          data={engineOptions('Planning')}
+          value={v.approval_engine}
+          onChange={(x) => x && set('approval_engine', x)}
         />
         <Select
           label="Add revision type needing approval"

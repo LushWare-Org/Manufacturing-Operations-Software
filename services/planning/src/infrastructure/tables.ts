@@ -398,6 +398,8 @@ export const productionPlanTable = pl.table('production_plan', {
   approvedAt: ts('approved_at'),
   releasedAt: ts('released_at'),
   statusReason: text('status_reason'),
+  /** Migration 0003 (J §13.1). */
+  approvalEngine: v('approval_engine', 20),
   ...audit(),
 });
 
@@ -675,6 +677,8 @@ export const scheduleRevisionTable = pl.table('schedule_revision', {
   approvedAt: ts('approved_at'),
   rejectedReason: text('rejected_reason'),
   publishedAt: ts('published_at'),
+  /** Migration 0003 (J §13.1). */
+  approvalEngine: v('approval_engine', 20),
   ...audit(),
 });
 

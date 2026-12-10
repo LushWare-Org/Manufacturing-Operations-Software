@@ -396,6 +396,28 @@ const planningRoutes = [
   machinePage('/planning/settings', planOps, 'PlanningSettingsPage'),
 ] as const;
 
+// -- Workflow & Approval Management (docs/DEV_SECTIONS/J), loaded on first visit ----------------
+const wf = () => import('./pages/WorkflowPages');
+const wfAdmin = () => import('./pages/WorkflowAdminPages');
+const workflowRoutes = [
+  machinePage('/workflow', wf, 'WorkflowOverviewPage'),
+  listPage('/workflow/tasks', wf, 'MyTasksPage'),
+  listPage('/workflow/requests', wf, 'RequestsPage'),
+  machinePage('/workflow/requests/$requestId', wf, 'RequestDetailPage'),
+  listPage('/workflow/changes', wf, 'ChangeRequestsPage'),
+  machinePage('/workflow/changes/$changeId', wf, 'ChangeRequestDetailPage'),
+  machinePage('/workflow/history', wf, 'WorkflowHistoryPage'),
+  machinePage('/workflow/reports', wf, 'WorkflowReportsPage'),
+  listPage('/workflow/definitions', wfAdmin, 'DefinitionsPage'),
+  machinePage('/workflow/definitions/$definitionId', wfAdmin, 'DefinitionDetailPage'),
+  listPage('/workflow/exceptions', wfAdmin, 'ExceptionsPage'),
+  machinePage('/workflow/exceptions/$exceptionId', wfAdmin, 'ExceptionDetailPage'),
+  machinePage('/workflow/escalations', wfAdmin, 'EscalationsPage'),
+  machinePage('/workflow/rules', wfAdmin, 'RulesPage'),
+  machinePage('/workflow/delegations', wfAdmin, 'DelegationsPage'),
+  machinePage('/workflow/settings', wfAdmin, 'WorkflowSettingsPage'),
+] as const;
+
 const inventoryRoutes = [
   machinePage('/inventory', inv, 'InventoryDashboardPage'),
   machinePage('/inventory/items', inv, 'InventoryItemsPage'),
@@ -466,6 +488,7 @@ export const router = createRouter({
       ...qualityRoutes,
       ...procurementRoutes,
       ...planningRoutes,
+      ...workflowRoutes,
     ]),
   ]),
   defaultPreload: 'intent',

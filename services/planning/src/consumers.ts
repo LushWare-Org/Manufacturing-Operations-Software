@@ -57,6 +57,9 @@ import {
   WorkCenterStateData,
   WorkstationStateData,
   DOWNTIME_STATUSES,
+  WORKFLOW_OUTCOME_EVENTS,
+  WORKFLOW_TOPICS,
+  WorkflowOutcomeData,
   type CloudEvent,
 } from '@mom/contracts';
 import {
@@ -70,6 +73,9 @@ import {
 } from '@mom/service-kit';
 import { uuid7 } from '@mom/kernel';
 import { CLOSED_ORDER } from './application/common';
+import { applyPlanOutcome } from './application/plans';
+import { applyRevisionOutcome } from './application/revisions';
+import { parseKey } from './application/workflow-approvals';
 import { OutboxSink, systemEnv, type Env } from './application/events';
 import { raiseException, resolveByKey } from './application/exceptions';
 import { progressPlans } from './application/plans';
@@ -92,6 +98,8 @@ export const RESOURCE_CONSUMER = 'planning.resources';
 export const MATERIAL_CONSUMER = 'planning.materials';
 export const WORKFORCE_CONSUMER = 'planning.workforce';
 export const QUALITY_CONSUMER = 'planning.quality';
+/** Plan / revision approvals decided in Workflow & Approval (docs/DEV_SECTIONS/J §13.1). */
+export const WORKFLOW_OUTCOME_CONSUMER = 'planning.workflow-outcomes';
 
 /** Procurement topic carrying the supply feed (plan §8.2 / M0). */
 export const PROCUREMENT_PURCHASE_ORDER_TOPIC = PROCUREMENT_TOPICS.PO_EVENTS;
@@ -771,8 +779,23 @@ export const supplyHandler: EventHandler = (event, tx) => onSupply(tx, event);
 export const planningProfileHandler = (db: Database) => withOutbox(db, onPlanningProfile);
 export const workstationStateHandler = (db: Database) => withOutbox(db, onWorkstationState);
 
+export const workflowOutcomeHandler = (db: Database) =>
+  withOutbox(db, async (env, e) => {
+    const d = WorkflowOutcomeData.safeParse(e.data);
+    if (!d.success || d.data.source_module !== 'planning') return;
+    const key = parseKey(d.data.source_request_key);
+    if (!key) return;
+    if (key.subject === 'production_plan') await applyPlanOutcome(env, d.data, key.id, key.at);
+    else await applyRevisionOutcome(env, d.data, key.id, key.at);
+  });
+
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
+  const outcomes = new EventConsumer(db, WORKFLOW_OUTCOME_CONSUMER, options);
+  for (const type of WORKFLOW_OUTCOME_EVENTS) {
+    outcomes.on(WORKFLOW_TOPICS.REQUEST_EVENTS, type, workflowOutcomeHandler(db));
+  }
   return [
+    outcomes,
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
       .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
       .on(

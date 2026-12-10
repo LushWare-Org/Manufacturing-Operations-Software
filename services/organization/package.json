@@ -7,7 +7,8 @@
     "./app": "./src/app.ts",
     "./settings": "./src/settings.ts",
     "./migrations": "./src/migrations/index.ts",
-    "./provisioning": "./src/provisioning.ts"
+    "./provisioning": "./src/provisioning.ts",
+    "./consumers": "./src/consumers.ts"
   },
   "scripts": {
     "dev": "tsx watch --tsconfig ../../tsconfig.base.json src/main.ts",
@@ -17,7 +18,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test:unit": "vitest run --project unit",
     "test": "vitest run",
-    "admin": "tsx --tsconfig ../../tsconfig.base.json src/cli.ts"
+    "admin": "tsx --tsconfig ../../tsconfig.base.json src/cli.ts",
+    "consumers": "tsx --tsconfig ../../tsconfig.base.json src/consumers.main.ts"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "^1.11.0",

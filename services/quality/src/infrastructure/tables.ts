@@ -555,6 +555,8 @@ export const approvalRequestTable = q.table('approval_request', {
   requestedAt: ts('requested_at').notNull(),
   completedAt: ts('completed_at'),
   inspectionId: uuid('inspection_id'),
+  /** Migration 0002: `workflow` = decided in Workflow & Approval. */
+  engine: v('engine', 20).notNull().default('module'),
   version: integer('version').notNull(),
 });
 export const approvalDecisionTable = q.table('approval_decision', {

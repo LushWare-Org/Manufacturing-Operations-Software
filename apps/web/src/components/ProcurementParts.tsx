@@ -45,6 +45,7 @@ import {
 import { useMembers } from '../api/platform';
 import { useSession } from '../api/session';
 import { notifyError, notifySuccess } from '../lib/forms';
+import { InWorkflowNote } from './InWorkflowNote';
 import { DepartmentPicker } from './MachineForms';
 import { ItemPicker, PlantPicker } from './Pickers';
 import { day, done, Facts, LoadMore, money, q } from './InventoryParts';
@@ -412,11 +413,14 @@ export function ApprovalPanel({ approval }: { approval: ProcurementApproval | nu
           <ApprovalDecisionButtons approval={approval} />
         </Group>
         <ApprovalSummary approval={approval} />
-        {approval.blocked_reason && approval.status === 'pending' && (
-          <Text size="xs" c="dimmed">
-            You cannot decide: {label(approval.blocked_reason.toLowerCase())}
-          </Text>
-        )}
+        {approval.engine === 'workflow' && approval.status === 'pending' && <InWorkflowNote />}
+        {approval.blocked_reason &&
+          approval.status === 'pending' &&
+          approval.engine !== 'workflow' && (
+            <Text size="xs" c="dimmed">
+              You cannot decide: {label(approval.blocked_reason.toLowerCase())}
+            </Text>
+          )}
       </Stack>
     </Card>
   );

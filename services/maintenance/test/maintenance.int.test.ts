@@ -47,6 +47,7 @@ import {
   siteRefHandler,
   stockHandler,
   taskAssignmentHandler,
+  workflowOutcomeHandler,
 } from '../src/consumers';
 import { MAINTENANCE_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
@@ -745,6 +746,73 @@ describe('workforce, spare parts and costs (scenario 3)', () => {
         'mom.maintenance.cost.recorded.v1',
       ]),
     );
+  });
+});
+
+describe('approvals in Workflow & Approval', () => {
+  it('hands work order approval to the engine and applies its outcomes', async () => {
+    const policy = ok(await get('/policy'));
+    ok(
+      await client.put(
+        url('/policy'),
+        { approval_engine: 'workflow' },
+        h({ 'if-match': `"${policy.version}"` }),
+      ),
+    );
+    const events = async (type: string) => {
+      const r = await db.systemTx((tx) =>
+        tx.execute(
+          sql`SELECT data FROM platform.outbox_event WHERE tenant_id = ${tenant} AND type = ${type} ORDER BY seq`,
+        ),
+      );
+      return (r.rows as { data: any }[]).map((x) => x.data);
+    };
+    const outcome = (woId: string, key: string, result: string, reason: string | null = null) => ({
+      request_id: uuid7(),
+      request_number: 'WF-000001',
+      source_module: 'maintenance',
+      source_type: 'work_order',
+      source_id: woId,
+      source_request_key: key,
+      outcome: result,
+      reason,
+      decided_by: nameUuid('bob'),
+      decided_at: clock.now().toISOString(),
+    });
+    const submitted = async () => {
+      const wo = await createCorrective({ submit: true });
+      expect(wo.status).toBe('submitted');
+      expect(ok(await get(`/work-orders/${wo.id}`, 'bob')).actions).not.toContain('approve');
+      fail(
+        await act(`/work-orders/${wo.id}/approve`, wo.version, {}, 'bob'),
+        'APPROVAL_IN_WORKFLOW',
+      );
+      const sub = (await events('mom.maintenance.workflow_request.submitted.v1')).find(
+        (d) => d.source_id === wo.id,
+      );
+      expect(sub).toMatchObject({ source_module: 'maintenance', category: 'maintenance' });
+      return { wo, key: sub.source_request_key as string };
+    };
+
+    const first = await submitted();
+    const approved = 'mom.workflow.approval_request.approved.v1';
+    const handler = workflowOutcomeHandler(db);
+    await feed(handler, approved, first.wo.id, outcome(first.wo.id, first.key, 'approved'));
+    expect(ok(await get(`/work-orders/${first.wo.id}`)).status).toBe('approved');
+    await feed(handler, approved, first.wo.id, outcome(first.wo.id, first.key, 'approved'));
+    expect(
+      (await events('mom.maintenance.workflow_request.executed.v1')).map((d) => d.status),
+    ).toEqual(['executed']);
+
+    const second = await submitted();
+    await feed(
+      handler,
+      'mom.workflow.approval_request.rejected.v1',
+      second.wo.id,
+      outcome(second.wo.id, second.key, 'rejected', 'Not needed'),
+    );
+    // Rejection sends the work order back to draft, as a local rejection does.
+    expect(ok(await get(`/work-orders/${second.wo.id}`)).status).toBe('draft');
   });
 });
 

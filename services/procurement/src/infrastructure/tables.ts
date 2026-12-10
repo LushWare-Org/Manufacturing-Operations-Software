@@ -690,6 +690,8 @@ export const approvalRequestTable = proc.table('approval_request', {
   escalationCount: integer('escalation_count').notNull().default(0),
   completedAt: ts('completed_at'),
   payload: jsonb('payload').notNull().default({}),
+  /** Migration 0004: `workflow` = decided in Workflow & Approval. */
+  engine: varchar('engine', { length: 20 }).notNull().default('module'),
   version: integer('version').notNull(),
 });
 

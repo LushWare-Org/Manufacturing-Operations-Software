@@ -22,7 +22,13 @@ import {
   type CloudEvent,
 } from '@mom/contracts';
 import { FixedClock, uuid7 } from '@mom/kernel';
-import { Database, verifySchema, type EventHandler, type ServiceApp } from '@mom/service-kit';
+import {
+  Database,
+  nameUuid,
+  verifySchema,
+  type EventHandler,
+  type ServiceApp,
+} from '@mom/service-kit';
 import {
   auth,
   cmdHeaders,
@@ -52,6 +58,7 @@ import {
   workCenterRefHandler,
   workOrderHandler,
   workstationStateHandler,
+  workflowOutcomeHandler,
 } from '../src/consumers';
 import { PLANNING_TABLES } from '../src/infrastructure/tables';
 import { MIGRATIONS } from '../src/migrations';
@@ -1433,6 +1440,83 @@ describe('concurrency, redelivery and separation of duties (§11.2 scenarios 13,
     let v = await versionOf(run.result_version_id);
     v = ok(await act(`/schedule-versions/${v.id}/submit`, v.version));
     fail(await act(`/schedule-versions/${v.id}/approve`, v.version), 'SOD_VIOLATION');
+  });
+
+  it('hands plan approval to Workflow & Approval when the policy says so', async () => {
+    const policy = ok(await get('/policy'));
+    ok(await put('/policy', { approval_engine: 'workflow' }, policy.version));
+    const submitPlan = async (name: string, orderId: string) => {
+      const plan = ok(
+        await post('/production-plans', {
+          site_id: w.plantA,
+          name,
+          period_start: '2026-12-07',
+          period_end: '2026-12-13',
+          orders: [{ production_order_id: orderId }],
+        }),
+        201,
+      );
+      const submitted = ok(await act(`/production-plans/${plan.id}/submit`, plan.version));
+      expect(submitted.status).toBe('submitted');
+      expect(submitted.allowed_actions).not.toContain('approve');
+      fail(
+        await act(`/production-plans/${plan.id}/approve`, submitted.version, {}, 'bob'),
+        'APPROVAL_IN_WORKFLOW',
+      );
+      const event = (await outbox('mom.planning.workflow_request.submitted.v1')).find(
+        (e) => e.data.source_id === plan.id,
+      );
+      expect(event?.data).toMatchObject({ source_module: 'planning', category: 'planning' });
+      return { plan, key: event!.data.source_request_key as string };
+    };
+    const outcome = (
+      planId: string,
+      key: string,
+      result: string,
+      reason: string | null = null,
+    ) => ({
+      request_id: uuid7(),
+      request_number: 'WF-000001',
+      source_module: 'planning',
+      source_type: 'production_plan',
+      source_id: planId,
+      source_request_key: key,
+      outcome: result,
+      reason,
+      decided_by: nameUuid('bob'),
+      decided_at: clock.now().toISOString(),
+    });
+
+    const first = await submitPlan('WF approve', w.orders[0]!);
+    const approved = 'mom.workflow.approval_request.approved.v1';
+    await feed(
+      workflowOutcomeHandler(db),
+      approved,
+      first.plan.id,
+      outcome(first.plan.id, first.key, 'approved'),
+    );
+    expect(ok(await get(`/production-plans/${first.plan.id}`)).status).toBe('approved');
+    await feed(
+      workflowOutcomeHandler(db),
+      approved,
+      first.plan.id,
+      outcome(first.plan.id, first.key, 'approved'),
+    );
+    expect(
+      (await outbox('mom.planning.workflow_request.executed.v1')).map((e) => e.data.status),
+    ).toEqual(['executed']);
+
+    // Returned: the plan goes back to draft and the engine's request is withdrawn.
+    const second = await submitPlan('WF return', w.orders[1]!);
+    await feed(
+      workflowOutcomeHandler(db),
+      'mom.workflow.approval_request.returned.v1',
+      second.plan.id,
+      outcome(second.plan.id, second.key, 'returned', 'Split the week'),
+    );
+    expect(ok(await get(`/production-plans/${second.plan.id}`)).status).toBe('draft');
+    const withdrawn = await outbox('mom.planning.workflow_request.withdrawn.v1');
+    expect(withdrawn.map((e) => e.data.source_request_key)).toEqual([second.key]);
   });
 });
 

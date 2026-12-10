@@ -124,6 +124,8 @@ export const maintenancePolicyTable = mnt.table('maintenance_policy', {
   version: integer('version').notNull(),
   updatedAt: ts('updated_at').notNull(),
   updatedBy: uuid('updated_by'),
+  /** Migration 0002 (J §13.1). */
+  approvalEngine: varchar('approval_engine', { length: 20 }).notNull().default('module'),
 });
 export const workOrderTypeTable = mnt.table('work_order_type', {
   id: uuid('id').primaryKey(),
@@ -445,6 +447,8 @@ export const workOrderTable = mnt.table('work_order', {
   updatedAt: ts('updated_at').notNull(),
   createdBy: uuid('created_by'),
   updatedBy: uuid('updated_by'),
+  /** Migration 0002 (J §13.1). */
+  approvalEngine: varchar('approval_engine', { length: 20 }),
 });
 export const workOrderTaskTable = mnt.table('work_order_task', {
   id: uuid('id').primaryKey(),
@@ -712,6 +716,8 @@ export const costEntryTable = mnt.table('cost_entry', {
   recordedBy: uuid('recorded_by'),
   recordedAt: ts('recorded_at').notNull(),
   version: integer('version').notNull(),
+  /** Migration 0002 (J §13.1). */
+  approvalEngine: varchar('approval_engine', { length: 20 }),
 });
 export const MAINTENANCE_TABLES = [
   siteRefTable,

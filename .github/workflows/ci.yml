@@ -99,6 +99,8 @@ jobs:
             args: --build-arg SERVICE=procurement .
           - name: planning
             args: --build-arg SERVICE=planning .
+          - name: workflow
+            args: --build-arg SERVICE=workflow .
           - name: web
             args: -f apps/web/Dockerfile .
     steps:

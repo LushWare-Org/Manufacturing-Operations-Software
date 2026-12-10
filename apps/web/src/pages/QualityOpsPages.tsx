@@ -89,7 +89,9 @@ import {
   plantField,
   useQaRun,
 } from '../components/QualityParts';
+import { InWorkflowNote } from '../components/InWorkflowNote';
 import { QueryState } from '../components/QueryState';
+import { ENGINE_HINT, engineOptions } from '../lib/approval-engine';
 import {
   ActionBar,
   EmployeePicker,
@@ -2451,7 +2453,8 @@ function ApprovalPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 </Table.Tbody>
               </Table>
             )}
-            {a.status === 'pending' && (
+            {a.status === 'pending' && a.engine === 'workflow' && <InWorkflowNote />}
+            {a.status === 'pending' && a.engine !== 'workflow' && (
               <>
                 {a.blocked_reason && <Alert color="orange">{a.blocked_reason}</Alert>}
                 <Textarea
@@ -2818,6 +2821,15 @@ function PolicyForm({ p, editable }: { p: QualityPolicy; editable: boolean }) {
           <Text fw={600} size="sm">
             Approval levels (0 = no approval)
           </Text>
+          <Select
+            label="Approvals decided in"
+            description={ENGINE_HINT}
+            readOnly={!editable}
+            allowDeselect={false}
+            data={engineOptions('Quality')}
+            value={v.approval_engine}
+            onChange={(x) => x && set('approval_engine', x as QualityPolicy['approval_engine'])}
+          />
           <SimpleGrid cols={{ base: 2, md: 4 }}>
             {num(levels.batch_release, (n) => setLevel('batch_release', n), 'Batch release', 0, 3)}
             {num(levels.batch_reject, (n) => setLevel('batch_reject', n), 'Batch reject', 0, 3)}

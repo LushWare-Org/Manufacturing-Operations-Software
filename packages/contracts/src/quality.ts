@@ -10,7 +10,7 @@
  * strings, always returned as strings.
  */
 import { z } from 'zod';
-import { Decimal, DecimalString, IsoDate, IsoDateTime, Uuid } from './common';
+import { ApprovalEngine, Decimal, DecimalString, IsoDate, IsoDateTime, Uuid } from './common';
 import { StockStatus } from './inventory';
 import { RequiredSkill } from './maintenance';
 
@@ -363,6 +363,7 @@ export const QualityPolicy = z.object({
   instruction_max_attempts: z.number().int(),
   ncr_due_days: z.record(z.string(), z.number().int()),
   currency_code: z.string(),
+  approval_engine: ApprovalEngine,
   version: z.number().int(),
   updated_at: z.string().nullable(),
 });
@@ -391,6 +392,7 @@ export const UpdateQualityPolicyBody = z.strictObject({
     .string()
     .regex(/^[A-Z]{3}$/)
     .optional(),
+  approval_engine: ApprovalEngine.optional(),
 });
 export type UpdateQualityPolicyBody = z.input<typeof UpdateQualityPolicyBody>;
 
@@ -1439,6 +1441,8 @@ export const ApprovalRequest = z.object({
   requested_at: z.string(),
   completed_at: z.string().nullable(),
   inspection_id: Uuid.nullable(),
+  /** `workflow`: decided in Workflow & Approval. */
+  engine: ApprovalEngine,
   version: z.number().int(),
 });
 export type ApprovalRequest = z.infer<typeof ApprovalRequest>;

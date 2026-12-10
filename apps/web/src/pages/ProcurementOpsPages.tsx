@@ -122,6 +122,7 @@ import {
 } from '../components/ProcurementParts';
 import { AttachedDocuments } from '../components/AttachedDocuments';
 import { QueryState } from '../components/QueryState';
+import { ENGINE_HINT, engineLabel, engineOptions } from '../lib/approval-engine';
 
 const P = {
   RFQ_MANAGE: 'procurement.rfq.manage',
@@ -4837,6 +4838,15 @@ export function ProcurementSettingsPage() {
               initial: String(p.on_time_tolerance_days),
             },
             {
+              name: 'approval_engine',
+              label: 'Approvals decided in',
+              type: 'select',
+              options: engineOptions('Procurement'),
+              initial: p.approval_engine,
+              description: `${ENGINE_HINT} Supplier approvals stay in Procurement.`,
+              wide: true,
+            },
+            {
               name: 'rejected_receipt_handling',
               label: 'Rejected goods',
               type: 'select',
@@ -5173,6 +5183,7 @@ export function ProcurementSettingsPage() {
                         .filter(Boolean)
                         .join(' and ') + ' cannot approve',
                     ],
+                    ['Approvals decided in', engineLabel(p.approval_engine, 'Procurement')],
                     ['Approval due', `${p.approval_due_hours} hours`],
                     [
                       'Amendment re-approval above',

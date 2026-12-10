@@ -21,7 +21,15 @@ import {
   type AnyWorkOrderAction,
 } from '../domain/rules';
 import { isoOrNull, one, rows } from '../infrastructure/sql';
-import { guardedUpdate, invalid, nextNumber, notFound, requireItem } from './common';
+import {
+  conflict,
+  guardedUpdate,
+  invalid,
+  loadPolicy,
+  nextNumber,
+  notFound,
+  requireItem,
+} from './common';
 import {
   onWorkOrderCancelled,
   onWorkOrderCompleted,
@@ -30,6 +38,7 @@ import {
   onWorkOrderWaitingForParts,
 } from './effects';
 import type { Env } from './events';
+import { submitWorkOrder, withdrawWorkOrder } from './workflow-approvals';
 
 export interface WorkOrderRow {
   id: string;
@@ -82,6 +91,8 @@ export interface WorkOrderRow {
   hold_reason: string | null;
   reopen_count: number;
   attributes: Record<string, unknown>;
+  /** Where a submitted work order waits for approval (J §13.1). */
+  approval_engine: 'module' | 'workflow' | null;
   version: number;
   created_at: unknown;
   updated_at: unknown;
@@ -368,6 +379,8 @@ export interface TransitionOptions {
   /** Extra columns set with the status (already validated by the caller). */
   set?: SQL[];
   extra?: Record<string, unknown>;
+  /** Applying a Workflow & Approval outcome (the local approve / reject is refused otherwise). */
+  fromWorkflow?: boolean;
 }
 
 /**
@@ -382,9 +395,24 @@ export async function transitionWorkOrder(
   options: TransitionOptions = {},
 ): Promise<WorkOrderRow> {
   const target = workOrderTarget(wo, action, { passed: options.passed });
+  if (
+    (action === 'approve' || action === 'reject') &&
+    wo.approval_engine === 'workflow' &&
+    !options.fromWorkflow
+  ) {
+    throw conflict(
+      'APPROVAL_IN_WORKFLOW',
+      `Work order ${wo.wo_number} is decided in Workflow & Approval`,
+    );
+  }
+  const engine =
+    action === 'submit' && target === 'submitted'
+      ? (await loadPolicy(env.tx)).approval_engine
+      : null;
   const at = options.at ?? env.now;
   const memory = holdMemory(wo, action);
   const sets: SQL[] = [sql`status = ${target}`, ...(options.set ?? [])];
+  if (engine) sets.push(sql`approval_engine = ${engine}`);
   if (memory !== undefined) sets.push(sql`status_before_hold = ${memory}`);
   if (target === 'in_progress' && !wo.actual_start_at) sets.push(sql`actual_start_at = ${at}`);
   const r = workOrderRecord(wo);
@@ -410,6 +438,10 @@ export async function transitionWorkOrder(
   );
   await guardedUpdate(env.tx, 'work_order', wo.id, wo.version, sql.join(sets, sql`, `));
   env.sink(r);
+  if (engine === 'workflow') submitWorkOrder(env, wo);
+  if (action === 'cancel' && wo.status === 'submitted' && wo.approval_engine === 'workflow') {
+    withdrawWorkOrder(env, wo, options.reason ?? 'Work order cancelled');
+  }
 
   if (target === 'in_progress' && (action === 'start' || action === 'task_started')) {
     await onWorkOrderStarted(env, wo, at);

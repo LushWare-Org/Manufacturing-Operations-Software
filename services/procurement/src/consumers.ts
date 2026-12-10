@@ -15,6 +15,8 @@
  *   mom.quality.inspection.completed.v1     → supplier quality record (+ receipt line result)
  *   mom.quality.non_conformance.created.v1  → supplier quality record (NCR)
  *   mom.planning.material.procurement_requested.v1 → demand signal (production_shortage)
+ *   mom.workflow.approval_request.{approved|rejected|returned|…}.v1 → approvals decided in
+ *                                           Workflow & Approval (J §13.1)
  *
  * All handlers are idempotent: projections are version-guarded upserts, signals upsert by source
  * key, receipt answers act only in the matching receipt state, quality records upsert by source.
@@ -38,6 +40,9 @@ import {
   UomConversionStateData,
   WORKFORCE_EVENTS,
   WORKFORCE_TOPICS,
+  WORKFLOW_OUTCOME_EVENTS,
+  WORKFLOW_TOPICS,
+  WorkflowOutcomeData,
   type CloudEvent,
 } from '@mom/contracts';
 import {
@@ -48,6 +53,7 @@ import {
   type EventHandler,
   type Tx,
 } from '@mom/service-kit';
+import { applyWorkflowOutcome } from './application/approvals';
 import { onBelowReorder, onShortage } from './application/demand';
 import { OutboxSink, systemEnv, type Env } from './application/events';
 import { onQualityOutcome, onReceiptProcessed } from './application/receipts';
@@ -67,6 +73,7 @@ export const QUALITY_CONSUMER = 'procurement.supplier-quality';
 export const PLANNING_CONSUMER = 'procurement.planning-requests';
 /** Inventory's conversions: lines in a purchase unit other than the item's base unit. */
 export const UNITS_CONSUMER = 'procurement.units';
+export const WORKFLOW_OUTCOME_CONSUMER = 'procurement.workflow-outcomes';
 
 export const uomConversionRefHandler = referenceHandler(uomConversionRefTable, (data) => {
   const c = UomConversionStateData.parse(data);
@@ -148,11 +155,22 @@ export const inspectionHandler = (db: Database) =>
 export const ncrHandler = (db: Database) =>
   withOutbox(db, (env, e) => onQualityOutcome(env, 'ncr', e.data, e.siteid, new Date(e.time)));
 
+export const workflowOutcomeHandler = (db: Database) =>
+  withOutbox(db, async (env, e) => {
+    const d = WorkflowOutcomeData.safeParse(e.data);
+    if (d.success) await applyWorkflowOutcome(env, d.data);
+  });
+
 export const planningRequestHandler = (db: Database) =>
   withOutbox(db, (env, e) => onPlanningRequest(env, e.data));
 
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
+  const outcomes = new EventConsumer(db, WORKFLOW_OUTCOME_CONSUMER, options);
+  for (const type of WORKFLOW_OUTCOME_EVENTS) {
+    outcomes.on(WORKFLOW_TOPICS.REQUEST_EVENTS, type, workflowOutcomeHandler(db));
+  }
   return [
+    outcomes,
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
       .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
       .on(

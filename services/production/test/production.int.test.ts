@@ -14,10 +14,13 @@ import {
   PLANNING_EVENTS,
   PLANNING_TOPICS,
   PRODUCT_DEFINITION_EVENTS,
+  PRODUCTION_EVENTS,
   RESOURCES_EVENTS,
+  WORKFLOW_EVENTS,
+  WORKFLOW_TOPICS,
 } from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
-import { Database, verifySchema, type ServiceApp } from '@mom/service-kit';
+import { Database, nameUuid, verifySchema, type ServiceApp } from '@mom/service-kit';
 import {
   auth,
   cmdHeaders,
@@ -34,9 +37,11 @@ import {
 import { createProductionApp } from '../src/app';
 import {
   PLANNING_CONSUMER,
+  WORKFLOW_CONSUMER,
   bomRefHandler,
   buildConsumers,
   itemRefHandler,
+  releaseOutcomeHandler,
   routingRefHandler,
   siteRefHandler,
   workCenterRefHandler,
@@ -294,7 +299,11 @@ beforeAll(async () => {
     databaseSystemUrl: URLS.system,
     databaseOwnerUrl: URLS.owner,
   });
-  app = await createProductionApp(settings, { db, logger: false, auth: testAuth(GRANTS) });
+  app = await createProductionApp(settings, {
+    db,
+    logger: !!process.env.PROD_LOG,
+    auth: testAuth(GRANTS),
+  });
   client = httpClient(app);
 });
 
@@ -1295,5 +1304,341 @@ describe('published schedule from planning (I §11 M12)', () => {
         ]),
       ),
     ).toBe('processed');
+  });
+});
+
+describe('approved change requests from workflow (J §8.2)', () => {
+  let seq = 0;
+  const request = (order: any, category: string, proposed: object, attempt = 1) =>
+    stateEvent(WORKFLOW_EVENTS.CHANGE_EXECUTION_REQUESTED, tenant, uuid7(), {
+      change_request_id: uuid7(),
+      change_number: 'CHG-2026-00001',
+      approval_request_id: uuid7(),
+      site_id: w.plantA,
+      production_order_id: order.id,
+      order_number: order.order_number,
+      change_category: category,
+      proposed_values: proposed,
+      reason: 'Customer amendment',
+      requested_by: uuid7(),
+      attempt,
+    });
+
+  /** Deliver through the real consumer (routing and inbox de-duplication). */
+  async function deliver(event: object) {
+    const consumer = buildConsumers(db, {
+      dlqPublisher: { publish: async () => {} },
+      maxAttempts: 1,
+      log: { warn() {}, error() {}, info() {} },
+    }).find((c) => c.name === WORKFLOW_CONSUMER)!;
+    seq += 1;
+    return consumer.handle({
+      topic: WORKFLOW_TOPICS.CHANGE_EVENTS,
+      key: null,
+      value: JSON.stringify(event),
+      headers: [],
+      partition: 0,
+      offset: String(seq),
+    });
+  }
+
+  const results = async () =>
+    (
+      await ownerQuery<{ type: string; data: any }>(
+        URLS.owner,
+        `SELECT type, data FROM platform.outbox_event WHERE tenant_id = $1 AND type IN ($2, $3) ORDER BY seq`,
+        [
+          tenant,
+          PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED,
+          PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTION_FAILED,
+        ],
+      )
+    ).map((r) => ({ type: r.type, ...r.data }));
+
+  it('applies a priority and date change to a released order and reports it once', async () => {
+    const { order } = await releasedOrder();
+    const event = request(order, 'schedule', { planned_end_at: '2026-12-31T16:00:00.000Z' });
+    await deliver(event);
+    await deliver(event); // redelivery: the inbox drops it
+    const after = await get(`/production-orders/${order.id}`);
+    expect(after.planned_end_at).toBe('2026-12-31T16:00:00.000Z');
+    expect(after.version).toBeGreaterThan(order.version);
+    const out = await results();
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      type: PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED,
+      order_id: order.id,
+      attempt: 1,
+      error_code: null,
+    });
+    expect(Object.keys(out[0].applied)).toContain('planned_end_at');
+
+    await deliver(request(order, 'priority', { priority: 2 }));
+    expect((await get(`/production-orders/${order.id}`)).priority).toBe(2);
+  });
+
+  it('refuses a quantity change on a released order under its own rules', async () => {
+    const { order } = await releasedOrder();
+    await deliver(request(order, 'quantity', { planned_quantity: '150' }));
+    const after = await get(`/production-orders/${order.id}`);
+    expect(after.planned_quantity).toBe(order.planned_quantity);
+    expect(after.version).toBe(order.version);
+    const [out] = await results();
+    expect(out).toMatchObject({
+      type: PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTION_FAILED,
+      error_code: 'ORDER_NOT_EDITABLE',
+      applied: null,
+    });
+  });
+
+  it('changes the quantity of a draft order and cancels an order', async () => {
+    const created = await client.post(
+      '/api/v1/production-orders',
+      { site_id: w.plantA, item_id: w.items.PUMP, planned_quantity: '100' },
+      h(),
+    );
+    expect(created.status).toBe(201);
+    await deliver(request(created.body, 'quantity', { planned_quantity: '150' }));
+    expect(Number((await get(`/production-orders/${created.body.id}`)).planned_quantity)).toBe(150);
+    await deliver(request(created.body, 'cancellation', {}));
+    expect((await get(`/production-orders/${created.body.id}`)).status).toBe('cancelled');
+    expect((await results()).map((r) => r.type)).toEqual([
+      PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED,
+      PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED,
+    ]);
+  });
+
+  it('moves a work order to another workstation of its work center', async () => {
+    const { order, wo10 } = await releasedOrder();
+    await deliver(
+      request(order, 'machine', {
+        assignments: [{ work_order_id: wo10.id, workstation_id: w.ws['ASM-1'] }],
+      }),
+    );
+    await deliver(
+      request(order, 'machine', {
+        assignments: [{ work_order_id: wo10.id, workstation_id: w.ws['CNC-2'] }],
+      }),
+    );
+    const out = await results();
+    expect(out[0]).toMatchObject({
+      type: PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTION_FAILED,
+      error_code: 'WORKSTATION_WRONG_WORK_CENTER',
+    });
+    expect(out[1]).toMatchObject({ type: PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED });
+    expect(Object.keys(out[1].applied)).toEqual([
+      `work_orders.${wo10.work_order_number}.workstation_id`,
+    ]);
+    const after = (await get(`/production-orders/${order.id}/work-orders`)).find(
+      (x: any) => x.id === wo10.id,
+    );
+    expect(after.workstation?.id).toBe(w.ws['CNC-2']);
+  });
+
+  it('switches the BOM of a draft order, not of a released one', async () => {
+    // Released on revision 1; revision 2 arrives afterwards and becomes the default.
+    const { order } = await releasedOrder();
+    expect((await get(`/production-orders/${order.id}`)).bom?.id).toBe(w.bom);
+    const bom2 = uuid7();
+    await feed(bomRefHandler, MANUFACTURING_DEFINITION_EVENTS.BOM_STATE, bom2, {
+      bom_id: bom2,
+      item_id: w.items.PUMP,
+      site_id: null,
+      bom_number: 'BOM-PUMP',
+      revision: 2,
+      name: 'Pump rev 2',
+      bom_type: 'production',
+      base_quantity: '1',
+      status: 'active',
+      effective_from: null,
+      effective_to: null,
+      lines: [
+        {
+          id: uuid7(),
+          line_no: 10,
+          component_item_id: w.items.MOTOR,
+          quantity: '1',
+          uom: 'EA',
+          scrap_percentage: '0',
+          is_optional: false,
+          consume_at_operation: null,
+          issue_method: 'backflush',
+          alternatives: [],
+        },
+      ],
+    });
+    const created = await client.post(
+      '/api/v1/production-orders',
+      { site_id: w.plantA, item_id: w.items.PUMP, planned_quantity: '10' },
+      h(),
+    );
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.bom?.id).toBe(bom2);
+    await deliver(request(created.body, 'bom', { bom_id: w.bom }));
+    expect((await get(`/production-orders/${created.body.id}`)).bom?.id).toBe(w.bom);
+
+    // The BOM of a released order is frozen in its snapshot.
+    await deliver(request(order, 'bom', { bom_id: bom2 }));
+    const out = await results();
+    expect(out.map((r) => r.type)).toEqual([
+      PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTED,
+      PRODUCTION_EVENTS.ORDER_CHANGE_EXECUTION_FAILED,
+    ]);
+    expect((await get(`/production-orders/${order.id}`)).bom?.id).toBe(w.bom);
+  });
+
+  it('reports an order of another plant as a failure without touching it', async () => {
+    const { order } = await releasedOrder();
+    const event = request(order, 'priority', { priority: 5 });
+    (event.data as any).site_id = w.plantB;
+    await deliver(event);
+    expect((await get(`/production-orders/${order.id}`)).priority).toBe(order.priority);
+    expect((await results())[0]).toMatchObject({ error_code: 'SITE_MISMATCH' });
+  });
+});
+
+describe('release approval (J §13.1)', () => {
+  /** A confirmed, planned pump order in plant A. */
+  async function plannedOrder() {
+    const created = await client.post(
+      '/api/v1/production-orders',
+      {
+        site_id: w.plantA,
+        item_id: w.items.PUMP,
+        planned_quantity: '10',
+        planned_start_at: new Date().toISOString(),
+        planned_end_at: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+      h(),
+    );
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    let order = created.body;
+    for (const action of ['confirm', 'plan']) {
+      const res = await act(`/production-orders/${order.id}/${action}`, order.version);
+      expect(res.status, `${action}: ${JSON.stringify(res.body)}`).toBe(200);
+      order = res.body;
+    }
+    return order;
+  }
+  const setPolicy = async (body: object) => {
+    const res = await client.put('/api/v1/production/policy', body, h());
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body;
+  };
+  const outbox = async (type: string) =>
+    (
+      await ownerQuery<{ data: any }>(
+        URLS.owner,
+        `SELECT data FROM platform.outbox_event WHERE tenant_id = $1 AND type = $2 ORDER BY seq`,
+        [tenant, type],
+      )
+    ).map((r) => r.data);
+
+  it('holds the release for a four-eyes approval in production', async () => {
+    expect((await setPolicy({ release_requires_approval: true })).approval_engine).toBe('module');
+    const order = await plannedOrder();
+    const res = await act(`/production-orders/${order.id}/release`, order.version);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.status).toBe('planned');
+    const { release_request: rr } = await get(`/production-orders/${order.id}/release-request`);
+    expect(rr).toMatchObject({ status: 'awaiting_approval', engine: 'module' });
+    expect(await outbox(PRODUCTION_EVENTS.ORDER_RELEASE_REQUESTED)).toHaveLength(1);
+
+    // A second release while one is pending is refused; the requester cannot approve.
+    const again = await act(`/production-orders/${order.id}/release`, res.body.version);
+    expect(again.body.code).toBe('RELEASE_PENDING');
+    const self = await client.post(
+      `/api/v1/production-orders/${order.id}/release-request/approve`,
+      {},
+      h(),
+    );
+    expect(self.body.code).toBe('SELF_APPROVAL');
+    const noReason = await client.post(
+      `/api/v1/production-orders/${order.id}/release-request/reject`,
+      {},
+      h({}, 'bob'),
+    );
+    expect(noReason.body.code).toBe('REASON_REQUIRED');
+
+    const approved = await client.post(
+      `/api/v1/production-orders/${order.id}/release-request/approve`,
+      { comments: 'Materials staged' },
+      h({}, 'bob'),
+    );
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(approved.body).toMatchObject({ status: 'released', decided_by: nameUuid('bob') });
+    expect((await get(`/production-orders/${order.id}`)).status).toBe('released');
+    const workOrders = await get(`/production-orders/${order.id}/work-orders`);
+    expect(workOrders.length).toBeGreaterThan(0);
+  });
+
+  it('hands the release to Workflow & Approval and releases on its approval', async () => {
+    await setPolicy({ release_requires_approval: true, approval_engine: 'workflow' });
+    const order = await plannedOrder();
+    const res = await act(`/production-orders/${order.id}/release`, order.version);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const { release_request: rr } = await get(`/production-orders/${order.id}/release-request`);
+    expect(rr).toMatchObject({
+      status: 'awaiting_approval',
+      engine: 'workflow',
+      can_decide: false,
+    });
+    const [submitted] = await outbox('mom.production.workflow_request.submitted.v1');
+    expect(submitted).toMatchObject({
+      source_module: 'production',
+      source_request_key: rr.id,
+      category: 'production',
+      request_type: 'order_release',
+    });
+    const local = await client.post(
+      `/api/v1/production-orders/${order.id}/release-request/approve`,
+      {},
+      h({}, 'bob'),
+    );
+    expect(local.body.code).toBe('APPROVAL_IN_WORKFLOW');
+
+    const outcome = (result: string, reason: string | null = null) => ({
+      request_id: uuid7(),
+      request_number: 'WF-000001',
+      source_module: 'production',
+      source_type: 'production_order',
+      source_id: order.id,
+      source_request_key: rr.id,
+      outcome: result,
+      reason,
+      decided_by: nameUuid('bob'),
+      decided_at: new Date().toISOString(),
+    });
+    const handler = releaseOutcomeHandler(db);
+    const approvedType = 'mom.workflow.approval_request.approved.v1';
+    await feed(handler, approvedType, rr.id, outcome('approved'));
+    expect((await get(`/production-orders/${order.id}`)).status).toBe('released');
+    expect(
+      (await get(`/production-orders/${order.id}/release-request`)).release_request,
+    ).toMatchObject({
+      status: 'released',
+      decided_by: nameUuid('bob'),
+    });
+    await feed(handler, approvedType, rr.id, outcome('approved'));
+    expect(
+      (await outbox('mom.production.workflow_request.executed.v1')).map((d) => d.status),
+    ).toEqual(['executed']);
+
+    // A rejection closes the request and leaves the order planned.
+    const other = await plannedOrder();
+    await act(`/production-orders/${other.id}/release`, other.version);
+    const pending = (await get(`/production-orders/${other.id}/release-request`)).release_request;
+    await feed(handler, 'mom.workflow.approval_request.rejected.v1', pending.id, {
+      ...outcome('rejected', 'Line is down'),
+      source_id: other.id,
+      source_request_key: pending.id,
+    });
+    expect((await get(`/production-orders/${other.id}`)).status).toBe('planned');
+    expect(
+      (await get(`/production-orders/${other.id}/release-request`)).release_request,
+    ).toMatchObject({
+      status: 'rejected',
+      outcome_reason: 'Line is down',
+    });
   });
 });

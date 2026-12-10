@@ -91,6 +91,7 @@ import {
 } from '../components/MaintenanceParts';
 import { PlantPicker } from '../components/Pickers';
 import { QueryState } from '../components/QueryState';
+import { ENGINE_HINT, engineLabel, engineOptions } from '../lib/approval-engine';
 import {
   ActionBar,
   EmployeePicker,
@@ -2647,6 +2648,7 @@ function PolicyTab() {
               ['Await parts on shortage', p.auto_await_parts ? 'yes' : 'no'],
               ['Repeat failure window', `${p.repeat_failure_window_days} days`],
               ['PM horizon', `${p.pm_horizon_days} days`],
+              ['Approvals decided in', engineLabel(p.approval_engine, 'Maintenance')],
               [
                 'Response targets',
                 Object.entries(p.response_target_minutes)
@@ -2702,6 +2704,14 @@ function PolicyTab() {
                 },
                 { name: 'major', label: 'Response target major (minutes)', kind: 'number', min: 1 },
                 { name: 'minor', label: 'Response target minor (minutes)', kind: 'number', min: 1 },
+                {
+                  name: 'approval_engine',
+                  label: 'Work order and cost adjustment approvals decided in',
+                  kind: 'select',
+                  data: engineOptions('Maintenance'),
+                  required: true,
+                  description: ENGINE_HINT,
+                },
               ]}
               initial={{ ...p, ...p.response_target_minutes }}
               onClose={() => setEditing(false)}
@@ -2718,6 +2728,7 @@ function PolicyTab() {
                       auto_await_parts: Boolean(v.auto_await_parts),
                       repeat_failure_window_days: v.repeat_failure_window_days,
                       pm_horizon_days: v.pm_horizon_days,
+                      approval_engine: v.approval_engine,
                       response_target_minutes: Object.fromEntries(
                         ['critical', 'major', 'minor']
                           .filter((k) => typeof v[k] === 'number')

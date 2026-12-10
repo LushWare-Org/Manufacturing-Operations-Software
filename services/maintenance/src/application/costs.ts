@@ -35,6 +35,8 @@ import {
   reasonRequired,
   siteDay,
 } from './common';
+import { commandEnv } from './events';
+import { submitCostAdjustment } from './workflow-approvals';
 import { getWorkOrderRow, workOrderData } from './work-order-core';
 
 const D = (v: Decimal.Value | null | undefined) => new Decimal(v ?? 0);
@@ -60,6 +62,7 @@ interface EntryRow {
   decision_note: string | null;
   recorded_by: string | null;
   recorded_at: unknown;
+  approval_engine: 'module' | 'workflow' | null;
   version: number;
 }
 
@@ -80,6 +83,7 @@ const entryView = (e: EntryRow): CostEntry => ({
   decision_note: e.decision_note,
   recorded_by: e.recorded_by,
   recorded_at: iso(e.recorded_at),
+  approval_engine: e.approval_engine,
   version: e.version,
 });
 
@@ -294,10 +298,26 @@ export const RecordCost = defineCommand({
     const status = adjustment ? 'pending_approval' : 'recorded';
     await ctx.tx.execute(sql`
       INSERT INTO maintenance.cost_entry (id, tenant_id, site_id, work_order_id, category, description, supplier,
-        external_reference, incurred_on, amount, currency_code, adjusts_entry_id, status, recorded_by, recorded_at, version)
+        external_reference, incurred_on, amount, currency_code, adjusts_entry_id, status, recorded_by, recorded_at,
+        approval_engine, version)
       VALUES (${entryId}, ${ctx.tenantId}, ${wo.site_id}, ${id}, ${body.category}, ${body.description},
         ${body.supplier ?? null}, ${body.external_reference ?? null}, ${incurred}, ${body.amount}, ${policy.currency_code},
-        ${body.adjusts_entry_id ?? null}, ${status}, ${ctx.principal.id}, ${ctx.now}, 1)`);
+        ${body.adjusts_entry_id ?? null}, ${status}, ${ctx.principal.id}, ${ctx.now},
+        ${adjustment ? policy.approval_engine : null}, 1)`);
+    if (adjustment && policy.approval_engine === 'workflow') {
+      submitCostAdjustment(
+        commandEnv(ctx),
+        {
+          id: entryId,
+          site_id: wo.site_id,
+          description: body.description,
+          amount: String(body.amount),
+          currency_code: policy.currency_code,
+          category: body.category,
+        },
+        wo,
+      );
+    }
     if (!adjustment) {
       ctx.track(
         MaintenanceRecord.of(
@@ -354,6 +374,9 @@ export const DecideCost = defineCommand({
       authorize(ctx.principal, P.COST_APPROVE, e.site_id);
       if (e.status !== 'pending_approval')
         throw conflict('INVALID_STATE_TRANSITION', `The entry is ${e.status}`);
+      if (e.approval_engine === 'workflow') {
+        throw conflict('APPROVAL_IN_WORKFLOW', 'This adjustment is decided in Workflow & Approval');
+      }
       differentPerson(
         e.recorded_by,
         ctx.principal.id,

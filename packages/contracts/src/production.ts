@@ -3,7 +3,7 @@
  * production records, progress and WIP (docs/DEV_SECTIONS/B-production-management.md).
  */
 import { z } from 'zod';
-import { Decimal, DecimalString, IsoDateTime, Uuid } from './common';
+import { ApprovalEngine, Decimal, DecimalString, IsoDateTime, Uuid } from './common';
 import { IssueMethod, ItemSummary, ResourceSummary } from './manufacturing-definition';
 
 // -- statuses and actions ------------------------------------------------------------------------
@@ -509,6 +509,12 @@ export const PRODUCTION_EVENTS = {
   ORDER_COMPLETED: 'mom.production.production_order.completed.v1',
   ORDER_CLOSED: 'mom.production.production_order.closed.v1',
   ORDER_STATE: 'mom.production.production_order.state.v1',
+  /** Answers to workflow's change execution requests (docs/DEV_SECTIONS/J §8.2). */
+  ORDER_CHANGE_EXECUTED: 'mom.production.production_order.change_executed.v1',
+  ORDER_CHANGE_EXECUTION_FAILED: 'mom.production.production_order.change_execution_failed.v1',
+  /** Release approval (J §13.1, Saga 4): requested, then released / rejected / cancelled / failed. */
+  ORDER_RELEASE_REQUESTED: 'mom.production.production_order.release_requested.v1',
+  ORDER_RELEASE_REQUEST_CLOSED: 'mom.production.production_order.release_request_closed.v1',
   OPERATION_STARTED: 'mom.production.operation.started.v1',
   OPERATION_COMPLETED: 'mom.production.operation.completed.v1',
   OPERATION_WIP_CHANGED: 'mom.production.operation.wip_changed.v1',
@@ -528,3 +534,66 @@ export const PRODUCTION_TOPICS = {
   WORK_ORDER_STATE: 'mom.production.work_order.state.v1',
   RECORD_EVENTS: 'mom.production.production_record.events.v1',
 } as const;
+
+/** `data` of mom.production.production_order.change_executed.v1 / change_execution_failed.v1. */
+export const ProductionChangeResultData = z.object({
+  change_request_id: Uuid,
+  order_id: Uuid,
+  order_number: z.string().nullable(),
+  site_id: Uuid,
+  change_category: z.string(),
+  attempt: z.number().int(),
+  applied: z.record(z.string(), z.object({ from: z.unknown(), to: z.unknown() })).nullable(),
+  error_code: z.string().nullable(),
+  error_message: z.string().nullable(),
+});
+export type ProductionChangeResultData = z.infer<typeof ProductionChangeResultData>;
+
+// -- policy and release approval (docs/DEV_SECTIONS/J §13.1, docs/09 Saga 4) ---------------------
+export const ProductionPolicy = z.object({
+  /** Releasing an order needs an approval; `release` then stores a pending release request. */
+  release_requires_approval: z.boolean(),
+  /** Who decides release requests: a Production approver (`module`) or Workflow & Approval. */
+  approval_engine: ApprovalEngine,
+  version: z.number().int(),
+  updated_at: z.string().nullable(),
+});
+export type ProductionPolicy = z.infer<typeof ProductionPolicy>;
+export const UpdateProductionPolicyBody = z.strictObject({
+  release_requires_approval: z.boolean().optional(),
+  approval_engine: ApprovalEngine.optional(),
+});
+export type UpdateProductionPolicyBody = z.input<typeof UpdateProductionPolicyBody>;
+
+export const ReleaseRequestStatus = z.enum([
+  'awaiting_approval',
+  'released',
+  'rejected',
+  'cancelled',
+  'failed',
+]);
+export type ReleaseRequestStatus = z.infer<typeof ReleaseRequestStatus>;
+export const ReleaseRequest = z.object({
+  id: Uuid,
+  site_id: Uuid,
+  order_id: Uuid,
+  order_number: z.string(),
+  request_number: z.string(),
+  status: ReleaseRequestStatus,
+  engine: ApprovalEngine,
+  reason: z.string().nullable(),
+  requested_by: Uuid,
+  requested_at: z.string(),
+  decided_by: Uuid.nullable(),
+  decided_at: z.string().nullable(),
+  outcome_reason: z.string().nullable(),
+  /** Whether the caller may approve / reject it here (module engine only). */
+  can_decide: z.boolean(),
+  blocked_reason: z.string().nullable(),
+  version: z.number().int(),
+});
+export type ReleaseRequest = z.infer<typeof ReleaseRequest>;
+export const ReleaseDecisionBody = z.strictObject({
+  comments: z.string().trim().max(1000).nullish(),
+});
+export type ReleaseDecisionBody = z.input<typeof ReleaseDecisionBody>;

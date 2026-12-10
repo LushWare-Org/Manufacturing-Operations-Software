@@ -8,7 +8,26 @@
 
 export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   tenant_admin: ['*'],
-  plant_manager: ['*.read', '*.approve'],
+  plant_manager: [
+    '*.read',
+    '*.approve',
+    'workflow.task.decide',
+    'workflow.task.reassign',
+    'workflow.request.create',
+    'workflow.exception.*',
+    'workflow.change.*',
+  ],
+  workflow_administrator: [
+    'organization.site.read',
+    'organization.member.read',
+    'workflow.*.read',
+    'workflow.definition.*',
+    'workflow.rule.*',
+    'workflow.config.manage',
+    'workflow.request.manage',
+    'workflow.task.reassign',
+    'workflow.delegation.*',
+  ],
   process_engineer: ['product_definition.*', 'resources.*', 'organization.site.read'],
   production_planner: [
     'product_definition.*.read',
@@ -29,6 +48,10 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'planning.revision.create',
     'planning.priority.change',
     'planning.exception.manage',
+    'workflow.*.read',
+    'workflow.request.create',
+    'workflow.change.create',
+    'workflow.exception.create',
   ],
   scheduling_supervisor: [
     'organization.site.read',
@@ -39,6 +62,11 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'inventory.*.read',
     'maintenance.*.read',
     'planning.*',
+    'workflow.*.read',
+    'workflow.task.decide',
+    'workflow.request.create',
+    'workflow.change.*',
+    'workflow.exception.*',
   ],
   maintenance_planner: [
     'organization.site.read',
@@ -83,6 +111,10 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'production.*.read',
     'maintenance.breakdown.report',
     'quality.*',
+    'workflow.*.read',
+    'workflow.task.decide',
+    'workflow.request.create',
+    'workflow.exception.*',
   ],
   quality_inspector: [
     'organization.site.read',
@@ -107,6 +139,10 @@ export const ROLE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     'workforce.employee.read',
     'inventory.*.read',
     'procurement.*',
+    'workflow.*.read',
+    'workflow.task.decide',
+    'workflow.request.create',
+    'workflow.exception.*',
   ],
   buyer: [
     'organization.site.read',

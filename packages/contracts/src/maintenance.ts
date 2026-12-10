@@ -10,7 +10,7 @@
  * always returned as strings.
  */
 import { z } from 'zod';
-import { Decimal, DecimalString, IsoDate, IsoDateTime, Uuid } from './common';
+import { ApprovalEngine, Decimal, DecimalString, IsoDate, IsoDateTime, Uuid } from './common';
 
 const Code = z
   .string()
@@ -345,6 +345,8 @@ export const MaintenancePolicy = z.object({
   response_target_minutes: ResponseTargets,
   pm_horizon_days: z.number().int(),
   default_breakdown_type_id: Uuid.nullable(),
+  /** Where work order and cost adjustment approvals are decided (J §13.1). */
+  approval_engine: ApprovalEngine,
   version: z.number().int(),
   updated_at: z.string().nullable(),
 });
@@ -362,6 +364,7 @@ export const UpdateMaintenancePolicyBody = z.strictObject({
   response_target_minutes: ResponseTargets.optional(),
   pm_horizon_days: z.number().int().min(1).max(365).optional(),
   default_breakdown_type_id: Uuid.nullable().optional(),
+  approval_engine: ApprovalEngine.optional(),
 });
 export type UpdateMaintenancePolicyBody = z.input<typeof UpdateMaintenancePolicyBody>;
 
@@ -943,6 +946,8 @@ export const MaintenanceWorkOrderDetail = MaintenanceWorkOrder.extend({
   components: z.array(ComponentReplacement),
   assignments: z.array(WorkOrderAssignment),
   open_downtime: z.boolean(),
+  /** Where its approval is decided; null until submitted for approval (J §13.1). */
+  approval_engine: ApprovalEngine.nullable(),
   actions: z.array(MaintenanceWorkOrderAction),
 });
 export type MaintenanceWorkOrderDetail = z.infer<typeof MaintenanceWorkOrderDetail>;
@@ -1560,6 +1565,8 @@ export const CostEntry = z.object({
   decision_note: z.string().nullable(),
   recorded_by: Uuid.nullable(),
   recorded_at: z.string(),
+  /** Adjustments: where the approval is decided (J §13.1). */
+  approval_engine: ApprovalEngine.nullable(),
   version: z.number().int(),
 });
 export type CostEntry = z.infer<typeof CostEntry>;

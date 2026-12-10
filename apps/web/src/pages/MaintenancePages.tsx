@@ -82,6 +82,7 @@ import {
   type DowntimeChange,
 } from '../components/MaintenanceParts';
 import { PlantPicker } from '../components/Pickers';
+import { InWorkflowNote } from '../components/InWorkflowNote';
 import { QueryState } from '../components/QueryState';
 import {
   ActionBar,
@@ -768,6 +769,7 @@ export function WorkOrderDetailPage() {
                 ))}
             </Group>
           </Group>
+          {w.status === 'submitted' && w.approval_engine === 'workflow' && <InWorkflowNote />}
           {w.hold_reason && (w.status === 'on_hold' || w.status === 'awaiting_parts') && (
             <Alert color="yellow">On hold: {w.hold_reason}</Alert>
           )}
@@ -1951,43 +1953,48 @@ function WoCosts({ wo }: { wo: MaintenanceWorkOrderDetail }) {
                       </Table.Td>
                       <Table.Td>
                         <Group gap={4}>
-                          {e.status === 'pending_approval' && canApprove && (
-                            <>
-                              <Button
-                                size="xs"
-                                variant="light"
-                                onClick={() =>
-                                  void run(
-                                    {
-                                      path: `/cost-entries/${e.id}/approve`,
-                                      body: {},
-                                      version: e.version,
-                                    },
-                                    'Adjustment approved',
-                                  ).catch(() => undefined)
-                                }
-                              >
-                                Approve
-                              </Button>
-                              <Button
-                                size="xs"
-                                variant="light"
-                                color="red"
-                                onClick={() =>
-                                  void run(
-                                    {
-                                      path: `/cost-entries/${e.id}/reject`,
-                                      body: {},
-                                      version: e.version,
-                                    },
-                                    'Adjustment rejected',
-                                  ).catch(() => undefined)
-                                }
-                              >
-                                Reject
-                              </Button>
-                            </>
+                          {e.status === 'pending_approval' && e.approval_engine === 'workflow' && (
+                            <InWorkflowNote compact />
                           )}
+                          {e.status === 'pending_approval' &&
+                            e.approval_engine !== 'workflow' &&
+                            canApprove && (
+                              <>
+                                <Button
+                                  size="xs"
+                                  variant="light"
+                                  onClick={() =>
+                                    void run(
+                                      {
+                                        path: `/cost-entries/${e.id}/approve`,
+                                        body: {},
+                                        version: e.version,
+                                      },
+                                      'Adjustment approved',
+                                    ).catch(() => undefined)
+                                  }
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="light"
+                                  color="red"
+                                  onClick={() =>
+                                    void run(
+                                      {
+                                        path: `/cost-entries/${e.id}/reject`,
+                                        body: {},
+                                        version: e.version,
+                                      },
+                                      'Adjustment rejected',
+                                    ).catch(() => undefined)
+                                  }
+                                >
+                                  Reject
+                                </Button>
+                              </>
+                            )}
                           {(e.status === 'recorded' || e.status === 'approved') &&
                             canRecord &&
                             !e.adjusts_entry_id && (

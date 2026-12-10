@@ -71,6 +71,7 @@ export const CreateOrganization = defineCommand({
     });
     await members.save(member);
     await members.addAssignments(member.id, [{ roleId: owner!.id, siteId: null }], ctx.now, actor);
+    await members.publishAccess(member, ctx.now);
 
     ctx.track(org);
     ctx.track(member);

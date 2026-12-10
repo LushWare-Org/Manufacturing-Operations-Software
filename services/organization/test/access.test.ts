@@ -43,6 +43,10 @@ import {
   PLANNING_PERMISSIONS,
   PLANNING_ROLE_GRANTS,
 } from '../src/migrations/0010-planning-permissions';
+import {
+  WORKFLOW_PERMISSIONS,
+  WORKFLOW_ROLE_GRANTS,
+} from '../src/migrations/0011-workflow-permissions';
 import { foldAccess } from '../src/infrastructure/access';
 
 const now = new Date('2026-03-01T08:00:00Z');
@@ -121,6 +125,7 @@ describe('RBAC guard rails', () => {
       'planner',
       'scheduling_supervisor',
       'planning_administrator',
+      'workflow_administrator',
     ]);
     const owner = SYSTEM_ROLES.find((r) => r.code === 'owner')!;
     expect(owner.allPermissions).toBe(true);
@@ -323,6 +328,25 @@ describe('workforce permissions', () => {
     expect(role('factory_manager')).not.toContain('planning.schedule.create');
     expect(role('read_only')).toContain('planning.schedule.read');
     expect(role('read_only')).not.toContain('planning.exception.manage');
+  });
+  it('grants workflow permissions that exist; deciding needs task.decide, design needs the admin', () => {
+    const catalog = new Set(WORKFLOW_PERMISSIONS.map(([code]) => code));
+    for (const [code, grants] of Object.entries(WORKFLOW_ROLE_GRANTS)) {
+      const role = SYSTEM_ROLES.find((r) => r.code === code)!;
+      expect(role, code).toBeDefined();
+      for (const p of grants) {
+        expect(catalog.has(p), p).toBe(true);
+        expect(role.permissions).toContain(p);
+      }
+    }
+    const role = (code: string) => SYSTEM_ROLES.find((r) => r.code === code)!.permissions;
+    expect(role('workflow_administrator')).toContain('workflow.definition.publish');
+    expect(role('workflow_administrator')).not.toContain('workflow.task.decide');
+    expect(role('factory_manager')).toContain('workflow.task.decide');
+    expect(role('factory_manager')).not.toContain('workflow.definition.publish');
+    expect(role('employee')).toContain('workflow.request.create');
+    expect(role('employee')).not.toContain('workflow.task.decide');
+    expect(role('read_only')).not.toContain('workflow.request.create');
   });
 });
 

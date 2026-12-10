@@ -291,6 +291,7 @@ export const DEFAULT_POLICY: PolicySettings = {
   adherence_tolerance_minutes: 30,
   stale_snapshot_hours: 24,
   sync_run_max_operations: 400,
+  approval_engine: 'module',
 };
 
 export async function loadPolicy(db: Queryable): Promise<PlanningPolicy> {

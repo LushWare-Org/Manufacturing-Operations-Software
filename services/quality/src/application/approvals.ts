@@ -12,6 +12,9 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  workflowSubmissionEvent,
+  type ApprovalEngine,
+  type WorkflowOutcomeData,
   ApprovalAssignBody,
   ApprovalDecisionBody,
   QUALITY_EVENTS,
@@ -23,7 +26,7 @@ import {
   type Disposition,
   type QualitySeverity,
 } from '@mom/contracts';
-import { PermissionDenied, uuid7 } from '@mom/kernel';
+import { DomainError, PermissionDenied, uuid7 } from '@mom/kernel';
 import {
   decodeCursor,
   defineCommand,
@@ -50,7 +53,7 @@ import {
   authorize,
   type PolicyRow,
 } from './common';
-import { commandEnv, type Env } from './events';
+import { commandEnv, SYSTEM_USER, type Env } from './events';
 import { applyApprovedDisposition, dispositionNotApproved } from './ncrs';
 
 export interface ApprovalRow {
@@ -71,6 +74,7 @@ export interface ApprovalRow {
   requested_at: unknown;
   completed_at: unknown;
   inspection_id: string | null;
+  engine: ApprovalEngine;
   version: number;
 }
 
@@ -117,13 +121,15 @@ export async function requestApproval(
 ): Promise<ApprovalRow> {
   const id = uuid7();
   const number = await nextNumber(env.tx, env.tenantId, 'approval', 'QA-');
+  const engine: ApprovalEngine = (await loadPolicy(env.tx)).approval_engine;
   await withConflicts(() =>
     env.tx.execute(sql`
       INSERT INTO quality.approval_request (id, tenant_id, site_id, request_number, subject_type, subject_id, lot_id,
-        summary, payload, required_levels, current_level, status, requested_by, requested_at, inspection_id, version)
+        summary, payload, required_levels, current_level, status, requested_by, requested_at, inspection_id, engine,
+        version)
       VALUES (${id}, ${env.tenantId}, ${input.site_id}, ${number}, ${input.subject_type}, ${input.subject_id},
         ${input.lot_id}, ${input.summary}, ${JSON.stringify(input.payload)}::jsonb, ${Math.min(input.levels, 3)}, 0,
-        'pending', ${env.userId}, ${env.now}, ${input.inspection_id}, 1)`),
+        'pending', ${env.userId}, ${env.now}, ${input.inspection_id}, ${engine}, 1)`),
   );
   const row = (await approvalRow(env.tx, id))!;
   env.sink(
@@ -142,7 +148,149 @@ export async function requestApproval(
       input.site_id,
     ),
   );
+  if (engine === 'workflow') {
+    const p = input.payload as Record<string, unknown>;
+    env.sink(
+      workflowRequest(row).event(
+        workflowSubmissionEvent('quality', 'submitted'),
+        env.now,
+        {
+          source_module: 'quality',
+          source_type: input.subject_type,
+          source_id: input.subject_id,
+          source_reference: number,
+          source_request_key: id,
+          site_id: input.site_id,
+          category: 'quality',
+          request_type: input.subject_type,
+          title: input.summary.slice(0, 200),
+          description: input.summary,
+          requester_id: env.userId,
+          priority: p.severity === 'critical' ? 'urgent' : 'normal',
+          context: {
+            approval_number: number,
+            local_levels: row.required_levels,
+            lot_id: input.lot_id,
+            inspection_id: input.inspection_id,
+            severity: p.severity ?? null,
+            target: p.target ?? null,
+            decision: p.decision ?? null,
+            disposition: p.disposition ?? null,
+            quantity: p.quantity ?? null,
+          },
+        },
+        input.site_id,
+      ),
+    );
+  }
   return row;
+}
+
+// -- Workflow & Approval (J §13.1) ----------------------------------------------------------------
+const workflowRequest = (r: Pick<ApprovalRow, 'id' | 'tenant_id'>) =>
+  QualityRecord.of('WorkflowRequest', 'workflow_request', { id: r.id, tenant_id: r.tenant_id });
+
+function toWorkflow(env: Env, r: ApprovalRow, name: 'withdrawn' | 'executed', data: object) {
+  env.sink(
+    workflowRequest(r).event(
+      workflowSubmissionEvent('quality', name),
+      env.now,
+      { source_module: 'quality', source_request_key: r.id, ...data },
+      r.site_id,
+    ),
+  );
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Applies a Workflow & Approval outcome to the quality approval it was raised for: approval
+ * executes the batch decision or NCR disposition (as a final local approval does) in the final
+ * approver's name; anything else closes the request and, for NCR dispositions, sends the
+ * disposition back. Stale or repeated outcomes change nothing; an approval whose execution
+ * breaks a rule is rolled back, stays pending and is reported to Workflow as failed.
+ */
+export async function applyWorkflowOutcome(env: Env, d: WorkflowOutcomeData): Promise<void> {
+  if (d.source_module !== 'quality' || !d.source_request_key) return;
+  if (!UUID.test(d.source_request_key)) return;
+  const r = await one<ApprovalRow>(
+    env.tx,
+    sql`SELECT * FROM quality.approval_request WHERE id = ${d.source_request_key} FOR UPDATE`,
+  );
+  if (!r || r.engine !== 'workflow' || r.status !== 'pending') return;
+  const decidedBy = d.decided_by ?? SYSTEM_USER;
+  const decision: DecisionRow['decision'] | null =
+    d.outcome === 'approved'
+      ? 'approved'
+      : d.outcome === 'rejected'
+        ? 'rejected'
+        : d.outcome === 'returned'
+          ? 'changes_requested'
+          : null;
+  const status = decision ?? 'cancelled';
+  const comments = d.reason?.trim() || `${d.outcome} in Workflow & Approval (${d.request_number})`;
+  const pending: QualityRecord[] = [];
+  try {
+    await env.tx.transaction(async (sp) => {
+      const inner: Env = { ...env, tx: sp, userId: decidedBy, sink: (x) => pending.push(x) };
+      if (decision) {
+        await sp.execute(sql`
+          INSERT INTO quality.approval_decision (id, tenant_id, site_id, request_id, level, decision, decided_by,
+            on_behalf_of, comments, decided_at)
+          VALUES (${uuid7()}, ${env.tenantId}, ${r.site_id}, ${r.id},
+            ${decision === 'approved' ? r.required_levels : r.current_level + 1}, ${decision}, ${decidedBy},
+            NULL, ${comments}, ${env.now})`);
+      }
+      await sp.execute(sql`
+        UPDATE quality.approval_request SET status = ${status},
+          current_level = ${decision === 'approved' ? r.required_levels : r.current_level},
+          completed_at = ${env.now}, version = version + 1
+        WHERE id = ${r.id}`);
+      pending.push(
+        approvalRecord(r)
+          .transition(
+            decision === 'approved'
+              ? 'approve'
+              : decision === 'rejected'
+                ? 'reject'
+                : decision
+                  ? 'request_changes'
+                  : 'cancel',
+            'pending',
+            status,
+            env.now,
+            comments,
+          )
+          .event(
+            QUALITY_EVENTS.APPROVAL_COMPLETED,
+            env.now,
+            { ...completedData(r, status, comments), workflow_request_id: d.request_id },
+            r.site_id,
+          ),
+      );
+      if (decision === 'approved') await execute(inner, r);
+      else if ((r.payload as { target?: string }).target === 'ncr') {
+        await dispositionNotApproved(inner, String(r.payload.ncr_id), comments);
+      }
+    });
+  } catch (error) {
+    if (!(error instanceof DomainError) || decision !== 'approved') throw error;
+    toWorkflow(env, r, 'executed', {
+      status: 'failed',
+      reference: r.request_number,
+      details: error.message,
+    });
+    return;
+  }
+  for (const x of pending) env.sink(x);
+  if (decision === 'approved') {
+    toWorkflow(env, r, 'executed', { status: 'executed', reference: r.request_number });
+  }
+  if (d.outcome === 'returned') {
+    toWorkflow(env, r, 'withdrawn', {
+      reason: 'Changes requested; the quality decision went back to its owner',
+    });
+  }
 }
 
 /** Cancel pending requests of the subjects (a hold cancels the pending release, …). */
@@ -171,6 +319,7 @@ export async function cancelPendingApprovals(
           r.site_id,
         ),
     );
+    if (r.engine === 'workflow') toWorkflow(env, r, 'withdrawn', { reason });
   }
 }
 
@@ -216,6 +365,7 @@ export async function eligibility(
   if (r.status !== 'pending') {
     return no(`The request is ${r.status.replace('_', ' ')}`, 'INVALID_STATE_TRANSITION');
   }
+  if (r.engine === 'workflow') return no('Decided in Workflow & Approval', 'APPROVAL_IN_WORKFLOW');
   for (const permission of [P.APPROVAL_DECIDE, APPROVAL_PERMISSION[r.subject_type]]) {
     if (!principal.can(permission, r.site_id)) {
       return no(`Missing permission ${permission}`, 'PERMISSION_DENIED', permission);
@@ -449,6 +599,9 @@ export const AssignRequest = defineCommand({
     if (r.status !== 'pending') {
       throw conflict('INVALID_STATE_TRANSITION', `The request is ${r.status}`, { from: r.status });
     }
+    if (r.engine === 'workflow') {
+      throw conflict('APPROVAL_IN_WORKFLOW', 'The request is decided in Workflow & Approval');
+    }
     await guardedUpdate(
       ctx.tx,
       'approval_request',
@@ -479,6 +632,7 @@ export const approvalView = (r: ApprovalRow): ApprovalRequest => ({
   requested_at: iso(r.requested_at),
   completed_at: isoOrNull(r.completed_at),
   inspection_id: r.inspection_id,
+  engine: r.engine,
   version: r.version,
 });
 

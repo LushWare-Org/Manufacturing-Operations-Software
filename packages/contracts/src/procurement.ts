@@ -10,7 +10,7 @@
  * exact decimals: accepted as JSON numbers or strings, always returned as strings.
  */
 import { z } from 'zod';
-import { Decimal, IsoDate, IsoDateTime, Uuid } from './common';
+import { ApprovalEngine, Decimal, IsoDate, IsoDateTime, Uuid } from './common';
 
 const Code = z
   .string()
@@ -385,9 +385,12 @@ export const ProcurementPolicyBody = z.strictObject({
   posting_max_attempts: z.number().int().min(1).max(50),
   on_time_baseline: z.enum(['original_promised', 'latest_confirmed']),
   on_time_tolerance_days: z.number().int().min(0).max(60),
+  /** Where approvals are decided (J §13.1); kept when omitted. */
+  approval_engine: ApprovalEngine.optional(),
 });
 export type ProcurementPolicyBody = z.input<typeof ProcurementPolicyBody>;
-export type ProcurementPolicy = z.output<typeof ProcurementPolicyBody> & {
+export type ProcurementPolicy = Omit<z.output<typeof ProcurementPolicyBody>, 'approval_engine'> & {
+  approval_engine: ApprovalEngine;
   version: number;
   updated_at: string | null;
 };
@@ -1485,6 +1488,8 @@ export interface ProcurementApproval {
   completed_at: string | null;
   decisions: ProcurementApprovalDecision[];
   /** For the current user: may decide the next level (permission, SoD, authority, delegation). */
+  /** `workflow`: decided in Workflow & Approval (the decision commands here are refused). */
+  engine: ApprovalEngine;
   can_decide: boolean;
   blocked_reason: string | null;
   version: number;

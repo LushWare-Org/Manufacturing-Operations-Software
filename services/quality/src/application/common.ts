@@ -441,6 +441,7 @@ export const DEFAULT_POLICY_SETTINGS: PolicySettings = {
   instruction_max_attempts: 5,
   ncr_due_days: { critical: 7, major: 14, minor: 30, cosmetic: 60 },
   currency_code: 'USD',
+  approval_engine: 'module',
 };
 
 /** Stored settings merged over the defaults (new settings get their default value). */

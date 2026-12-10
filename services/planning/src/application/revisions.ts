@@ -16,6 +16,7 @@ import {
   type ScheduleRevision,
   type ScheduleRevisionDetail,
   type ScheduleRevisionStatus,
+  type WorkflowOutcomeData,
 } from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
 import { defineCommand, type CommandContext, type Queryable } from '@mom/service-kit';
@@ -51,7 +52,13 @@ import {
   withConflicts,
 } from './common';
 import { pinKey, type Pin } from './context';
-import { commandEnv, type Env } from './events';
+import { commandEnv, SYSTEM_USER, type Env } from './events';
+import {
+  outcomeReason,
+  reportExecution,
+  submitToWorkflow,
+  withdrawFromWorkflow,
+} from './workflow-approvals';
 import { executeRun, queueRun, type RunScope } from './runs';
 import {
   diffOps,
@@ -89,6 +96,7 @@ interface RevisionRow {
   approved_at: unknown;
   rejected_reason: string | null;
   published_at: unknown;
+  approval_engine: 'module' | 'workflow' | null;
   version: number;
   created_at: unknown;
   created_by: string | null;
@@ -133,7 +141,11 @@ async function revisionViews(db: Queryable, list: RevisionRow[]): Promise<Schedu
     approved_at: isoOrNull(r.approved_at),
     rejected_reason: r.rejected_reason,
     published_at: isoOrNull(r.published_at),
-    allowed_actions: revisionActions(r.status),
+    approval_engine: r.approval_engine,
+    // Decided in Workflow & Approval: no approve / reject here (J §13.1).
+    allowed_actions: revisionActions(r.status).filter(
+      (a) => r.approval_engine !== 'workflow' || (a !== 'approve' && a !== 'reject'),
+    ),
     version: r.version,
     created_at: iso(r.created_at),
     created_by: r.created_by,
@@ -545,6 +557,12 @@ export const RevisionActionCommand = defineCommand({
     authorize(ctx.principal, PERMISSION[action], r.site_id);
     checkVersion(ctx, r.version, `Revision ${r.revision_number}`);
     guard('schedule_revision', action, r.status, REVISION_FROM[action]);
+    if ((action === 'approve' || action === 'reject') && r.approval_engine === 'workflow') {
+      throw conflict(
+        'APPROVAL_IN_WORKFLOW',
+        `Revision ${r.revision_number} is decided in Workflow & Approval`,
+      );
+    }
     const env = commandEnv(ctx);
     const policy = await loadPolicy(ctx.tx);
     const s = await getSchedule(ctx.tx, r.schedule_id, true);
@@ -614,6 +632,7 @@ export const RevisionActionCommand = defineCommand({
       set.push(sql`submitted_by = ${ctx.principal.id}, submitted_at = ${ctx.now}`);
       if (to === 'approved')
         set.push(sql`approved_by = ${ctx.principal.id}, approved_at = ${ctx.now}`);
+      else set.push(sql`approval_engine = ${policy.approval_engine}`);
       await ctx.tx.execute(
         sql`UPDATE planning.schedule_version SET status = ${to}, submitted_by = ${ctx.principal.id}, submitted_at = ${ctx.now}, version = version + 1 WHERE id = ${v.id}`,
       );
@@ -658,6 +677,45 @@ export const RevisionActionCommand = defineCommand({
       WHERE id = ${id}`);
     if (to !== r.status)
       ctx.track(revisionRecord(r).transition(action, r.status, to, ctx.now, why));
+    if (action === 'submit' && to === 'pending_approval' && policy.approval_engine === 'workflow') {
+      const after = await getRevision(ctx.tx, id);
+      const n = await one<{ n: number }>(
+        ctx.tx,
+        sql`SELECT count(DISTINCT production_order_id)::int AS n FROM planning.schedule_revision_change
+            WHERE revision_id = ${id}`,
+      );
+      submitToWorkflow(env, {
+        subject: 'schedule_revision',
+        id,
+        number: r.revision_number,
+        site_id: r.site_id,
+        submitted_at: after.submitted_at,
+        title: `Schedule revision ${r.revision_number} (${r.revision_type.replace(/_/g, ' ')})`,
+        description: r.reason,
+        priority: r.revision_type === 'urgent_order' ? 'urgent' : 'normal',
+        context: {
+          revision_number: r.revision_number,
+          revision_type: r.revision_type,
+          scope: r.scope,
+          affected_orders: n?.n ?? 0,
+          initiated_kind: r.initiated_kind,
+        },
+      });
+    }
+    if (
+      action === 'cancel' &&
+      r.status === 'pending_approval' &&
+      r.approval_engine === 'workflow'
+    ) {
+      withdrawFromWorkflow(
+        env,
+        'schedule_revision',
+        id,
+        r.site_id,
+        r.submitted_at,
+        why ?? 'Revision cancelled',
+      );
+    }
     ctx.audit({
       resourceType: 'schedule_revision',
       resourceId: id,
@@ -668,3 +726,56 @@ export const RevisionActionCommand = defineCommand({
 });
 
 export type { RevisionRow };
+
+/**
+ * A Workflow & Approval outcome for a revision pending approval (J §13.1): approved → approved
+ * (and its proposed version) in the final approver's name; any other outcome → rejected with the
+ * reason, its exceptions open again. Stale or repeated outcomes change nothing.
+ */
+export async function applyRevisionOutcome(
+  env: Env,
+  d: WorkflowOutcomeData,
+  id: string,
+  at: number,
+) {
+  const r = await one<RevisionRow>(
+    env.tx,
+    sql`SELECT * FROM planning.schedule_revision WHERE id = ${id} FOR UPDATE`,
+  );
+  if (!r || r.status !== 'pending_approval' || r.approval_engine !== 'workflow') return;
+  if (!r.submitted_at || new Date(iso(r.submitted_at)).getTime() !== at) return;
+  const approved = d.outcome === 'approved';
+  const by = d.decided_by ?? SYSTEM_USER;
+  const why = outcomeReason(d);
+  const to: ScheduleRevisionStatus = approved ? 'approved' : 'rejected';
+  if (approved) {
+    await env.tx.execute(sql`
+      UPDATE planning.schedule_version SET status = 'approved', approved_by = ${by}, approved_at = ${env.now},
+        version = version + 1
+      WHERE id = ${r.proposed_version_id}`);
+  } else {
+    await env.tx.execute(sql`
+      UPDATE planning.schedule_version SET status = 'rejected', status_reason = ${why}, version = version + 1
+      WHERE id = ${r.proposed_version_id}`);
+    await reopenExceptions(env, r);
+  }
+  await env.tx.execute(sql`
+    UPDATE planning.schedule_revision SET status = ${to},
+      ${approved ? sql`approved_by = ${by}, approved_at = ${env.now}` : sql`rejected_reason = ${why}`},
+      version = version + 1, updated_at = ${env.now}, updated_by = ${by}
+    WHERE id = ${id}`);
+  env.sink(
+    revisionRecord(r).transition(approved ? 'approve' : 'reject', r.status, to, env.now, why),
+  );
+  if (approved) reportExecution(env, d, id, r.site_id, r.revision_number, null);
+  else if (d.outcome === 'returned') {
+    withdrawFromWorkflow(
+      env,
+      'schedule_revision',
+      id,
+      r.site_id,
+      r.submitted_at,
+      'Rejected for rework',
+    );
+  }
+}

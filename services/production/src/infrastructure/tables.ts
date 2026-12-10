@@ -317,6 +317,32 @@ export const recordTable = production.table('production_record', {
   reversesRecordId: uuid('reverses_record_id'),
 });
 
+/** Migration 0004: release approval (J §13.1, Saga 4). */
+export const productionPolicyTable = production.table('production_policy', {
+  tenantId: uuid('tenant_id').primaryKey(),
+  releaseRequiresApproval: boolean('release_requires_approval').notNull().default(false),
+  approvalEngine: varchar('approval_engine', { length: 20 }).notNull().default('module'),
+  version: integer('version').notNull(),
+  updatedAt: ts('updated_at').notNull(),
+  updatedBy: uuid('updated_by'),
+});
+export const releaseRequestTable = production.table('release_request', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  siteId: uuid('site_id').notNull(),
+  orderId: uuid('order_id').notNull(),
+  requestNumber: varchar('request_number', { length: 30 }).notNull(),
+  status: varchar('status', { length: 30 }).notNull(),
+  engine: varchar('engine', { length: 20 }).notNull(),
+  reason: text('reason'),
+  requestedBy: uuid('requested_by').notNull(),
+  requestedAt: ts('requested_at').notNull(),
+  decidedBy: uuid('decided_by'),
+  decidedAt: ts('decided_at'),
+  outcomeReason: text('outcome_reason'),
+  version: integer('version').notNull(),
+});
+
 export const PRODUCTION_TABLES = [
   siteRefTable,
   itemRefTable,
@@ -331,4 +357,6 @@ export const PRODUCTION_TABLES = [
   materialTable,
   workOrderTable,
   recordTable,
+  productionPolicyTable,
+  releaseRequestTable,
 ];

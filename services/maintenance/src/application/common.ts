@@ -398,6 +398,7 @@ export interface PolicyRow {
   response_target_minutes: Record<string, number>;
   pm_horizon_days: number;
   default_breakdown_type_id: string | null;
+  approval_engine: 'module' | 'workflow';
   version: number;
   updated_at: unknown;
 }
@@ -413,6 +414,7 @@ export const DEFAULT_POLICY: PolicyRow = {
   response_target_minutes: DEFAULT_RESPONSE_TARGETS,
   pm_horizon_days: 30,
   default_breakdown_type_id: null,
+  approval_engine: 'module',
   version: 0,
   updated_at: null,
 };
@@ -438,6 +440,7 @@ export const policyView = (p: PolicyRow): MaintenancePolicy => ({
   response_target_minutes: p.response_target_minutes,
   pm_horizon_days: p.pm_horizon_days,
   default_breakdown_type_id: p.default_breakdown_type_id,
+  approval_engine: p.approval_engine,
   version: p.version,
   updated_at: isoOrNull(p.updated_at),
 });

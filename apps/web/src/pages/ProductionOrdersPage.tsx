@@ -22,6 +22,7 @@ import { useAccess } from '../api/access';
 import { useCreateProductionOrder, useProductionOrders } from '../api/production';
 import { useSession } from '../api/session';
 import { ItemPicker, PlantPicker } from '../components/Pickers';
+import { ProductionPolicyModal } from '../components/ProductionPolicyModal';
 import { QueryState } from '../components/QueryState';
 import { StatusBadge } from '../components/StatusBadge';
 import { fieldErrors, notifySuccess } from '../lib/forms';
@@ -160,6 +161,7 @@ export function ProductionOrdersPage() {
   const [statuses, setStatuses] = useState<string[]>(OPEN_STATUSES);
   const [delayed, setDelayed] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [settings, setSettings] = useState(false);
   const orders = useProductionOrders({ siteId: session.siteId || null, statuses, q, delayed });
   const rows = orders.data?.items ?? [];
 
@@ -172,10 +174,18 @@ export function ProductionOrdersPage() {
             What to make, how many, and where it stands.
           </Text>
         </div>
-        {access.canAny('production.order.create') && (
-          <Button onClick={() => setCreating(true)}>New order</Button>
-        )}
+        <Group gap="xs">
+          {access.canAny('production.config.manage') && (
+            <Button variant="default" onClick={() => setSettings(true)}>
+              Release approval
+            </Button>
+          )}
+          {access.canAny('production.order.create') && (
+            <Button onClick={() => setCreating(true)}>New order</Button>
+          )}
+        </Group>
       </Group>
+      {settings && <ProductionPolicyModal onClose={() => setSettings(false)} />}
       <Group grow preventGrowOverflow={false} wrap="wrap" align="flex-end">
         <TextInput
           placeholder="Search order number"

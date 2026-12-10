@@ -38,6 +38,12 @@ import {
   PLANNING_ROLE_GRANTS,
   PLANNING_ROLES,
 } from '../migrations/0010-planning-permissions';
+import {
+  WORKFLOW_ROLE_BASE,
+  WORKFLOW_ROLE_GRANTS,
+  WORKFLOW_ROLES,
+} from '../migrations/0011-workflow-permissions';
+import { PRODUCTION_CONFIG_ROLE_GRANTS } from '../migrations/0012-production-config-permission';
 
 export const OWNER_ROLE = 'owner';
 
@@ -85,7 +91,7 @@ const ADMIN = [
   'product_definition.audit.read',
 ];
 
-/** Module B–I grants (migrations 0003–0010 give existing organizations the same). */
+/** Module B–J grants (migrations 0003–0012 give existing organizations the same). */
 const withProduction = (code: string, permissions: readonly string[]): string[] => [
   ...permissions,
   ...(PRODUCTION_ROLE_GRANTS[code] ?? []),
@@ -96,6 +102,8 @@ const withProduction = (code: string, permissions: readonly string[]): string[] 
   ...(QUALITY_ROLE_GRANTS[code] ?? []),
   ...(PROCUREMENT_ROLE_GRANTS[code] ?? []),
   ...(PLANNING_ROLE_GRANTS[code] ?? []),
+  ...(WORKFLOW_ROLE_GRANTS[code] ?? []),
+  ...(PRODUCTION_CONFIG_ROLE_GRANTS[code] ?? []),
 ];
 
 const BASE_ROLES: readonly SystemRoleDefinition[] = [
@@ -212,6 +220,14 @@ const BASE_ROLES: readonly SystemRoleDefinition[] = [
     description: r.description,
     allPermissions: false,
     permissions: PLANNING_ROLE_BASE,
+  })),
+  // Module J (migration 0011 creates it in existing organizations).
+  ...WORKFLOW_ROLES.map((r) => ({
+    code: r.code,
+    name: r.name,
+    description: r.description,
+    allPermissions: false,
+    permissions: WORKFLOW_ROLE_BASE,
   })),
 ];
 

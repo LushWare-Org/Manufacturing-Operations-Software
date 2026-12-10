@@ -397,6 +397,35 @@ export class MemberRepository {
     };
   }
 
+  /**
+   * Record the member's access snapshot event (after its assignments were written). Removed
+   * members publish an empty assignment list.
+   */
+  async publishAccess(member: Member, now: Date): Promise<void> {
+    const [profile] = await this.db
+      .select({ email: profileTable.email, fullName: profileTable.fullName })
+      .from(profileTable)
+      .where(eq(profileTable.id, member.userId))
+      .limit(1);
+    const roles =
+      member.status === 'removed'
+        ? []
+        : ((await this.assignments([member.id])).get(member.id) ?? []);
+    member.accessChanged(
+      {
+        email: profile?.email ?? null,
+        fullName: profile?.fullName || null,
+        assignments: roles.map((r) => ({
+          role_id: r.role_id,
+          role_code: r.role_code,
+          role_name: r.role_name,
+          site_id: r.site_id,
+        })),
+      },
+      now,
+    );
+  }
+
   /** Active members holding the Owner role organization-wide. */
   async activeOwnerIds(): Promise<string[]> {
     const rows = await this.db

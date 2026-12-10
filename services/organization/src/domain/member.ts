@@ -137,6 +137,34 @@ export class Member extends AggregateRoot {
     });
   }
 
+  /**
+   * Full access snapshot (user, name, status, every role assignment with its code and plant),
+   * recorded after any change of membership or roles. Workflow resolves approvers from it
+   * (docs/DEV_SECTIONS/J-workflow-approval-management.md §1.3).
+   */
+  accessChanged(
+    snapshot: {
+      email: string | null;
+      fullName: string | null;
+      assignments: {
+        role_id: string;
+        role_code: string;
+        role_name: string;
+        site_id: string | null;
+      }[];
+    },
+    now: Date,
+  ): void {
+    this.recordEvent('access_changed', now, {
+      member_id: this.id,
+      user_id: this.userId,
+      email: snapshot.email,
+      full_name: snapshot.fullName,
+      status: this.status,
+      assignments: snapshot.assignments,
+    });
+  }
+
   get allowedActions(): MemberAction[] {
     return MEMBER_LIFECYCLE.allowedActions(this.status).filter(
       (a): a is MemberAction => a !== 'rejoin',

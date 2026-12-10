@@ -20,8 +20,11 @@ import {
   migrateFresh,
   ownerQuery,
   serviceTestDbUrls,
+  stateEvent,
   type HttpClient,
 } from '@mom/service-kit/testing';
+import { randomUUID } from 'node:crypto';
+import { workflowNotificationHandler } from '../src/consumers';
 import { createOrganizationApp } from '../src/app';
 import { InMemoryStorage } from '../src/infrastructure/storage';
 import { ORGANIZATION_TABLES } from '../src/infrastructure/tables';
@@ -590,5 +593,54 @@ describe('schema', () => {
       p.idempotencyRecord,
     ];
     expect(await verifySchema(URLS.owner, tables)).toEqual([]);
+  });
+});
+
+describe('workflow integration', () => {
+  it('publishes a member access feed with the role assignments', async () => {
+    const memberId = await join('carol', 'supervisor');
+    const events = await ownerQuery<{ type: string; data: any }>(
+      URLS.owner,
+      `SELECT type, data FROM platform.outbox_event WHERE aggregate_id = $1 ORDER BY seq`,
+      [memberId],
+    );
+    const feed = events.filter((e) => e.type === 'mom.organization.member.access_changed.v1');
+    expect(feed.length).toBeGreaterThanOrEqual(1);
+    expect(feed.at(-1)!.data).toMatchObject({
+      member_id: memberId,
+      user_id: nameUuid('carol'),
+      status: 'active',
+      assignments: [expect.objectContaining({ role_code: 'supervisor', site_id: null })],
+    });
+  });
+
+  it('delivers workflow notification requests to members only', async () => {
+    const notify = (tenant: string, recipient: string) =>
+      db.tenantTx(tenant, (tx) =>
+        workflowNotificationHandler(
+          stateEvent('mom.workflow.notification.requested.v1', tenant, randomUUID(), {
+            notification_id: randomUUID(),
+            recipient_user_id: recipient,
+            notification_type: 'workflow.task.assigned',
+            title: 'REQ-2026-00001 needs your approval',
+            body: 'Bearings',
+            resource_type: 'workflow_approval_task',
+            resource_id: randomUUID(),
+          }),
+          tx,
+        ),
+      );
+    await notify(orgA, nameUuid('alice'));
+    await notify(orgA, nameUuid('mallory')); // not a member: ignored
+    const bell = await client.get('/api/v1/me/notifications', as('alice', null));
+    expect(
+      bell.body.items.map((n: { notification_type: string }) => n.notification_type),
+    ).toContain('workflow.task.assigned');
+    const stray = await ownerQuery<{ n: string }>(
+      URLS.owner,
+      `SELECT count(*)::text AS n FROM organization.notification WHERE recipient_user_id = $1`,
+      [nameUuid('mallory')],
+    );
+    expect(stray[0]!.n).toBe('0');
   });
 });

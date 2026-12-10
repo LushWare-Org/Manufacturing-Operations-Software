@@ -20,7 +20,8 @@ FROM unnest(ARRAY[
   'mom_maintenance', 'mom_maintenance_test',
   'mom_quality', 'mom_quality_test',
   'mom_procurement', 'mom_procurement_test',
-  'mom_planning', 'mom_planning_test'
+  'mom_planning', 'mom_planning_test',
+  'mom_workflow', 'mom_workflow_test'
 ]) AS db
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = db)
 \gexec
@@ -29,7 +30,7 @@ DO $$
 DECLARE
   svc text;
 BEGIN
-  FOREACH svc IN ARRAY ARRAY['organization', 'product_definition', 'resources', 'production', 'workforce', 'inventory', 'maintenance', 'quality', 'procurement', 'planning'] LOOP
+  FOREACH svc IN ARRAY ARRAY['organization', 'product_definition', 'resources', 'production', 'workforce', 'inventory', 'maintenance', 'quality', 'procurement', 'planning', 'workflow'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = svc || '_app') THEN
       EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', svc || '_app', svc || '_app');
     ELSE

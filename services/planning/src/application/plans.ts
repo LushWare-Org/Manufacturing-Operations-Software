@@ -27,6 +27,7 @@ import {
   type ProductionPlanDetail,
   type ProductionPlanStatus,
   type ProductionPlanVersion,
+  type WorkflowOutcomeData,
 } from '@mom/contracts';
 import { uuid7 } from '@mom/kernel';
 import { defineCommand, type CommandContext, type Queryable } from '@mom/service-kit';
@@ -77,7 +78,13 @@ import {
   withConflicts,
   type OrderRow,
 } from './common';
-import { commandEnv, type Env } from './events';
+import { commandEnv, SYSTEM_USER, type Env } from './events';
+import {
+  outcomeReason,
+  reportExecution,
+  submitToWorkflow,
+  withdrawFromWorkflow,
+} from './workflow-approvals';
 import { latestEvaluation } from './evaluation';
 
 export interface PlanRow {
@@ -105,6 +112,7 @@ export interface PlanRow {
   approved_at: unknown;
   released_at: unknown;
   status_reason: string | null;
+  approval_engine: 'module' | 'workflow' | null;
   version: number;
   created_at: unknown;
   created_by: string | null;
@@ -187,7 +195,11 @@ async function planViews(db: Queryable, list: PlanRow[]): Promise<ProductionPlan
     approved_at: isoOrNull(p.approved_at),
     released_at: isoOrNull(p.released_at),
     status_reason: p.status_reason,
-    allowed_actions: planActions(p.status, p.is_scenario),
+    approval_engine: p.approval_engine,
+    // Decided in Workflow & Approval: no approve / return here (J §13.1).
+    allowed_actions: planActions(p.status, p.is_scenario).filter(
+      (a) => p.approval_engine !== 'workflow' || (a !== 'approve' && a !== 'return'),
+    ),
     version: p.version,
     created_at: iso(p.created_at),
     created_by: p.created_by,
@@ -699,6 +711,12 @@ export const PlanActionCommand = defineCommand({
       );
     }
     guard('production_plan', action, p.status, PLAN_FROM[action]);
+    if ((action === 'approve' || action === 'return') && p.approval_engine === 'workflow') {
+      throw conflict(
+        'APPROVAL_IN_WORKFLOW',
+        `Plan ${p.plan_number} is decided in Workflow & Approval`,
+      );
+    }
     const why = PLAN_REASON.includes(action) ? reasonRequired(reason) : reason?.trim() || null;
     const policy = await loadPolicy(ctx.tx);
     let to = PLAN_TARGET[action];
@@ -733,6 +751,8 @@ export const PlanActionCommand = defineCommand({
       if (!policy.require_plan_approval) {
         to = 'approved';
         set.push(sql`approved_by = ${ctx.principal.id}, approved_at = ${ctx.now}`);
+      } else {
+        set.push(sql`approval_engine = ${policy.approval_engine}`);
       }
     }
     if (action === 'approve') {
@@ -766,6 +786,43 @@ export const PlanActionCommand = defineCommand({
     rec.event(name ?? 'status_changed', ctx.now, data, p.site_id);
     if (name && to !== PLAN_TARGET[action]) rec.event('approved', ctx.now, data, p.site_id);
     ctx.track(rec);
+    const env = commandEnv(ctx);
+    if (action === 'submit' && to === 'submitted' && after.approval_engine === 'workflow') {
+      submitToWorkflow(env, {
+        subject: 'production_plan',
+        id,
+        number: after.plan_number,
+        site_id: after.site_id,
+        submitted_at: after.submitted_at,
+        title: `Plan ${after.plan_number}: ${after.name}`,
+        description: after.description,
+        priority:
+          after.priority_level === 'critical'
+            ? 'urgent'
+            : after.priority_level === 'high'
+              ? 'high'
+              : 'normal',
+        context: {
+          plan_number: after.plan_number,
+          horizon_type: after.horizon_type,
+          period_start: day(after.period_start),
+          period_end: day(after.period_end),
+          affected_orders: lines.length,
+          revision_no: after.revision_no,
+          priority_level: after.priority_level,
+        },
+      });
+    }
+    if (p.status === 'submitted' && action === 'cancel' && p.approval_engine === 'workflow') {
+      withdrawFromWorkflow(
+        env,
+        'production_plan',
+        id,
+        p.site_id,
+        p.submitted_at,
+        why ?? 'Plan cancelled',
+      );
+    }
     ctx.audit({
       resourceType: 'production_plan',
       resourceId: id,
@@ -1064,6 +1121,55 @@ export async function progressPlans(env: Env, orderId: string) {
           planData(after, { from: p.status, to, reason: 'Production progress' }),
           p.site_id,
         ),
+    );
+  }
+}
+
+/**
+ * A Workflow & Approval outcome for a submitted plan (J §13.1): approved → approved in the final
+ * approver's name; any other outcome → back to draft with the reason. Only the submission the
+ * key names is affected; repeated or stale outcomes change nothing.
+ */
+export async function applyPlanOutcome(env: Env, d: WorkflowOutcomeData, id: string, at: number) {
+  const p = await one<PlanRow>(
+    env.tx,
+    sql`SELECT * FROM planning.production_plan WHERE id = ${id} FOR UPDATE`,
+  );
+  if (!p || p.status !== 'submitted' || p.approval_engine !== 'workflow') return;
+  if (!p.submitted_at || new Date(iso(p.submitted_at)).getTime() !== at) return;
+  const approved = d.outcome === 'approved';
+  const by = d.decided_by ?? SYSTEM_USER;
+  const why = outcomeReason(d);
+  const to: ProductionPlanStatus = approved ? 'approved' : 'draft';
+  await env.tx.execute(sql`
+    UPDATE planning.production_plan SET status = ${to}, status_reason = ${approved ? null : why},
+      approved_by = ${approved ? by : null}, approved_at = ${approved ? env.now : null},
+      version = version + 1, updated_at = ${env.now}, updated_by = ${by}
+    WHERE id = ${id}`);
+  const after = await getPlan(env.tx, id);
+  const rec = planRecord(after).transition(
+    approved ? 'approve' : 'return',
+    p.status,
+    to,
+    env.now,
+    why,
+  );
+  rec.event(
+    approved ? 'approved' : 'status_changed',
+    env.now,
+    planData(after, { from: p.status, to, reason: why, workflow_request_id: d.request_id }),
+    p.site_id,
+  );
+  env.sink(rec);
+  if (approved) reportExecution(env, d, id, p.site_id, p.plan_number, null);
+  else if (d.outcome === 'returned') {
+    withdrawFromWorkflow(
+      env,
+      'production_plan',
+      id,
+      p.site_id,
+      p.submitted_at,
+      'Returned to draft for changes',
     );
   }
 }

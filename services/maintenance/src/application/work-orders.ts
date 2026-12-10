@@ -199,7 +199,13 @@ export async function workOrderDetail(
     components: await componentViews(db, id),
     assignments: await workOrderAssignments(db, id),
     open_downtime: (openDowntime?.n ?? 0) > 0,
-    actions: workOrderActions(w).filter((a) => principal.can(ACTION_PERMISSION[a], w.site_id)),
+    approval_engine: w.approval_engine,
+    actions: workOrderActions(w).filter(
+      (a) =>
+        principal.can(ACTION_PERMISSION[a], w.site_id) &&
+        // Decided in Workflow & Approval (J §13.1).
+        !(w.approval_engine === 'workflow' && (a === 'approve' || a === 'reject')),
+    ),
   };
 }
 

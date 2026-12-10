@@ -2,9 +2,21 @@
  * Shop-floor endpoints: work orders (queue, split, assign, lifecycle), production
  * records (output, rework resolution, reversal), WIP and the production dashboard.
  * Gateway routes: /api/v1/work-orders, /api/v1/production-records, /api/v1/wip,
- * /api/v1/production/dashboard.
+ * /api/v1/production/dashboard, /api/v1/production/policy (release approval, J §13.1).
  */
-import { Body, Controller, Get, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -47,6 +59,7 @@ import {
 } from '@mom/service-kit';
 import { PERMISSIONS, recordViews, workOrderViews } from '../application/common';
 import { dashboard, wip } from '../application/queries';
+import { loadPolicy, policyView, PutProductionPolicy } from '../application/release-approval';
 import {
   ChangeWorkOrderStatus,
   CreateWorkOrder,
@@ -253,6 +266,23 @@ export class ExecutionController {
     return this.read(principal, PERMISSIONS.ORDER_READ, (tx) =>
       wip(tx, query.group_by, { siteId: query.site_id, orderId: query.order_id }),
     );
+  }
+
+  @Get('production/policy')
+  async policy(@CurrentPrincipal() principal: Principal) {
+    return this.read(principal, PERMISSIONS.ORDER_READ, async (tx) =>
+      policyView(await loadPolicy(tx)),
+    );
+  }
+
+  @Put('production/policy')
+  async putPolicy(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: unknown,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return runCommand(this.bus, PutProductionPolicy, body, principal, request, reply);
   }
 
   @Get('production/dashboard')

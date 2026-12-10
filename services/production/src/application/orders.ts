@@ -15,7 +15,7 @@ import {
   type OrderAction,
 } from '@mom/contracts';
 import { InvalidStateTransition, NotFound, ValidationFailed, type Violation } from '@mom/kernel';
-import { defineCommand, type CommandContext } from '@mom/service-kit';
+import { defineCommand, type CommandContext, type Queryable } from '@mom/service-kit';
 import { Execution } from '../domain/execution';
 import {
   EXECUTING,
@@ -34,6 +34,11 @@ import {
   type RoutingRef,
 } from '../infrastructure/repositories';
 import { PERMISSIONS, authorize, loadExecution, orderView, saveExecution } from './common';
+import {
+  cancelAwaitingRelease,
+  loadPolicy as loadReleasePolicy,
+  requestRelease,
+} from './release-approval';
 import { buildSnapshot, definitionProblems } from './snapshot';
 
 const ORDER_ACTION_PERMISSION: Record<OrderAction, string> = {
@@ -68,10 +73,10 @@ export function requireExecuting(order: ProductionOrder): void {
   }
 }
 
-export async function nextNumber(ctx: CommandContext, prefix: 'MO' | 'WO'): Promise<string> {
+export async function nextNumber(ctx: CommandContext, prefix: 'MO' | 'WO' | 'RR'): Promise<string> {
   const year = ctx.now.getUTCFullYear();
   const n = await new NumberSequenceRepository(ctx.tx).next(ctx.tenantId, `${prefix}-${year}`);
-  return `${prefix}-${year}-${String(n).padStart(prefix === 'MO' ? 5 : 6, '0')}`;
+  return `${prefix}-${year}-${String(n).padStart(prefix === 'WO' ? 6 : 5, '0')}`;
 }
 
 const choice = (ref: BomRef | RoutingRef | null): DefinitionChoice | null =>
@@ -84,7 +89,7 @@ const choice = (ref: BomRef | RoutingRef | null): DefinitionChoice | null =>
     : null;
 
 /** An explicitly chosen revision must be for this item and plant and approved/active. */
-async function chosen(
+export async function chosen(
   refs: ReferenceRepository,
   kind: 'bom' | 'routing',
   id: string,
@@ -259,8 +264,24 @@ export function allocationProblems(exec: Execution): Violation[] {
 }
 
 async function release(ctx: CommandContext, exec: Execution, reason: string | null) {
+  await releaseOrder(ctx.tx, exec, ctx.now, ctx.principal.id, reason);
+}
+
+/**
+ * Every release check, then (unless `checkOnly`) the release itself: the order, its pending work
+ * orders. Used by the release command, by a release approval in Production and by a Workflow &
+ * Approval outcome (J §13.1), which re-check because time passed since the request.
+ */
+export async function releaseOrder(
+  tx: Queryable,
+  exec: Execution,
+  now: Date,
+  actorId: string,
+  reason: string | null,
+  options: { checkOnly?: boolean } = {},
+) {
   const { order } = exec;
-  const refs = new ReferenceRepository(ctx.tx);
+  const refs = new ReferenceRepository(tx);
   const problems: Violation[] = [];
   const item = await refs.item(order.itemId);
   if (item?.status !== 'active') {
@@ -305,8 +326,9 @@ async function release(ctx: CommandContext, exec: Execution, reason: string | nu
   problems.push(...allocationProblems(exec));
   if (problems.length > 0)
     fail(problems[0]!.code, `Cannot release: ${problems[0]!.message}`, problems);
-  const materials = await new SnapshotRepository(ctx.tx).materials(order.id);
-  order.apply('release', ctx.now, ctx.principal.id, reason, {
+  if (options.checkOnly) return;
+  const materials = await new SnapshotRepository(tx).materials(order.id);
+  order.apply('release', now, actorId, reason, {
     // Inventory reserves from this (it can also GET /production-orders/{id}/materials).
     released_quantity: order.plannedQuantity.toFixed(),
     materials: materials.map((m) => ({
@@ -317,9 +339,8 @@ async function release(ctx: CommandContext, exec: Execution, reason: string | nu
       is_optional: m.isOptional,
     })),
   });
-  for (const wo of exec.workOrders)
-    if (wo.status === 'pending') wo.apply('release', ctx.now, ctx.principal.id);
-  exec.recalculate(ctx.now);
+  for (const wo of exec.workOrders) if (wo.status === 'pending') wo.apply('release', now, actorId);
+  exec.recalculate(now);
 }
 
 async function unrelease(ctx: CommandContext, exec: Execution, reason: string | null) {
@@ -401,10 +422,17 @@ export const ChangeOrderStatus = defineCommand({
         checkTransition(order, 'plan');
         await plan(ctx, exec, reason);
         break;
-      case 'release':
+      case 'release': {
         checkTransition(order, 'release');
+        const policy = await loadReleasePolicy(ctx.tx);
+        if (policy.release_requires_approval) {
+          // Saga 4: store the release as a pending request; the order stays planned (J §13.1).
+          await requestRelease(ctx, exec, reason, policy);
+          return orderView(order, ctx.now);
+        }
         await release(ctx, exec, reason);
         break;
+      }
       case 'unrelease':
         checkTransition(order, 'unrelease');
         await unrelease(ctx, exec, reason);
@@ -420,6 +448,9 @@ export const ChangeOrderStatus = defineCommand({
         order.apply(cmd.action, ctx.now, ctx.principal.id, reason);
     }
     await saveExecution(ctx, exec);
+    if (order.status !== 'planned') {
+      await cancelAwaitingRelease(ctx, order.id, `Order ${order.status}`);
+    }
     return orderView(order, ctx.now);
   },
 });

@@ -107,6 +107,18 @@ services:
       organization-migrate: { condition: service_completed_successfully }
       redpanda: { condition: service_healthy }
 
+  # Delivers member access changes to the services that need them and workflow
+  # notification requests to the inbox.
+  organization-consumers:
+    image: mom/organization:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *org-env
+    depends_on:
+      organization-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
   product-definition-migrate:
     build: { context: ., args: { SERVICE: product-definition } }
     image: mom/product-definition:local
@@ -569,6 +581,60 @@ services:
     depends_on:
       planning-migrate: { condition: service_completed_successfully }
 
+  workflow-migrate:
+    build: { context: ., args: { SERVICE: workflow } }
+    image: mom/workflow:local
+    profiles: ['apps']
+    command: ['node', 'dist/migrate.js']
+    environment: &wf-env
+      <<: *service-env
+      MOM_DATABASE_URL: postgres://workflow_app:workflow_app@postgres:5432/mom_workflow
+      MOM_DATABASE_SYSTEM_URL: postgres://workflow_system:workflow_system@postgres:5432/mom_workflow
+      MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_workflow
+      MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
+      MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      MOM_ACCESS_MODE: remote
+      MOM_ACCESS_URL: http://organization-api:8000
+    depends_on: { postgres: { condition: service_healthy } }
+
+  workflow-api:
+    image: mom/workflow:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    environment: *wf-env
+    depends_on:
+      workflow-migrate: { condition: service_completed_successfully }
+
+  workflow-relay:
+    image: mom/workflow:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/relay.js']
+    environment: *wf-env
+    depends_on:
+      workflow-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  workflow-consumers:
+    image: mom/workflow:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/consumers.js']
+    environment: *wf-env
+    depends_on:
+      workflow-migrate: { condition: service_completed_successfully }
+      redpanda: { condition: service_healthy }
+
+  # Due dates, reminders, escalation levels, SLA timers, waits and change execution reconciliation.
+  workflow-jobs:
+    image: mom/workflow:local
+    pull_policy: never # built by the *-migrate service
+    profiles: ['apps']
+    command: ['node', 'dist/maintain.js']
+    environment: *wf-env
+    depends_on:
+      workflow-migrate: { condition: service_completed_successfully }
+
   gateway:
     image: kong:3.8
     profiles: ['apps']
@@ -593,6 +659,7 @@ services:
         quality-api,
         procurement-api,
         planning-api,
+        workflow-api,
       ]
 
   web:

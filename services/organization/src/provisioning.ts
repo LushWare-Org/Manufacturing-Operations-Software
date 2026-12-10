@@ -173,6 +173,7 @@ async function addOwner(tx: Tx, tenantId: string, ownerRole: Role, owner: OwnerI
   });
   await members.save(member);
   await members.addAssignments(member.id, [{ roleId: ownerRole.id, siteId: null }], now, null);
+  await members.publishAccess(member, now);
   return member;
 }
 
@@ -200,6 +201,7 @@ export async function grantOwner(
       await members.save(member);
       await members.removeAssignments(member.id, [{ roleId: ownerRole.id, siteId: null }]);
       await members.addAssignments(member.id, [{ roleId: ownerRole.id, siteId: null }], now, null);
+      await members.publishAccess(member, now);
     }
     await publish(tx, options, tenant.id, [member], now, {
       commandType: 'organization.GrantOwner.v1',

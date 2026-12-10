@@ -14,6 +14,7 @@ import {
   Table,
   Tabs,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from '@mantine/core';
@@ -23,6 +24,7 @@ import type {
   OrderOperation,
   ProductionOrder,
   ProductionRecord,
+  ReleaseRequest,
   WorkOrder,
 } from '@mom/contracts';
 import { describeError } from '../api/client';
@@ -39,10 +41,14 @@ import {
   useOrderWip,
   useOrderWorkOrders,
   useProductionOrder,
+  useReleaseRequest,
+  useReleaseRequestAction,
   useUpdateProductionOrder,
   useFollowPlanning,
   useUpdateWorkOrder,
 } from '../api/production';
+import { useMembers } from '../api/platform';
+import { InWorkflowNote } from '../components/InWorkflowNote';
 import { LifecycleActions } from '../components/LifecycleActions';
 import { WorkstationPicker } from '../components/Pickers';
 import { HistoryTable } from '../components/HistoryTable';
@@ -748,6 +754,148 @@ function HistoryTab({ order }: { order: ProductionOrder }) {
   );
 }
 
+const RELEASE_COLORS: Record<ReleaseRequest['status'], string> = {
+  awaiting_approval: 'yellow',
+  released: 'teal',
+  rejected: 'red',
+  cancelled: 'gray',
+  failed: 'red',
+};
+
+/**
+ * The order's release request when releasing needs an approval (J §13.1): who asked, where it
+ * is decided, and approve / reject / cancel for a Production approver.
+ */
+function ReleaseRequestPanel({ order }: { order: ProductionOrder }) {
+  const request = useReleaseRequest(order.id);
+  const members = useMembers();
+  const act = useReleaseRequestAction();
+  const access = useAccess();
+  const [deciding, setDeciding] = useState<'approve' | 'reject' | 'cancel' | null>(null);
+  const [comments, setComments] = useState('');
+  const r = request.data?.release_request;
+  // Closed requests matter only while the order is still waiting to be released.
+  if (!r || (r.status !== 'awaiting_approval' && order.status !== 'planned')) return null;
+  const who = (id: string | null) => {
+    if (!id) return '–';
+    const m = members.data?.find((x) => x.user_id === id);
+    return m ? m.full_name || m.email : id.slice(0, 8);
+  };
+  const awaiting = r.status === 'awaiting_approval';
+  const canCancel = awaiting && access.can('production.order.release', order.site_id);
+  const go = async () => {
+    if (!deciding) return;
+    try {
+      await act.mutateAsync({ request: r, action: deciding, comments });
+      notifySuccess(
+        `${r.request_number}: ${deciding === 'approve' ? 'released' : deciding === 'reject' ? 'rejected' : 'cancelled'}`,
+      );
+      setDeciding(null);
+      setComments('');
+    } catch (error) {
+      notifyError(describeError(error));
+    }
+  };
+  return (
+    <Card withBorder>
+      <Stack gap="xs">
+        <Group justify="space-between">
+          <Group gap="xs">
+            <Text fw={600}>Release approval {r.request_number}</Text>
+            <Badge color={RELEASE_COLORS[r.status]}>{r.status.replace('_', ' ')}</Badge>
+            <Badge variant="light" color={r.engine === 'workflow' ? 'indigo' : 'gray'}>
+              {r.engine === 'workflow' ? 'Workflow & Approval' : 'Production'}
+            </Badge>
+          </Group>
+          {awaiting && (
+            <Group gap="xs">
+              {r.engine === 'module' && r.can_decide && (
+                <>
+                  <Button size="xs" color="teal" onClick={() => setDeciding('approve')}>
+                    Approve and release
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="red"
+                    onClick={() => setDeciding('reject')}
+                  >
+                    Reject
+                  </Button>
+                </>
+              )}
+              {canCancel && (
+                <Button size="xs" variant="default" onClick={() => setDeciding('cancel')}>
+                  Withdraw
+                </Button>
+              )}
+            </Group>
+          )}
+        </Group>
+        <Text size="sm" c="dimmed">
+          Requested by {who(r.requested_by)} on {formatDateTime(r.requested_at)}
+          {r.reason ? ` · ${r.reason}` : ''}
+          {r.decided_at
+            ? ` · decided by ${who(r.decided_by)} on ${formatDateTime(r.decided_at)}`
+            : ''}
+        </Text>
+        {awaiting && r.engine === 'workflow' && <InWorkflowNote />}
+        {awaiting && r.engine === 'module' && !r.can_decide && r.blocked_reason && (
+          <Text size="xs" c="dimmed">
+            You cannot decide: {r.blocked_reason}
+          </Text>
+        )}
+        {r.outcome_reason && !awaiting && (
+          <Alert color={r.status === 'released' ? 'teal' : 'red'} p="xs">
+            {r.outcome_reason}
+          </Alert>
+        )}
+      </Stack>
+      <Modal
+        opened={deciding !== null}
+        onClose={() => setDeciding(null)}
+        title={
+          deciding === 'approve'
+            ? `Approve and release ${order.order_number}`
+            : deciding === 'reject'
+              ? `Reject the release of ${order.order_number}`
+              : `Withdraw ${r.request_number}`
+        }
+        centered
+      >
+        <Stack>
+          {deciding === 'approve' && (
+            <Text size="sm">
+              The order is checked again and released to the shop floor in your name.
+            </Text>
+          )}
+          <Textarea
+            label={deciding === 'reject' ? 'Reason' : 'Comments'}
+            required={deciding === 'reject'}
+            value={comments}
+            onChange={(e) => setComments(e.currentTarget.value)}
+            autosize
+            minRows={2}
+          />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setDeciding(null)}>
+              Back
+            </Button>
+            <Button
+              color={deciding === 'approve' ? 'teal' : deciding === 'reject' ? 'red' : undefined}
+              loading={act.isPending}
+              disabled={deciding === 'reject' && !comments.trim()}
+              onClick={() => void go()}
+            >
+              {deciding === 'approve' ? 'Release' : deciding === 'reject' ? 'Reject' : 'Withdraw'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Card>
+  );
+}
+
 export function ProductionOrderDetailPage() {
   const { orderId } = useParams({ from: '/app/production-orders/$orderId' });
   const access = useAccess();
@@ -881,6 +1029,7 @@ export function ProductionOrderDetailPage() {
               </Stack>
             </Card>
           )}
+          <ReleaseRequestPanel order={o} />
           {o.status === 'draft' && (
             <Alert color="blue">
               Confirm the order to freeze its BOM and routing and create its operations and material

@@ -109,6 +109,14 @@ services:
         paths: ['/api/v1/planning']
         strip_path: false
 
+  - name: workflow
+    url: http://workflow-api:8000
+    routes:
+      - name: workflow-api
+        # Workflow & Approval Management: definitions, approvals, change requests, exceptions, escalations.
+        paths: ['/api/v1/workflow']
+        strip_path: false
+
 plugins:
   - name: correlation-id
     config: { header_name: X-Request-Id, generator: uuid, echo_downstream: true }

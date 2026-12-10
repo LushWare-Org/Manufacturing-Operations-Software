@@ -16,3 +16,4 @@ export * from './maintenance';
 export * from './quality';
 export * from './procurement';
 export * from './planning';
+export * from './workflow';

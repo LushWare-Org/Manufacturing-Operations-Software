@@ -615,6 +615,8 @@ export const ORGANIZATION_EVENTS = {
   SITE_STATUS_CHANGED: 'mom.organization.site.status_changed.v1',
   SITE_STATE: 'mom.organization.site.state.v1',
   DEPARTMENT_STATE: 'mom.organization.department.state.v1',
+  /** Full access snapshot of one member (workflow resolves approvers by role and plant). */
+  MEMBER_ACCESS_CHANGED: 'mom.organization.member.access_changed.v1',
 } as const;
 
 export const ORGANIZATION_TOPICS = {
@@ -651,3 +653,21 @@ export const DepartmentStateData = z.object({
   status: z.string(),
 });
 export type DepartmentStateData = z.infer<typeof DepartmentStateData>;
+
+/** `data` of mom.organization.member.access_changed.v1 (key = member id): the whole snapshot. */
+export const MemberAccessChangedData = z.object({
+  member_id: Uuid,
+  user_id: Uuid,
+  email: z.string().nullable(),
+  full_name: z.string().nullable(),
+  status: z.string(),
+  assignments: z.array(
+    z.object({
+      role_id: Uuid,
+      role_code: z.string(),
+      role_name: z.string(),
+      site_id: Uuid.nullable(),
+    }),
+  ),
+});
+export type MemberAccessChangedData = z.infer<typeof MemberAccessChangedData>;

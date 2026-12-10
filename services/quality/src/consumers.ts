@@ -36,6 +36,9 @@ import {
   SiteStateData,
   StockStatus,
   WORKFORCE_TOPICS,
+  WORKFLOW_OUTCOME_EVENTS,
+  WORKFLOW_TOPICS,
+  WorkflowOutcomeData,
   type CloudEvent,
 } from '@mom/contracts';
 import {
@@ -48,6 +51,7 @@ import {
   type Queryable,
   type Tx,
 } from '@mom/service-kit';
+import { applyWorkflowOutcome } from './application/approvals';
 import { applyInstructionOutcome, ensureBatch, lotStatusChanged } from './application/batches';
 import { findItems, findLots, loadPolicy, type LotRow } from './application/common';
 import { OutboxSink, systemEnv, type Env } from './application/events';
@@ -65,6 +69,16 @@ import {
 export const REFERENCE_DATA_CONSUMER = 'quality.reference-data';
 export const PRODUCTION_CONSUMER = 'quality.production';
 export const INVENTORY_CONSUMER = 'quality.inventory';
+/** Approvals decided in Workflow & Approval (docs/DEV_SECTIONS/J §13.1). */
+export const WORKFLOW_OUTCOME_CONSUMER = 'quality.workflow-outcomes';
+
+export const workflowOutcomeHandler =
+  (db: Database): EventHandler =>
+  (event, tx) =>
+    react(db, event, tx, async (env) => {
+      const d = WorkflowOutcomeData.safeParse(event.data);
+      if (d.success) await applyWorkflowOutcome(env, d.data);
+    });
 
 /** Run a reaction in the event's transaction with a system environment; flush its events. */
 async function react(db: Database, event: CloudEvent, tx: Tx, fn: (env: Env) => Promise<void>) {
@@ -404,7 +418,12 @@ export function stockReceivedHandler(db: Database): EventHandler {
 }
 
 export function buildConsumers(db: Database, options: EventConsumerOptions): EventConsumer[] {
+  const outcomes = new EventConsumer(db, WORKFLOW_OUTCOME_CONSUMER, options);
+  for (const type of WORKFLOW_OUTCOME_EVENTS) {
+    outcomes.on(WORKFLOW_TOPICS.REQUEST_EVENTS, type, workflowOutcomeHandler(db));
+  }
   return [
+    outcomes,
     new EventConsumer(db, REFERENCE_DATA_CONSUMER, options)
       .on(ORGANIZATION_TOPICS.SITE_STATE, ORGANIZATION_EVENTS.SITE_STATE, siteRefHandler)
       .on(
