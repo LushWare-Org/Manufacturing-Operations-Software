@@ -6,6 +6,7 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { Badge, Card, Group, Select, Text, Tooltip, type SelectProps } from '@mantine/core';
+import { KpiCard } from './KpiCard';
 import {
   STATUS_CLASSES,
   type LifecycleStatus,
@@ -58,21 +59,7 @@ export function Stat({
   hint?: string;
   color?: string;
 }) {
-  return (
-    <Card withBorder padding="md">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-        {label}
-      </Text>
-      <Text size="xl" fw={700} c={color}>
-        {value}
-      </Text>
-      {hint && (
-        <Text size="xs" c="dimmed">
-          {hint}
-        </Text>
-      )}
-    </Card>
-  );
+  return <KpiCard label={label} value={value} hint={hint} color={color} />;
 }
 
 // -- pickers -------------------------------------------------------------------------------------

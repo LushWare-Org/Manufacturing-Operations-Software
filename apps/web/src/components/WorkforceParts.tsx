@@ -4,7 +4,6 @@ import {
   Anchor,
   Badge,
   Button,
-  Card,
   Group,
   Modal,
   NumberInput,
@@ -16,6 +15,7 @@ import {
   Textarea,
   type SelectProps,
 } from '@mantine/core';
+import { KpiCard } from './KpiCard';
 import { useDebouncedValue } from '@mantine/hooks';
 import { useNavigate } from '@tanstack/react-router';
 import type { EmployeeSummary, WorkforceCatalogKind } from '@mom/contracts';
@@ -147,21 +147,7 @@ export function Stat({
   color?: string;
   hint?: string;
 }) {
-  return (
-    <Card withBorder padding="md">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-        {title}
-      </Text>
-      <Text size="xl" fw={700} c={color}>
-        {value}
-      </Text>
-      {hint && (
-        <Text size="xs" c="dimmed">
-          {hint}
-        </Text>
-      )}
-    </Card>
-  );
+  return <KpiCard label={title} value={value} hint={hint} color={color} />;
 }
 
 export function EmployeeLink({ employee }: { employee: EmployeeSummary }) {

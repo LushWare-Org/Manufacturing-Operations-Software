@@ -13,6 +13,7 @@ import {
   Text,
   Title,
 } from '@mantine/core';
+import { KpiCard } from '../components/KpiCard';
 import { useNavigate } from '@tanstack/react-router';
 import type { WipGroupBy } from '@mom/contracts';
 import { useProductionDashboard, useWip, useWorkOrders } from '../api/production';
@@ -25,16 +26,7 @@ import { ORDER_STATUS_LABELS, qty } from '../lib/labels';
 import { WorkOrdersTable } from './ProductionOrderDetailPage';
 
 function Stat({ label, value, color }: { label: string; value: string | number; color?: string }) {
-  return (
-    <Card withBorder padding="md">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
-        {label}
-      </Text>
-      <Text size="xl" fw={700} c={color}>
-        {value}
-      </Text>
-    </Card>
-  );
+  return <KpiCard label={label} value={value} color={color} />;
 }
 
 export function ProductionDashboardPage() {

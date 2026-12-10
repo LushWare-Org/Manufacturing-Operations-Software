@@ -1,22 +1,25 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
   ActionIcon,
   AppShell,
-  Avatar,
+  Box,
   Burger,
+  Collapse,
   Group,
   Indicator,
+  Kbd,
   Menu,
-  NavLink,
+  ScrollArea,
   Select,
   Text,
+  TextInput,
   Tooltip,
   UnstyledButton,
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
-import { useQueryClient } from '@tanstack/react-query';
+import { useDisclosure, useHotkeys } from '@mantine/hooks';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useAccess } from '../api/access';
 import { useSites } from '../api/hooks';
@@ -27,8 +30,34 @@ import {
   useUpdateProfile,
 } from '../api/platform';
 import { setSession, signOut, useSession } from '../api/session';
-import { colorSchemeOf, setDisplayLocale } from '../lib/preferences';
+import { colorSchemeOf, getDisplayLocale, setDisplayLocale } from '../lib/preferences';
 import { useChooseOrganization } from '../pages/OrganizationsPage';
+import {
+  IconBell,
+  IconBox,
+  IconBuilding,
+  IconCalendar,
+  IconCart,
+  IconChart,
+  IconChevronDown,
+  IconChevronRight,
+  IconCpu,
+  IconFactory,
+  IconFlow,
+  IconLayers,
+  IconLogo,
+  IconLogout,
+  IconMoon,
+  IconRefresh,
+  IconSearch,
+  IconShield,
+  IconSun,
+  IconSwitch,
+  IconUser,
+  IconUsers,
+  IconWrench,
+  type IconProps,
+} from './Icons';
 
 /** Navigation; an entry shows when the user holds its permission (or one of them) somewhere. */
 const NAV = [
@@ -747,6 +776,109 @@ const NAV = [
   },
 ] as const;
 
+type NavEntry = { to: (typeof NAV)[number]['to'] | '/organizations'; label: string; hint: string };
+
+/** Sidebar sections; an entry belongs to the first group whose path prefix it carries. */
+const GROUPS: {
+  id: string;
+  label: string;
+  icon: ComponentType<IconProps>;
+  prefixes: string[];
+}[] = [
+  {
+    id: 'production',
+    label: 'Production',
+    icon: IconFactory,
+    prefixes: ['/production', '/production-orders', '/work-queue', '/wip'],
+  },
+  {
+    id: 'engineering',
+    label: 'Product definition',
+    icon: IconLayers,
+    prefixes: ['/items', '/boms', '/routings'],
+  },
+  {
+    id: 'assets',
+    label: 'Machines & resources',
+    icon: IconCpu,
+    prefixes: [
+      '/resources',
+      '/machines',
+      '/machine-status',
+      '/machine-utilization',
+      '/machine-availability',
+      '/machine-suitability',
+      '/machine-settings',
+      '/sensors',
+      '/asset-locations',
+    ],
+  },
+  { id: 'workforce', label: 'Workforce', icon: IconUsers, prefixes: ['/workforce'] },
+  { id: 'inventory', label: 'Inventory', icon: IconBox, prefixes: ['/inventory'] },
+  { id: 'maintenance', label: 'Maintenance', icon: IconWrench, prefixes: ['/maintenance'] },
+  { id: 'quality', label: 'Quality', icon: IconShield, prefixes: ['/quality'] },
+  { id: 'procurement', label: 'Procurement', icon: IconCart, prefixes: ['/procurement'] },
+  { id: 'planning', label: 'Planning', icon: IconCalendar, prefixes: ['/planning'] },
+  { id: 'workflow', label: 'Workflow', icon: IconFlow, prefixes: ['/workflow'] },
+  {
+    id: 'cost',
+    label: 'Cost & performance',
+    icon: IconChart,
+    prefixes: ['/cost-performance'],
+  },
+  {
+    id: 'organization',
+    label: 'Organization',
+    icon: IconBuilding,
+    prefixes: [
+      '/sites',
+      '/departments',
+      '/documents',
+      '/members',
+      '/roles',
+      '/audit',
+      '/organization',
+      '/organizations',
+    ],
+  },
+];
+
+/** Always shown: every member can switch organizations. */
+const ORGANIZATIONS_ENTRY: NavEntry = {
+  to: '/organizations',
+  label: 'Organizations',
+  hint: 'Switch, create, invitations',
+};
+
+/** Header titles for pages outside the sidebar. */
+const PAGE_TITLES: Record<string, string> = {
+  '/profile': 'My profile',
+  '/notifications': 'Notifications',
+};
+
+const under = (pathname: string, prefix: string) =>
+  pathname === prefix || pathname.startsWith(`${prefix}/`);
+
+function groupOf(to: NavEntry['to']) {
+  return GROUPS.find((g) => g.prefixes.some((p) => under(to, p)));
+}
+
+/** The one entry the current path belongs to: the longest matching path wins. */
+function activeEntry(entries: NavEntry[], pathname: string): NavEntry | undefined {
+  return entries.filter((e) => under(pathname, e.to)).sort((a, b) => b.to.length - a.to.length)[0];
+}
+
+const OPEN_GROUPS_KEY = 'mom.nav.open';
+
+function readOpenGroups(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(OPEN_GROUPS_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Applies the profile's saved colour scheme when it loads or changes. */
 function ProfileColorScheme() {
   const profile = useProfile();
@@ -769,9 +901,10 @@ function OrganizationSwitcher() {
   return (
     <Select
       aria-label="Organization"
-      size="xs"
-      w={200}
-      visibleFrom="sm"
+      size="sm"
+      w={210}
+      visibleFrom="md"
+      leftSection={<IconBuilding size={16} />}
       data={active.map((o) => ({ value: o.id, label: o.name }))}
       value={session.organizationId || null}
       placeholder="Choose organization"
@@ -789,9 +922,10 @@ function PlantSelector() {
   return (
     <Select
       aria-label="Plant"
-      size="xs"
-      w={170}
-      visibleFrom="md"
+      size="sm"
+      w={160}
+      visibleFrom="lg"
+      leftSection={<IconFactory size={16} />}
       data={[
         { value: '', label: 'All plants' },
         ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.code })),
@@ -803,50 +937,134 @@ function PlantSelector() {
   );
 }
 
+function RefreshButton() {
+  const client = useQueryClient();
+  const fetching = useIsFetching() > 0;
+  return (
+    <Tooltip label="Refresh data">
+      <ActionIcon
+        variant="default"
+        className="shell-icon-btn"
+        aria-label="Refresh data"
+        onClick={() => void client.invalidateQueries()}
+      >
+        <IconRefresh size={18} className={fetching ? 'spin' : undefined} />
+      </ActionIcon>
+    </Tooltip>
+  );
+}
+
+function ColorSchemeButton() {
+  const { setColorScheme } = useMantineColorScheme();
+  const scheme = useComputedColorScheme('light');
+  const profile = useProfile();
+  const updateProfile = useUpdateProfile();
+  return (
+    <Tooltip label={scheme === 'light' ? 'Dark theme' : 'Light theme'}>
+      <ActionIcon
+        variant="default"
+        className="shell-icon-btn"
+        aria-label="Toggle colour scheme"
+        onClick={() => {
+          const next = scheme === 'light' ? 'dark' : 'light';
+          setColorScheme(next);
+          // Remember it on the profile so it follows the user (best effort).
+          if (profile.data) {
+            updateProfile.mutate({
+              preferences: { ...profile.data.preferences, color_scheme: next },
+            });
+          }
+        }}
+      >
+        {scheme === 'light' ? <IconMoon size={18} /> : <IconSun size={18} />}
+      </ActionIcon>
+    </Tooltip>
+  );
+}
+
 function NotificationBell() {
   const navigate = useNavigate();
   const unread = useNotifications(true).data?.unread_count ?? 0;
   return (
     <Tooltip label="Notifications">
-      <Indicator disabled={unread === 0} label={unread > 9 ? '9+' : unread} size={16} offset={4}>
+      <Indicator
+        disabled={unread === 0}
+        label={unread > 9 ? '9+' : unread}
+        size={17}
+        offset={5}
+        color="red"
+        withBorder
+      >
         <ActionIcon
           variant="default"
+          className="shell-icon-btn"
           aria-label="Notifications"
           onClick={() => void navigate({ to: '/notifications' })}
         >
-          🔔
+          <IconBell size={18} />
         </ActionIcon>
       </Indicator>
     </Tooltip>
   );
 }
 
+function initialsOf(name: string): string {
+  const parts = name
+    .replace(/@.*/, '')
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts.at(-1)?.[0] ?? '') : ''))
+    .toUpperCase()
+    .slice(0, 2);
+}
+
 function UserMenu() {
   const session = useSession();
   const profile = useProfile();
+  const organizations = useMyOrganizations();
   const navigate = useNavigate();
   const client = useQueryClient();
   const name = profile.data?.full_name || session.user?.name || session.user?.email || '';
+  const organization = organizations.data?.find((o) => o.id === session.organizationId)?.name;
+  const avatar = profile.data?.avatar_url;
   return (
-    <Menu position="bottom-end" withinPortal>
+    <Menu position="bottom-end" width={240} withinPortal>
       <Menu.Target>
-        <UnstyledButton aria-label="Account">
-          <Avatar
-            src={profile.data?.avatar_url}
-            radius="xl"
-            size="sm"
-            name={name}
-            color="initials"
-          />
+        <UnstyledButton aria-label="Account" className="shell-user">
+          <span className="shell-avatar">
+            {avatar ? <img src={avatar} alt="" /> : initialsOf(name) || <IconUser size={16} />}
+          </span>
+          <Box visibleFrom="sm" maw={170}>
+            <Text size="sm" fw={600} lh={1.25} truncate>
+              {name}
+            </Text>
+            <Text size="xs" c="dimmed" lh={1.25} truncate>
+              {organization ?? session.user?.email}
+            </Text>
+          </Box>
+          <Box visibleFrom="sm" c="dimmed" display="flex">
+            <IconChevronDown size={14} />
+          </Box>
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>{session.user?.email}</Menu.Label>
-        <Menu.Item onClick={() => void navigate({ to: '/profile' })}>My profile</Menu.Item>
-        <Menu.Item onClick={() => void navigate({ to: '/organizations' })}>Organizations</Menu.Item>
+        <Menu.Item
+          leftSection={<IconUser size={16} />}
+          onClick={() => void navigate({ to: '/profile' })}
+        >
+          My profile
+        </Menu.Item>
+        <Menu.Item
+          leftSection={<IconSwitch size={16} />}
+          onClick={() => void navigate({ to: '/organizations' })}
+        >
+          Organizations
+        </Menu.Item>
         <Menu.Divider />
         <Menu.Item
           color="red"
+          leftSection={<IconLogout size={16} />}
           onClick={() =>
             void signOut().then(() => {
               client.clear();
@@ -861,85 +1079,221 @@ function UserMenu() {
   );
 }
 
+function SidebarNav({
+  entries,
+  pathname,
+  onNavigate,
+}: {
+  entries: NavEntry[];
+  pathname: string;
+  onNavigate: (to: NavEntry['to']) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<string[]>(readOpenGroups);
+  const search = useRef<HTMLInputElement>(null);
+  useHotkeys([['mod+K', () => search.current?.focus()]]);
+
+  const active = activeEntry(entries, pathname);
+  const activeGroup = active ? groupOf(active.to)?.id : undefined;
+  const q = query.trim().toLowerCase();
+
+  const sections = GROUPS.map((group) => ({
+    group,
+    items: entries.filter(
+      (e) =>
+        groupOf(e.to)?.id === group.id &&
+        (!q || e.label.toLowerCase().includes(q) || e.hint.toLowerCase().includes(q)),
+    ),
+  })).filter((s) => s.items.length > 0);
+
+  const toggle = (id: string) =>
+    setOpen((current) => {
+      const next = current.includes(id) ? current.filter((g) => g !== id) : [...current, id];
+      localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(next));
+      return next;
+    });
+
+  return (
+    <>
+      <div className="shell-search">
+        <TextInput
+          ref={search}
+          aria-label="Search menu"
+          placeholder="Search menu…"
+          value={query}
+          onChange={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setQuery('');
+            if (e.key === 'Enter' && q) {
+              const first = sections[0]?.items[0];
+              if (first) {
+                setQuery('');
+                onNavigate(first.to);
+              }
+            }
+          }}
+          leftSection={<IconSearch size={16} />}
+          rightSection={
+            query ? undefined : (
+              <Kbd size="xs" visibleFrom="sm">
+                Ctrl K
+              </Kbd>
+            )
+          }
+          rightSectionWidth={56}
+        />
+      </div>
+      <ScrollArea className="shell-nav" type="hover" scrollbarSize={6} style={{ flex: 1 }}>
+        <nav aria-label="Main">
+          {sections.map(({ group, items }) => {
+            const expanded = Boolean(q) || group.id === activeGroup || open.includes(group.id);
+            const GroupIcon = group.icon;
+            // A one-entry group (or a filtered view) needs no header click to reach it.
+            return (
+              <div key={group.id}>
+                <UnstyledButton
+                  className="nav-group-head"
+                  data-open={expanded || undefined}
+                  data-current={group.id === activeGroup || undefined}
+                  aria-expanded={expanded}
+                  onClick={() => toggle(group.id)}
+                >
+                  <span className="nav-group-icon">
+                    <GroupIcon size={16} />
+                  </span>
+                  {group.label}
+                  <span className="nav-group-chevron">
+                    <IconChevronRight size={14} />
+                  </span>
+                </UnstyledButton>
+                <Collapse expanded={expanded} transitionDuration={160}>
+                  <div className="nav-items">
+                    {items.map((item) => (
+                      <a
+                        key={item.to}
+                        href={item.to}
+                        className="nav-item"
+                        data-active={item === active || undefined}
+                        aria-current={item === active ? 'page' : undefined}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                          e.preventDefault();
+                          onNavigate(item.to);
+                        }}
+                      >
+                        {item.label}
+                        <span className="nav-item-hint">{item.hint}</span>
+                      </a>
+                    ))}
+                  </div>
+                </Collapse>
+              </div>
+            );
+          })}
+          {sections.length === 0 && (
+            <Text size="sm" c="dimmed" ta="center" py="md">
+              No menu entries match “{query}”.
+            </Text>
+          )}
+        </nav>
+      </ScrollArea>
+    </>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const [opened, { toggle, close }] = useDisclosure();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const session = useSession();
   const access = useAccess();
-  const { setColorScheme } = useMantineColorScheme();
-  const scheme = useComputedColorScheme('light');
   // The profile language drives date/number formats. Set it before the page renders,
   // and remount the page when it changes so already-rendered values update.
   const profile = useProfile();
-  const updateProfile = useUpdateProfile();
   const locale = profile.data?.locale;
   setDisplayLocale(locale);
-  const nav = session.organizationId
-    ? NAV.filter((item) => [item.permission].flat().some((p) => access.canAny(p)))
-    : [];
+  const entries: NavEntry[] = [
+    ...(session.organizationId
+      ? NAV.filter((item) => [item.permission].flat().some((p) => access.canAny(p)))
+      : []),
+    ORGANIZATIONS_ENTRY,
+  ];
+  const current = activeEntry(entries, pathname);
+  const title = PAGE_TITLES[pathname] ?? (current && groupOf(current.to)?.label) ?? 'MOM Platform';
+  const today = new Intl.DateTimeFormat(getDisplayLocale(), {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date());
 
   return (
     <AppShell
-      header={{ height: 56 }}
-      navbar={{ width: 220, breakpoint: 'sm', collapsed: { mobile: !opened } }}
-      padding="md"
+      layout="alt"
+      header={{ height: 68 }}
+      navbar={{ width: 272, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      padding="lg"
+      classNames={{ header: 'shell-header', navbar: 'shell-navbar', main: 'shell-main' }}
     >
       <ProfileColorScheme />
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
-          <Group gap="sm" wrap="nowrap">
+        <Group h="100%" px="lg" justify="space-between" wrap="nowrap" gap="md">
+          <Group gap="sm" wrap="nowrap" miw={0}>
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
-            <Text fw={700}>MOM Platform</Text>
+            <Box miw={0}>
+              <div className="shell-title">{title}</div>
+              <div className="shell-date">
+                <IconCalendar size={13} />
+                <span>{today}</span>
+                {current && groupOf(current.to)?.label !== current.label && (
+                  <Box component="span" visibleFrom="md">
+                    · {current.label}
+                  </Box>
+                )}
+              </div>
+            </Box>
+          </Group>
+          <Group gap="sm" wrap="nowrap">
             <OrganizationSwitcher />
             <PlantSelector />
-          </Group>
-          <Group gap="xs" wrap="nowrap">
+            <span className="shell-divider" />
+            <RefreshButton />
+            <ColorSchemeButton />
             <NotificationBell />
-            <ActionIcon
-              variant="default"
-              aria-label="Toggle colour scheme"
-              onClick={() => {
-                const next = scheme === 'light' ? 'dark' : 'light';
-                setColorScheme(next);
-                // Remember it on the profile so it follows the user (best effort).
-                if (profile.data) {
-                  updateProfile.mutate({
-                    preferences: { ...profile.data.preferences, color_scheme: next },
-                  });
-                }
-              }}
-            >
-              {scheme === 'light' ? '☾' : '☀'}
-            </ActionIcon>
+            <Box visibleFrom="sm" component="span" className="shell-divider" />
             <UserMenu />
           </Group>
         </Group>
       </AppShell.Header>
-      <AppShell.Navbar p="xs">
-        {nav.map((item) => (
-          <NavLink
-            key={item.to}
-            label={item.label}
-            description={item.hint}
-            active={pathname === item.to || pathname.startsWith(`${item.to}/`)}
-            onClick={() => {
-              void navigate({ to: item.to });
-              close();
-            }}
+      <AppShell.Navbar>
+        <div className="shell-brand">
+          <span className="shell-logo">
+            <IconLogo size={20} />
+          </span>
+          <div style={{ flex: 1 }}>
+            <div className="shell-brand-name">MOM Platform</div>
+            <div className="shell-brand-sub">Manufacturing ops</div>
+          </div>
+          <Burger
+            opened={opened}
+            onClick={close}
+            hiddenFrom="sm"
+            size="sm"
+            aria-label="Close menu"
           />
-        ))}
-        <NavLink
-          label="Organizations"
-          description="Switch, create, invitations"
-          active={pathname === '/organizations'}
-          onClick={() => {
-            void navigate({ to: '/organizations' });
+        </div>
+        <SidebarNav
+          entries={entries}
+          pathname={pathname}
+          onNavigate={(to) => {
+            void navigate({ to });
             close();
           }}
         />
       </AppShell.Navbar>
-      <AppShell.Main key={locale ?? 'default'}>{children}</AppShell.Main>
+      <AppShell.Main key={locale ?? 'default'}>
+        <div className="shell-page">{children}</div>
+      </AppShell.Main>
     </AppShell>
   );
 }

@@ -649,7 +649,7 @@ export function LoadBar({ value }: { value: string | null }) {
   const color = v > 100 ? 'red' : v > 85 ? 'orange' : 'teal';
   return (
     <Group gap={6} wrap="nowrap">
-      <Box w={90} h={8} bg="gray.2" style={{ borderRadius: 4, overflow: 'hidden' }}>
+      <Box w={90} h={8} bg="var(--app-surface-3)" style={{ borderRadius: 4, overflow: 'hidden' }}>
         <Box h={8} bg={`${color}.6`} style={{ width: `${Math.min(100, v)}%`, borderRadius: 4 }} />
       </Box>
       <Text size="xs">{pctOf(value)}</Text>

@@ -2218,7 +2218,7 @@ function OperationPanel({
         </Stack>
         <Stack gap="xs">
           {ex && (
-            <Card withBorder bg="gray.0">
+            <Card withBorder bg="var(--app-surface-2)">
               <Text size="sm" fw={600}>
                 Why here
               </Text>

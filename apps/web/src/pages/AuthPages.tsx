@@ -4,7 +4,7 @@ import {
   Alert,
   Anchor,
   Button,
-  Center,
+  Group,
   Paper,
   PasswordInput,
   Stack,
@@ -14,6 +14,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useNavigate } from '@tanstack/react-router';
+import { IconLogo } from '../components/Icons';
 import { supabaseAuth, supabaseConfigured } from '../api/auth';
 import { getSession, setSession, signInDev, signInWithTokens, useSession } from '../api/session';
 import { notifySuccess } from '../lib/forms';
@@ -23,19 +24,23 @@ const MIN_PASSWORD = 8;
 
 function Frame({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Center mih="100vh" p="md">
-      <Paper withBorder shadow="sm" p="xl" radius="md" w={420} maw="100%">
-        <Stack>
-          <div>
-            <Text fw={700} c="dimmed" size="sm">
-              MOM Platform
-            </Text>
-            <Title order={2}>{title}</Title>
-          </div>
+    <div className="auth-bg">
+      <Paper withBorder p={36} radius="xl" className="auth-card">
+        <Stack gap="lg">
+          <Group gap="sm" wrap="nowrap">
+            <span className="shell-logo">
+              <IconLogo size={20} />
+            </span>
+            <div>
+              <div className="shell-brand-name">MOM Platform</div>
+              <div className="shell-brand-sub">Manufacturing operations</div>
+            </div>
+          </Group>
+          <Title order={2}>{title}</Title>
           {children}
         </Stack>
       </Paper>
-    </Center>
+    </div>
   );
 }
 
