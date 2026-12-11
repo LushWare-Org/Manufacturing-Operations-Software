@@ -23,7 +23,9 @@ ARG SERVICE
 COPY . .
 RUN pnpm install --offline --frozen-lockfile --filter "@mom/${SERVICE}-service..."
 RUN pnpm --filter "@mom/${SERVICE}-service" build
-RUN pnpm --filter "@mom/${SERVICE}-service" deploy --offline --prod --legacy /out \
+# Legacy deploy re-resolves workspace packages' dependencies instead of reading
+# the lockfile, so it needs registry metadata: prefer-offline, not offline.
+RUN pnpm --filter "@mom/${SERVICE}-service" deploy --prefer-offline --prod --legacy /out \
  && cp -r "services/${SERVICE}/dist" /out/dist
 
 FROM node:22-slim AS runtime

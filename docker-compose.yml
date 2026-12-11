@@ -699,6 +699,11 @@ services:
       KONG_ADMIN_LISTEN: 'off'
     volumes:
       - ./deploy/gateway/kong.yml:/kong/kong.yml:ro
+    # Kong leaves unix sockets behind when killed; on a restart of the same
+    # container they make it crash-loop with "bind() ... Address already in use".
+    # tmpfs is emptied on every start.
+    tmpfs:
+      - /usr/local/kong/sockets:mode=1777
     ports:
       - '${MOM_GATEWAY_PORT:-8010}:8000'
     depends_on:
