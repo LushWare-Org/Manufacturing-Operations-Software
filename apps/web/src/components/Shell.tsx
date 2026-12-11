@@ -639,7 +639,7 @@ const NAV = [
   },
   {
     to: '/cost-performance',
-    label: 'Cost & performance',
+    label: 'Cost & Performance',
     hint: 'Overview',
     permission: [
       'cost_performance.report.read',
@@ -793,13 +793,13 @@ const GROUPS: {
   },
   {
     id: 'engineering',
-    label: 'Product definition',
+    label: 'Products',
     icon: IconLayers,
     prefixes: ['/items', '/boms', '/routings'],
   },
   {
     id: 'assets',
-    label: 'Machines & resources',
+    label: 'Machines & Resources',
     icon: IconCpu,
     prefixes: [
       '/resources',
@@ -822,7 +822,7 @@ const GROUPS: {
   { id: 'workflow', label: 'Workflow', icon: IconFlow, prefixes: ['/workflow'] },
   {
     id: 'cost',
-    label: 'Cost & performance',
+    label: 'Cost & Performance',
     icon: IconChart,
     prefixes: ['/cost-performance'],
   },
