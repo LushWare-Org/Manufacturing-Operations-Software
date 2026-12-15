@@ -112,11 +112,13 @@ pnpm --filter @mom/cost-performance-service maintain  # rolling recalculation an
 pnpm --filter @mom/web dev                            # web app http://localhost:5173
 ```
 
-Or everything in containers (migrations, APIs, relays, consumers, gateway, web app):
+Or everything in containers: one per service, plus the gateway and web app:
 
 ```bash
 docker compose --profile apps up -d --build           # web app http://localhost:8080
 ```
+
+Each service container runs `node dist/all.js`. That applies migrations (`MOM_MIGRATE_ON_START=false` skips them), then runs the API, outbox relay, event consumers and maintenance loop in one process. If one of them fails, the container exits and is restarted. To split them across containers later (for example, to scale the API on its own), set `MOM_PROCESSES` (e.g. `api` in one container and `relay,consumers,maintenance` in another). The single-process entry points (`dist/main.js`, `relay.js`, `consumers.js`, `maintain.js [--once]`, `migrate.js`) still exist for that, and for cron jobs.
 
 Dev auth: `Authorization: Bearer dev` + `X-Tenant-Id: <tenant id>` (the web app sends these from its Settings page). Commands need `Idempotency-Key`; updates and lifecycle actions need `If-Match`. API reference: `/docs` on each service (OpenAPI at `/openapi.json`).
 

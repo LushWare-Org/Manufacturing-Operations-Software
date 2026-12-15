@@ -6,7 +6,7 @@ _format_version: '3.0'
 
 services:
   - name: organization
-    url: http://organization-api:8000
+    url: http://organization:8000
     routes:
       - name: organization-api
         # Platform core: organizations, plants, people, roles, documents, the signed-in user.
@@ -24,14 +24,14 @@ services:
         strip_path: false
 
   - name: product-definition
-    url: http://product-definition-api:8000
+    url: http://product-definition:8000
     routes:
       - name: product-definition-api
         paths: ['/api/v1/items', '/api/v1/boms', '/api/v1/routings', '/api/v1/product-definition']
         strip_path: false
 
   - name: resources
-    url: http://resources-api:8000
+    url: http://resources:8000
     routes:
       - name: resources-api
         paths:
@@ -54,7 +54,7 @@ services:
         strip_path: false
 
   - name: production
-    url: http://production-api:8000
+    url: http://production:8000
     routes:
       - name: production-api
         # Also matches /api/v1/production-orders and /api/v1/production-records (prefix routing).
@@ -62,7 +62,7 @@ services:
         strip_path: false
 
   - name: workforce
-    url: http://workforce-api:8000
+    url: http://workforce:8000
     routes:
       - name: workforce-api
         # Workforce Management: employees, skills, shifts, attendance, assignments, ingestion.
@@ -70,7 +70,7 @@ services:
         strip_path: false
 
   - name: inventory
-    url: http://inventory-api:8000
+    url: http://inventory:8000
     routes:
       - name: inventory-api
         # Inventory & Materials Management: stock ledger, warehouses, lots, reservations, consumption.
@@ -78,7 +78,7 @@ services:
         strip_path: false
 
   - name: maintenance
-    url: http://maintenance-api:8000
+    url: http://maintenance:8000
     routes:
       - name: maintenance-api
         # Maintenance Management: work orders, preventive maintenance, breakdowns, downtime, costs.
@@ -86,7 +86,7 @@ services:
         strip_path: false
 
   - name: quality
-    url: http://quality-api:8000
+    url: http://quality:8000
     routes:
       - name: quality-api
         # Quality Management: inspection plans, inspections, defects, NCR, CAPA, batch quality.
@@ -94,7 +94,7 @@ services:
         strip_path: false
 
   - name: procurement
-    url: http://procurement-api:8000
+    url: http://procurement:8000
     routes:
       - name: procurement-api
         # Procurement Management: suppliers, requisitions, RFQs, approvals, POs, deliveries, receipts.
@@ -102,7 +102,7 @@ services:
         strip_path: false
 
   - name: planning
-    url: http://planning-api:8000
+    url: http://planning:8000
     routes:
       - name: planning-api
         # Planning & Scheduling: production plans, capacity, materials, schedules, revisions, exceptions.
@@ -110,7 +110,7 @@ services:
         strip_path: false
 
   - name: workflow
-    url: http://workflow-api:8000
+    url: http://workflow:8000
     routes:
       - name: workflow-api
         # Workflow & Approval Management: definitions, approvals, change requests, exceptions, escalations.
@@ -118,7 +118,7 @@ services:
         strip_path: false
 
   - name: cost-performance
-    url: http://cost-performance-api:8000
+    url: http://cost-performance:8000
     routes:
       - name: cost-performance-api
         # Cost & Performance Management: production costs, OEE, downtime, rates, allocation, adjustments.

@@ -3,7 +3,7 @@
  * delegations, exceptions, escalations, production change requests, reports).
  *
  *   pnpm --filter @mom/workflow-service dev   (watch mode, :8111)
- *   node dist/main.js                          (container)
+ *   node dist/main.js                          (API only; the container runs dist/all.js)
  */
 import { listen } from '@mom/service-kit';
 import { createWorkflowApp } from './app';

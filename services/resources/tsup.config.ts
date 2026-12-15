@@ -6,6 +6,7 @@ import { defineConfig } from 'tsup';
 
 export default defineConfig({
   entry: {
+    all: 'src/all.ts',
     main: 'src/main.ts',
     relay: 'src/relay.ts',
     consumers: 'src/consumers.main.ts',

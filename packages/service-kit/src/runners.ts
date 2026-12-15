@@ -66,6 +66,48 @@ export async function runConsumers(
   }
 }
 
+/** A periodic maintenance pass of a service (expiries, escalations, roll-ups, schedulers). */
+export interface MaintenanceJob {
+  /** Log label after the service name, e.g. "maintenance" or "scheduler". */
+  label: string;
+  /** Env var holding the interval in seconds, e.g. MAINTENANCE_INTERVAL_SECONDS. */
+  intervalEnv: string;
+  defaultIntervalSeconds: number;
+  /** One pass. A numeric `failures` above 0 in the result fails a `once` run. */
+  run: (db: Database, now: Date) => Promise<object>;
+}
+
+/**
+ * Runs a maintenance job every interval until stopped, or once (`once`: cron / Kubernetes
+ * job; failures set a non-zero exit code). A failed pass is logged and retried next interval.
+ */
+export async function runMaintenance(
+  settings: ServiceSettings,
+  job: MaintenanceJob,
+  options: { once?: boolean; signal?: AbortSignal } = {},
+): Promise<void> {
+  const once = options.once ?? false;
+  const signal = options.signal ?? stopSignal();
+  const intervalMs = Number(process.env[job.intervalEnv] ?? job.defaultIntervalSeconds) * 1000;
+  const db = Database.fromSettings(settings);
+  try {
+    do {
+      try {
+        const result = await job.run(db, new Date());
+        console.log(`${settings.serviceName} ${job.label}`, JSON.stringify(result));
+        const failures = (result as { failures?: unknown }).failures;
+        if (once && typeof failures === 'number' && failures > 0) process.exitCode = 1;
+      } catch (error) {
+        console.error(`${settings.serviceName} ${job.label} failed`, error);
+        if (once) process.exitCode = 1;
+      }
+      if (!once) await sleep(intervalMs, signal);
+    } while (!once && !signal.aborted);
+  } finally {
+    await db.close();
+  }
+}
+
 export async function runMigrations(
   settings: ServiceSettings,
   options: { rolePrefix: string; migrations: Migration[] },

@@ -70,13 +70,15 @@ services:
       - '8280:8080'
 
   # -- services (profile "apps") ------------------------------------------------------------
-  # Each service: one-shot migration job, then API (+ relay, + consumers).
-  organization-migrate:
+  # One container per service, `node dist/all.js`: migrations on start (advisory-locked), then
+  # API, outbox relay, event consumers and maintenance in one process. If one of them fails the
+  # container exits and is restarted. MOM_PROCESSES=api,relay,... runs a subset (scale apart).
+  organization:
     build: { context: ., args: { SERVICE: organization } }
     image: mom/organization:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &org-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://organization_app:organization_app@postgres:5432/mom_organization
       MOM_DATABASE_SYSTEM_URL: postgres://organization_system:organization_system@postgres:5432/mom_organization
@@ -88,606 +90,227 @@ services:
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
       MOM_SUPABASE_SERVICE_ROLE_KEY: ${MOM_SUPABASE_SERVICE_ROLE_KEY:-}
       MOM_PUBLIC_WEB_URL: ${MOM_PUBLIC_WEB_URL:-http://localhost:8080}
-    depends_on: { postgres: { condition: service_healthy } }
-
-  organization-api:
-    image: mom/organization:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *org-env
-    depends_on: { organization-migrate: { condition: service_completed_successfully } }
-
-  organization-relay:
-    image: mom/organization:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *org-env
     depends_on:
-      organization-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  # Delivers member access changes to the services that need them and workflow
-  # notification requests to the inbox.
-  organization-consumers:
-    image: mom/organization:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *org-env
-    depends_on:
-      organization-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  product-definition-migrate:
+  product-definition:
     build: { context: ., args: { SERVICE: product-definition } }
     image: mom/product-definition:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &pd-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://product_definition_app:product_definition_app@postgres:5432/mom_product_definition
       MOM_DATABASE_SYSTEM_URL: postgres://product_definition_system:product_definition_system@postgres:5432/mom_product_definition
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_product_definition
-      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  product-definition-api:
-    image: mom/product-definition:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *pd-env
-    depends_on: { product-definition-migrate: { condition: service_completed_successfully } }
-
-  product-definition-relay:
-    image: mom/product-definition:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *pd-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      product-definition-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  product-definition-consumers:
-    image: mom/product-definition:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *pd-env
-    depends_on:
-      product-definition-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  resources-migrate:
+  # Maintenance loop: telemetry partitions, hourly roll-ups, retention and stale-sensor detection.
+  resources:
     build: { context: ., args: { SERVICE: resources } }
     image: mom/resources:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &res-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://resources_app:resources_app@postgres:5432/mom_resources
       MOM_DATABASE_SYSTEM_URL: postgres://resources_system:resources_system@postgres:5432/mom_resources
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_resources
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  resources-api:
-    image: mom/resources:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *res-env
-    depends_on: { resources-migrate: { condition: service_completed_successfully } }
-
-  resources-relay:
-    image: mom/resources:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *res-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      resources-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  resources-consumers:
-    image: mom/resources:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *res-env
-    depends_on:
-      resources-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Telemetry partitions, hourly roll-ups, retention and stale-sensor detection.
-  resources-maintenance:
-    image: mom/resources:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *res-env
-    depends_on:
-      resources-migrate: { condition: service_completed_successfully }
-
-  production-migrate:
+  production:
     build: { context: ., args: { SERVICE: production } }
     image: mom/production:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &prod-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://production_app:production_app@postgres:5432/mom_production
       MOM_DATABASE_SYSTEM_URL: postgres://production_system:production_system@postgres:5432/mom_production
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_production
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  production-api:
-    image: mom/production:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *prod-env
-    depends_on: { production-migrate: { condition: service_completed_successfully } }
-
-  production-relay:
-    image: mom/production:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *prod-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      production-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  production-consumers:
-    image: mom/production:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *prod-env
-    depends_on:
-      production-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  workforce-migrate:
+  # Maintenance loop: shift instance generation, roster rebuild, attendance reconciliation, certificate expiry.
+  workforce:
     build: { context: ., args: { SERVICE: workforce } }
     image: mom/workforce:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &wf-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://workforce_app:workforce_app@postgres:5432/mom_workforce
       MOM_DATABASE_SYSTEM_URL: postgres://workforce_system:workforce_system@postgres:5432/mom_workforce
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_workforce
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  workforce-api:
-    image: mom/workforce:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *wf-env
-    depends_on: { workforce-migrate: { condition: service_completed_successfully } }
-
-  workforce-relay:
-    image: mom/workforce:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *wf-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      workforce-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  workforce-consumers:
-    image: mom/workforce:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *wf-env
-    depends_on:
-      workforce-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Shift instance generation, roster rebuild, attendance reconciliation, certificate expiry.
-  workforce-maintenance:
-    image: mom/workforce:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *wf-env
-    depends_on:
-      workforce-migrate: { condition: service_completed_successfully }
-
-  inventory-migrate:
+  # Maintenance loop: reservation expiry, lot expiry warnings and auto-block, ledger reconciliation.
+  inventory:
     build: { context: ., args: { SERVICE: inventory } }
     image: mom/inventory:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &inv-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://inventory_app:inventory_app@postgres:5432/mom_inventory
       MOM_DATABASE_SYSTEM_URL: postgres://inventory_system:inventory_system@postgres:5432/mom_inventory
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_inventory
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  inventory-api:
-    image: mom/inventory:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *inv-env
-    depends_on: { inventory-migrate: { condition: service_completed_successfully } }
-
-  inventory-relay:
-    image: mom/inventory:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *inv-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      inventory-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  inventory-consumers:
-    image: mom/inventory:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *inv-env
-    depends_on:
-      inventory-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Reservation expiry, lot expiry warnings and auto-block, ledger reconciliation.
-  inventory-maintenance:
-    image: mom/inventory:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *inv-env
-    depends_on:
-      inventory-migrate: { condition: service_completed_successfully }
-
-  maintenance-migrate:
+  # Maintenance loop: preventive maintenance generation and overdue detection.
+  maintenance:
     build: { context: ., args: { SERVICE: maintenance } }
     image: mom/maintenance:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &mnt-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://maintenance_app:maintenance_app@postgres:5432/mom_maintenance
       MOM_DATABASE_SYSTEM_URL: postgres://maintenance_system:maintenance_system@postgres:5432/mom_maintenance
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_maintenance
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  maintenance-api:
-    image: mom/maintenance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *mnt-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      maintenance-migrate: { condition: service_completed_successfully }
-
-  maintenance-relay:
-    image: mom/maintenance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *mnt-env
-    depends_on:
-      maintenance-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  maintenance-consumers:
-    image: mom/maintenance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *mnt-env
-    depends_on:
-      maintenance-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Preventive maintenance generation and overdue detection.
-  maintenance-scheduler:
-    image: mom/maintenance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *mnt-env
-    depends_on:
-      maintenance-migrate: { condition: service_completed_successfully }
-
-  quality-migrate:
+  # Maintenance loop: re-sends unanswered inventory instructions, fails them after the policy's attempts.
+  quality:
     build: { context: ., args: { SERVICE: quality } }
     image: mom/quality:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &qa-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://quality_app:quality_app@postgres:5432/mom_quality
       MOM_DATABASE_SYSTEM_URL: postgres://quality_system:quality_system@postgres:5432/mom_quality
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_quality
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  quality-api:
-    image: mom/quality:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *qa-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      quality-migrate: { condition: service_completed_successfully }
-
-  quality-relay:
-    image: mom/quality:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *qa-env
-    depends_on:
-      quality-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  quality-consumers:
-    image: mom/quality:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *qa-env
-    depends_on:
-      quality-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Re-sends unanswered inventory instructions and fails them after the policy's attempts.
-  quality-jobs:
-    image: mom/quality:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *qa-env
-    depends_on:
-      quality-migrate: { condition: service_completed_successfully }
-
-  procurement-migrate:
+  # Maintenance loop: posting retries, approval escalation, RFQ closing, late delivery flags.
+  procurement:
     build: { context: ., args: { SERVICE: procurement } }
     image: mom/procurement:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &proc-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://procurement_app:procurement_app@postgres:5432/mom_procurement
       MOM_DATABASE_SYSTEM_URL: postgres://procurement_system:procurement_system@postgres:5432/mom_procurement
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_procurement
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  procurement-api:
-    image: mom/procurement:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *proc-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      procurement-migrate: { condition: service_completed_successfully }
-
-  procurement-relay:
-    image: mom/procurement:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *proc-env
-    depends_on:
-      procurement-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  procurement-consumers:
-    image: mom/procurement:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *proc-env
-    depends_on:
-      procurement-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Re-sends unanswered receipt postings, escalates approvals, closes RFQs, flags late deliveries.
-  procurement-jobs:
-    image: mom/procurement:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *proc-env
-    depends_on:
-      procurement-migrate: { condition: service_completed_successfully }
-
-  planning-migrate:
+  # Maintenance loop: queued scheduling runs, priority escalation, operations that have not started.
+  planning:
     build: { context: ., args: { SERVICE: planning } }
     image: mom/planning:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &plan-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://planning_app:planning_app@postgres:5432/mom_planning
       MOM_DATABASE_SYSTEM_URL: postgres://planning_system:planning_system@postgres:5432/mom_planning
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_planning
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  planning-api:
-    image: mom/planning:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *plan-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      planning-migrate: { condition: service_completed_successfully }
-
-  planning-relay:
-    image: mom/planning:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *plan-env
-    depends_on:
-      planning-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  planning-consumers:
-    image: mom/planning:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *plan-env
-    depends_on:
-      planning-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Executes queued scheduling runs, escalates priorities, flags operations that have not started.
-  planning-jobs:
-    image: mom/planning:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *plan-env
-    depends_on:
-      planning-migrate: { condition: service_completed_successfully }
-
-  workflow-migrate:
+  # Maintenance loop: due dates, reminders, escalations, SLA timers, waits, change reconciliation.
+  workflow:
     build: { context: ., args: { SERVICE: workflow } }
     image: mom/workflow:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &wf-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://workflow_app:workflow_app@postgres:5432/mom_workflow
       MOM_DATABASE_SYSTEM_URL: postgres://workflow_system:workflow_system@postgres:5432/mom_workflow
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_workflow
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  workflow-api:
-    image: mom/workflow:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *wf-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      workflow-migrate: { condition: service_completed_successfully }
-
-  workflow-relay:
-    image: mom/workflow:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *wf-env
-    depends_on:
-      workflow-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
 
-  workflow-consumers:
-    image: mom/workflow:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *wf-env
-    depends_on:
-      workflow-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Due dates, reminders, escalation levels, SLA timers, waits and change execution reconciliation.
-  workflow-jobs:
-    image: mom/workflow:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *wf-env
-    depends_on:
-      workflow-migrate: { condition: service_completed_successfully }
-
-  cost-performance-migrate:
+  # Maintenance loop: rolling recalculation (today and yesterday) and the recalculation queue.
+  cost-performance:
     build: { context: ., args: { SERVICE: cost-performance } }
     image: mom/cost-performance:local
     profiles: ['apps']
-    command: ['node', 'dist/migrate.js']
-    environment: &cp-env
+    restart: on-failure
+    environment:
       <<: *service-env
       MOM_DATABASE_URL: postgres://cost_performance_app:cost_performance_app@postgres:5432/mom_cost_performance
       MOM_DATABASE_SYSTEM_URL: postgres://cost_performance_system:cost_performance_system@postgres:5432/mom_cost_performance
       MOM_DATABASE_OWNER_URL: postgres://postgres:postgres@postgres:5432/mom_cost_performance
       MOM_AUTH_MODE: ${MOM_AUTH_MODE:-dev}
       MOM_SUPABASE_URL: ${MOM_SUPABASE_URL:-}
+      # Permissions come from organization memberships (GET /api/v1/me/access).
       MOM_ACCESS_MODE: remote
-      MOM_ACCESS_URL: http://organization-api:8000
-    depends_on: { postgres: { condition: service_healthy } }
-
-  cost-performance-api:
-    image: mom/cost-performance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    environment: *cp-env
+      MOM_ACCESS_URL: http://organization:8000
     depends_on:
-      cost-performance-migrate: { condition: service_completed_successfully }
-
-  cost-performance-relay:
-    image: mom/cost-performance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/relay.js']
-    environment: *cp-env
-    depends_on:
-      cost-performance-migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
       redpanda: { condition: service_healthy }
-
-  cost-performance-consumers:
-    image: mom/cost-performance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/consumers.js']
-    environment: *cp-env
-    depends_on:
-      cost-performance-migrate: { condition: service_completed_successfully }
-      redpanda: { condition: service_healthy }
-
-  # Rolling recalculation (today and yesterday) and the recalculation queue of orders and machine-days.
-  cost-performance-jobs:
-    image: mom/cost-performance:local
-    pull_policy: never # built by the *-migrate service
-    profiles: ['apps']
-    command: ['node', 'dist/maintain.js']
-    environment: *cp-env
-    depends_on:
-      cost-performance-migrate: { condition: service_completed_successfully }
 
   gateway:
     image: kong:3.8
@@ -708,18 +331,18 @@ services:
       - '${MOM_GATEWAY_PORT:-8010}:8000'
     depends_on:
       [
-        organization-api,
-        product-definition-api,
-        resources-api,
-        production-api,
-        workforce-api,
-        inventory-api,
-        maintenance-api,
-        quality-api,
-        procurement-api,
-        planning-api,
-        workflow-api,
-        cost-performance-api,
+        organization,
+        product-definition,
+        resources,
+        production,
+        workforce,
+        inventory,
+        maintenance,
+        quality,
+        procurement,
+        planning,
+        workflow,
+        cost-performance,
       ]
 
   web:

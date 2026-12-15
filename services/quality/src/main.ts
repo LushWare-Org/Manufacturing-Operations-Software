@@ -3,7 +3,7 @@
  * batch quality, approvals and reports).
  *
  *   pnpm --filter @mom/quality-service dev   (watch mode, :8108)
- *   node dist/main.js                         (container)
+ *   node dist/main.js                         (API only; the container runs dist/all.js)
  */
 import { listen } from '@mom/service-kit';
 import { createQualityApp } from './app';

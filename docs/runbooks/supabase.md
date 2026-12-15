@@ -67,7 +67,7 @@ Every other service authenticates the same Supabase tokens and asks organization
 MOM_AUTH_MODE=supabase
 MOM_SUPABASE_URL=https://REF.supabase.co
 MOM_ACCESS_MODE=remote
-MOM_ACCESS_URL=http://organization-api:8000   # internal address, not through the public gateway
+MOM_ACCESS_URL=http://organization:8000       # internal address, not through the public gateway
 ```
 
 The web app gets only the public values: `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.

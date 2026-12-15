@@ -1,7 +1,9 @@
 # One image per service (independent deployability, docs/09 §9.12):
 #   docker build --build-arg SERVICE=organization -t mom/organization .
 # The same image runs every process of the service; the command selects it:
-#   node dist/main.js | dist/relay.js | dist/consumers.js | dist/migrate.js | dist/cli.js
+#   node dist/all.js (default: migrations, API, relay, consumers and maintenance in one process)
+#   or one process: dist/main.js | dist/relay.js | dist/consumers.js | dist/maintain.js |
+#   dist/migrate.js | dist/cli.js
 #
 # The "base" and "deps" stages must stay byte-identical to those in
 # apps/web/Dockerfile: BuildKit then runs them once for all images of a
@@ -34,4 +36,4 @@ WORKDIR /app
 COPY --from=build --chown=node:node /out ./
 USER node
 EXPOSE 8000
-CMD ["node", "--enable-source-maps", "dist/main.js"]
+CMD ["node", "--enable-source-maps", "dist/all.js"]

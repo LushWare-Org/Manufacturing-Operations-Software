@@ -23,5 +23,6 @@ export * from './identity/auth';
 export * from './identity/principal';
 export * from './identity/roles';
 export * from './runners';
+export * from './service';
 export * from './settings';
 export * from './http/openapi';
