@@ -49,12 +49,14 @@ services/
                         adjustments, periods (docs/DEV_SECTIONS/K-…)
 apps/
   web/                  back-office web app (Items, Sites, Settings)           → :5173
+server/                 @mom/server: every service + the web app in ONE process → :8000
+                        (monolith alternative to the containers; see server/README.md)
 tests/e2e/              cross-service flow over real Kafka; Supabase shared-database mode
 deploy/gateway/         API gateway routes (Kong, DB-less)
 infra/postgres/init/    local DB-per-service setup (databases + roles)
 infra/supabase/         Supabase project bootstrap (roles)
 Dockerfile              one image per service (--build-arg SERVICE=...)
-docker-compose.yml      Postgres + Redpanda; profiles: console, auth, apps
+docker-compose.yml      Postgres + Redpanda; profiles: console, auth, apps, monolith
 ```
 
 ## How the services fit together
@@ -116,6 +118,14 @@ Or everything in containers: one per service, plus the gateway and web app:
 
 ```bash
 docker compose --profile apps up -d --build           # web app http://localhost:8080
+```
+
+Or the whole platform as one monolith, with the same service code, databases and Kafka topics in one process on one port (**[server/README.md](server/README.md)**):
+
+```bash
+pnpm --filter @mom/server dev                         # all services on :8000
+MOM_API_URL=http://localhost:8000 pnpm --filter @mom/web dev
+docker compose --profile monolith up -d --build       # or one container, web app included: :8090
 ```
 
 Each service container runs `node dist/all.js`. That applies migrations (`MOM_MIGRATE_ON_START=false` skips them), then runs the API, outbox relay, event consumers and maintenance loop in one process. If one of them fails, the container exits and is restarted. To split them across containers later (for example, to scale the API on its own), set `MOM_PROCESSES` (e.g. `api` in one container and `relay,consumers,maintenance` in another). The single-process entry points (`dist/main.js`, `relay.js`, `consumers.js`, `maintain.js [--once]`, `migrate.js`) still exist for that, and for cron jobs.
