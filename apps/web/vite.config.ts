@@ -6,18 +6,20 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-const organization = process.env.MOM_ORGANIZATION_URL ?? 'http://localhost:8101';
-const productDefinition = process.env.MOM_PRODUCT_DEFINITION_URL ?? 'http://localhost:8102';
-const resources = process.env.MOM_RESOURCES_URL ?? 'http://localhost:8103';
-const production = process.env.MOM_PRODUCTION_URL ?? 'http://localhost:8104';
-const workforce = process.env.MOM_WORKFORCE_URL ?? 'http://localhost:8105';
-const inventory = process.env.MOM_INVENTORY_URL ?? 'http://localhost:8106';
-const maintenance = process.env.MOM_MAINTENANCE_URL ?? 'http://localhost:8107';
-const quality = process.env.MOM_QUALITY_URL ?? 'http://localhost:8108';
-const procurement = process.env.MOM_PROCUREMENT_URL ?? 'http://localhost:8109';
-const planning = process.env.MOM_PLANNING_URL ?? 'http://localhost:8110';
-const workflow = process.env.MOM_WORKFLOW_URL ?? 'http://localhost:8111';
-const costPerformance = process.env.MOM_COST_PERFORMANCE_URL ?? 'http://localhost:8112';
+// MOM_API_URL: one address for every service, e.g. the monolith (server/, :8000).
+const api = process.env.MOM_API_URL;
+const organization = process.env.MOM_ORGANIZATION_URL ?? api ?? 'http://localhost:8101';
+const productDefinition = process.env.MOM_PRODUCT_DEFINITION_URL ?? api ?? 'http://localhost:8102';
+const resources = process.env.MOM_RESOURCES_URL ?? api ?? 'http://localhost:8103';
+const production = process.env.MOM_PRODUCTION_URL ?? api ?? 'http://localhost:8104';
+const workforce = process.env.MOM_WORKFORCE_URL ?? api ?? 'http://localhost:8105';
+const inventory = process.env.MOM_INVENTORY_URL ?? api ?? 'http://localhost:8106';
+const maintenance = process.env.MOM_MAINTENANCE_URL ?? api ?? 'http://localhost:8107';
+const quality = process.env.MOM_QUALITY_URL ?? api ?? 'http://localhost:8108';
+const procurement = process.env.MOM_PROCUREMENT_URL ?? api ?? 'http://localhost:8109';
+const planning = process.env.MOM_PLANNING_URL ?? api ?? 'http://localhost:8110';
+const workflow = process.env.MOM_WORKFLOW_URL ?? api ?? 'http://localhost:8111';
+const costPerformance = process.env.MOM_COST_PERFORMANCE_URL ?? api ?? 'http://localhost:8112';
 
 export default defineConfig({
   plugins: [react()],

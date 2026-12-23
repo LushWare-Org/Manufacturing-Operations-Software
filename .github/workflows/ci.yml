@@ -105,6 +105,9 @@ jobs:
             args: --build-arg SERVICE=cost-performance .
           - name: web
             args: -f apps/web/Dockerfile .
+          # The monolith: every service + the web app in one image (server/).
+          - name: server
+            args: -f server/Dockerfile .
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.name }}
