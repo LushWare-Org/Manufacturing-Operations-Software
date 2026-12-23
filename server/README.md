@@ -23,8 +23,10 @@ What it adds: one process, one container and one port; `/health/ready` checks al
 ```bash
 docker compose up -d --wait                 # Postgres + Redpanda
 pnpm --filter @mom/server dev               # http://localhost:8000 (watch mode)
-MOM_API_URL=http://localhost:8000 pnpm --filter @mom/web dev   # web app on :5173 via the monolith
+pnpm --filter @mom/web dev               # web app on :5173 via the monolith (see below)
 ```
+
+To point the web app at the monolith, put `MOM_API_URL=http://localhost:8000` in `apps/web/.env.local` (git-ignored), or set it in the shell, which takes precedence.
 
 Or the production bundle / one container (the web app is served by the server itself):
 

@@ -124,7 +124,7 @@ Or the whole platform as one monolith, with the same service code, databases and
 
 ```bash
 pnpm --filter @mom/server dev                         # all services on :8000
-MOM_API_URL=http://localhost:8000 pnpm --filter @mom/web dev
+pnpm --filter @mom/web dev        # with MOM_API_URL=http://localhost:8000 in apps/web/.env.local
 docker compose --profile monolith up -d --build       # or one container, web app included: :8090
 ```
 
